@@ -9,3 +9,4 @@ web/dist/
 release/
 build/icon.iconset/
 *.part.*
+.claude/worktrees/

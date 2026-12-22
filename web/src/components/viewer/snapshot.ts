@@ -1,0 +1,126 @@
+// "Save frame as PNG": the frame under the playhead at full project resolution,
+// drawn by a temporary Renderer with the exact source frames from /api/frames,
+// so it matches the export pixel for pixel.
+
+import { api } from '../../lib/api';
+import { editor, getLut, toast } from '../../lib/editor';
+import * as engine from '../../lib/engine';
+import { bakeGrade, finishUniforms } from '../../lib/grade';
+import { Renderer } from '../../lib/renderer';
+import { ComposeState, SourceProvider, composeFrame } from '../../lib/compose';
+import { Clip } from '../../lib/project';
+import { stabUrl } from '../../lib/stabilize';
+import { revUrl } from '../../lib/reverse';
+import { fmtTime } from '../Controls';
+
+interface Raw { data: Uint8Array; w: number; h: number }
+
+async function fetchFrame(c: Clip, src: number, fps: number): Promise<Raw | null> {
+  const s = editor.get();
+  const m = s.media.find((x) => x.name === c.media);
+  if (!m || !m.width) return null;
+  const k = Math.min(1, 4096 / Math.max(m.width, m.height));
+  const w = Math.max(2, Math.round(m.width * k)), h = Math.max(2, Math.round(m.height * k));
+  const q: Record<string, string | number> = { media: m.name, from: Math.max(0, src), dur: 1 / fps, fps, w, h };
+  if (c.reverse && revUrl(c)) { q.reverse = 1; q.from = Math.max(0, m.duration - src); }
+  else if (c.stabilize !== 'off' && stabUrl(c)) q.stab = c.stabilize;
+  const res = await fetch(api.framesUrl(q));
+  if (!res.ok) return null;
+  const buf = new Uint8Array(await res.arrayBuffer());
+  if (buf.length < w * h * 4) return null;
+  return { data: buf.subarray(0, w * h * 4), w, h };
+}
+
+function loadImage(url: string): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
+}
+
+/** Render the frame at the playhead at project resolution and return it as a PNG blob. */
+export async function renderFrame(): Promise<Blob> {
+  const s = editor.get();
+  const p = s.project;
+  const t = s.time;
+  const fps = p.canvas.fps || 30;
+  const st: ComposeState = { project: p, media: s.media, getLut };
+
+  const cv = document.createElement('canvas');
+  const r = new Renderer(cv);
+  try {
+    r.setOutput(p.canvas.w, p.canvas.h, p.canvas.w, p.canvas.h, p.canvas.background);
+    r.setLut(bakeGrade(s.params, getLut(s.params.lut.id), 64));
+    r.setFinish(finishUniforms(s.params.finish));
+
+    // Pass 1: find which source frames and images this frame needs.
+    const wantVideo = new Map<string, { clip: Clip; src: number }>();
+    const wantImage = new Set<string>();
+    composeFrame(t, st, r, {
+      video(c, src) { wantVideo.set(c.id, { clip: c, src }); return null; },
+      image(name) { wantImage.add(name); return null; },
+    });
+
+    // Fetch them.
+    const frames = new Map<string, Raw>();
+    const images = new Map<string, HTMLImageElement>();
+    await Promise.all([
+      ...[...wantVideo.values()].map(async ({ clip, src }) => { const f = await fetchFrame(clip, src, fps); if (f) frames.set(clip.id, f); }),
+      ...[...wantImage].map(async (name) => { const url = await api.prepare(name).then((x) => x.url).catch(() => '/media/' + encodeURIComponent(name));
+        const img = await loadImage(url); if (img) images.set(name, img); }),
+    ]);
+
+    // Pass 2: draw.
+    const matte = engine.getMatteProvider();
+    const provider: SourceProvider = {
+      video(c, _src, rr) {
+        const f = frames.get(c.id);
+        if (!f) return null;
+        const key = 'snap:' + c.id;
+        if (!rr.hasTexture(key)) rr.uploadRaw(key, f.data, f.w, f.h);
+        return key;
+      },
+      image(name, rr) {
+        const img = images.get(name);
+        if (!img) return null;
+        const key = 'img:' + name;
+        if (!rr.hasTexture(key)) rr.upload(key, img, img.naturalWidth, img.naturalHeight);
+        return key;
+      },
+      matte: matte ? (c, key, rr) => matte(c, key, rr) : undefined,
+    };
+    r.draw(composeFrame(t, st, r, provider), false);
+    const px = r.readPixels();
+
+    const out = document.createElement('canvas');
+    out.width = p.canvas.w;
+    out.height = p.canvas.h;
+    const ctx = out.getContext('2d')!;
+    ctx.putImageData(new ImageData(new Uint8ClampedArray(px.buffer as ArrayBuffer, px.byteOffset, px.byteLength), p.canvas.w, p.canvas.h), 0, 0);
+    return await new Promise<Blob>((resolve, reject) => out.toBlob((b) => (b ? resolve(b) : reject(new Error('Could not encode PNG'))), 'image/png'));
+  } finally {
+    r.dispose();
+  }
+}
+
+/** Save the current frame into the exports folder (and show it in Finder). */
+export async function saveFrame(opts: { reveal?: boolean } = {}): Promise<string | null> {
+  const s = editor.get();
+  if (!s.project.clips.length) return null;
+  try {
+    toast('Saving frame…');
+    const blob = await renderFrame();
+    const base = `${s.project.name || 'Frame'} ${fmtTime(s.time, s.project.canvas.fps).replace(/:/g, '.')}`;
+    const res = await fetch(`/api/export-frame?name=${encodeURIComponent(base)}${opts.reveal === false ? '&reveal=0' : ''}`, { method: 'POST', body: blob });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error || 'Could not save the frame');
+    toast(`Saved ${body.fileName} to Exports`);
+    return body.fileName as string;
+  } catch (err) {
+    toast((err as Error).message);
+    return null;
+  }
+}

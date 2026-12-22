@@ -152,6 +152,7 @@ export interface Canvas {
 }
 
 export interface Project {
+  name?: string; // shown in the top bar, used for saved project files
   canvas: Canvas;
   tracks: Track[];
   clips: Clip[];
@@ -391,5 +392,5 @@ export function normalizeProject(raw: Partial<Project> | undefined): Project {
         audio: { ...DEFAULT_CLIP_AUDIO, ...c.audio }, kf: c.kf ?? {}, anim: c.anim ?? {}, effects: c.effects ?? [],
       };
     });
-  return { canvas, tracks, clips, markers: raw?.markers ?? [] };
+  return { ...(raw?.name ? { name: String(raw.name) } : {}), canvas, tracks, clips, markers: raw?.markers ?? [] };
 }
