@@ -1,5 +1,5 @@
 /* ---------- player: stage, zoom, full screen ---------- */
-.stage .frame { position: absolute; }
+.viewer .stage .frame { position: absolute; }
 .stage.pan-ready, .stage.pan-ready * { cursor: grab !important; }
 .stage.pan-drag, .stage.pan-drag * { cursor: grabbing !important; }
 .viewer.is-fullscreen { background: #000; }
@@ -17,9 +17,9 @@
   position: absolute; left: -1px; top: -19px; padding: 0 5px; height: 15px; line-height: 15px; border-radius: 3px;
   background: var(--accent); color: var(--accent-ink); font-size: 9px; pointer-events: none;
 }
-.guide { background: var(--accent); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.35); z-index: 4; }
-.guide.v { left: auto; width: 1px; margin-left: -0.5px; }
-.guide.h { top: auto; height: 1px; margin-top: -0.5px; }
+.frame .handles .guide { background: var(--accent); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.35); z-index: 4; }
+.frame .handles .guide.v { width: 1px; margin-left: -0.5px; }
+.frame .handles .guide.h { height: 1px; margin-top: -0.5px; }
 .canvas-hud {
   position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 6; pointer-events: none;
   padding: 3px 9px; border-radius: 6px; background: rgba(12, 12, 14, 0.82); color: var(--text); font: 11px var(--mono); white-space: pre;
