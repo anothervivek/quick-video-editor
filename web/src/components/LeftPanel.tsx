@@ -2,11 +2,11 @@ import { ReactNode, useMemo, useRef, useState } from 'react';
 import { editor, useEditor, setParams, savePreset, applyPreset, deletePreset, captureThumbSource, LeftTab } from '../lib/editor';
 import { importFiles, removeMedia, addMedia } from '../lib/actions';
 import { activeVideo } from '../lib/engine';
-import { api, MediaKind } from '../lib/api';
+import { api, MediaItem, MediaKind } from '../lib/api';
 import { dnd } from './Timeline';
 import { fmtTime } from './Controls';
 import { Film, Lut, Plus, Folder, Search, Trash, Music, TextIcon } from './Icons';
-import { Sticker, Sparkles, Blend, Captions } from 'lucide-react';
+import { Sticker, Sparkles, Blend, Captions, LayoutGrid, List } from 'lucide-react';
 import { PanelHead } from './library/PanelHead';
 import { TextPanel } from './library/TextPanel';
 import { AudioPanel } from './library/AudioPanel';
@@ -14,6 +14,7 @@ import { StickersPanel } from './library/StickersPanel';
 import { EffectsPanel } from './library/EffectsPanel';
 import { TransitionsPanel } from './library/TransitionsPanel';
 import { CaptionsPanel } from './library/CaptionsPanel';
+import './LeftPanel.css';
 
 const RAIL: { value: LeftTab; label: string; icon: ReactNode }[] = [
   { value: 'media', label: 'Media', icon: <Film width={20} height={20} /> },
@@ -30,9 +31,9 @@ const RAIL: { value: LeftTab; label: string; icon: ReactNode }[] = [
 export function Rail() {
   const tab = useEditor((s) => s.leftTab);
   return (
-    <nav className="rail">
+    <nav className="rail" aria-label="Library">
       {RAIL.map((r) => (
-        <button key={r.value} className={'rail-btn' + (tab === r.value ? ' on' : '')} onClick={() => editor.set({ leftTab: r.value })}>
+        <button key={r.value} className={'rail-btn' + (tab === r.value ? ' on' : '')} onClick={() => editor.set({ leftTab: r.value })} title={r.label} aria-current={tab === r.value}>
           {r.icon}
           <span>{r.label}</span>
         </button>
@@ -64,8 +65,12 @@ function MediaPanel() {
   const input = useRef<HTMLInputElement>(null);
   const [filter, setFilter] = useState<'all' | MediaKind>('all');
   const [picked, setPicked] = useState<string | null>(null);
+  const [sort, setSort] = useState<MediaSort>(() => (localStorage.getItem('qve.media.sort') as MediaSort) || 'newest');
+  const [view, setView] = useState<'grid' | 'list'>(() => (localStorage.getItem('qve.media.view') === 'list' ? 'list' : 'grid'));
   const usedNames = useMemo(() => new Set(used.map((c) => c.media)), [used]);
-  const shown = media.filter((m) => filter === 'all' || m.kind === filter);
+  const shown = useMemo(() => sortMedia(media.filter((m) => filter === 'all' || m.kind === filter), sort), [media, filter, sort]);
+  const pickSort = (v: MediaSort) => { setSort(v); localStorage.setItem('qve.media.sort', v); };
+  const pickView = (v: 'grid' | 'list') => { setView(v); localStorage.setItem('qve.media.view', v); };
 
   return (
     <>
@@ -82,6 +87,23 @@ function MediaPanel() {
           ))}
         </div>
       )}
+      {media.length > 1 && (
+        <div className="media-tools">
+          <label className="media-sort">
+            <span>Sort</span>
+            <select value={sort} onChange={(e) => pickSort(e.target.value as MediaSort)}>
+              <option value="newest">Newest first</option>
+              <option value="oldest">Oldest first</option>
+              <option value="name">Name</option>
+              <option value="duration">Longest first</option>
+            </select>
+          </label>
+          <div className="segmented media-view">
+            <button className={view === 'grid' ? 'on' : ''} onClick={() => pickView('grid')} title="Grid"><LayoutGrid size={13} /></button>
+            <button className={view === 'list' ? 'on' : ''} onClick={() => pickView('list')} title="List"><List size={13} /></button>
+          </div>
+        </div>
+      )}
       {uploads.map((u) => (
         <div key={u.name} className="upload-row">
           <span>{u.name}</span>
@@ -95,7 +117,7 @@ function MediaPanel() {
           <span>or drop files anywhere in the window</span>
         </button>
       )}
-      <div className="media-grid">
+      <div className={view === 'list' ? 'media-grid list' : 'media-grid'}>
         {shown.map((m) => (
           <button
             key={m.name}
@@ -123,7 +145,7 @@ function MediaPanel() {
                 <span role="button" className="media-add" title="Add to the timeline" onClick={(e) => { e.stopPropagation(); addMedia(m); }}><Plus width={15} height={15} /></span>
               )}
             </div>
-            <span className="media-name">{m.name}</span>
+            <span className="media-name">{m.name}{view === 'list' && <small>{mediaMeta(m)}</small>}</span>
           </button>
         ))}
       </div>
@@ -131,6 +153,24 @@ function MediaPanel() {
       </div>
     </>
   );
+}
+
+type MediaSort = 'newest' | 'oldest' | 'name' | 'duration';
+
+function sortMedia(items: MediaItem[], sort: MediaSort): MediaItem[] {
+  const out = [...items];
+  const byName = (a: MediaItem, b: MediaItem) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+  if (sort === 'name') return out.sort(byName);
+  if (sort === 'duration') return out.sort((a, b) => (b.duration || 0) - (a.duration || 0) || byName(a, b));
+  if (sort === 'oldest') return out.sort((a, b) => (a.mtime || 0) - (b.mtime || 0));
+  return out.sort((a, b) => (b.mtime || 0) - (a.mtime || 0));
+}
+
+function mediaMeta(m: MediaItem) {
+  if (m.error) return 'Unreadable';
+  if (m.kind === 'audio') return `${fmtTime(m.duration)} · audio`;
+  if (m.kind === 'image') return `${m.width}×${m.height} · photo`;
+  return `${fmtTime(m.duration)} · ${m.width}×${m.height}`;
 }
 
 function FiltersPanel() {
