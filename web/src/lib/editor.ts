@@ -7,7 +7,7 @@ import { DEFAULT_PARAMS, GradeParams, normalizeParams } from './grade';
 import { Lut3D, decodeImage, lutFromImage, parseCube, sampleLut } from './lut';
 import { EMPTY_PROJECT, Project, newClip, newTrack, normalizeProject } from './project';
 
-export type LeftTab = 'media' | 'text' | 'filters';
+export type LeftTab = 'media' | 'audio' | 'text' | 'stickers' | 'effects' | 'transitions' | 'captions' | 'filters';
 /** 'clip' shows the selected clip, or the project settings when nothing is selected. */
 export type RightTab = 'clip' | 'color';
 export type ColorSection = 'basic' | 'curves' | 'wheels' | 'effects';
@@ -48,6 +48,8 @@ export interface EditorState {
   toast: string | null;
 
   helpOpen: boolean;
+  /** Selected transition (the id of the clip it leads into), shown in the inspector instead of a clip. */
+  selectedTransition: string | null;
   leftW: number; // panel widths, px (remembered)
   rightW: number;
 
@@ -89,6 +91,7 @@ export const editor = createStore<EditorState>({
   uploads: [],
   toast: null,
   helpOpen: false,
+  selectedTransition: null,
   leftW: savedWidth('left', 300),
   rightW: savedWidth('right', 320),
   snapping: true,

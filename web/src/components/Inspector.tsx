@@ -1,12 +1,12 @@
 import { useRef, useState } from 'react';
 import { editor, useEditor, setParams, setProject, replaceParams, ColorSection } from '../lib/editor';
-import { updateClip, updateText } from '../lib/actions';
+import { updateClip } from '../lib/actions';
 import { DEFAULT_PARAMS, GradeParams, Wheel, isDefault } from '../lib/grade';
 import { Pt, curveFn, isIdentityCurve, IDENTITY_CURVE } from '../lib/curves';
-import { ASPECT_PRESETS, Canvas, Clip, STAB_LEVELS, TextStyle, aspectOf, canvasFor, clipDur, clipEnd } from '../lib/project';
+import { ASPECT_PRESETS, Canvas, Clip, STAB_LEVELS, aspectOf, canvasFor, clipDur, clipEnd } from '../lib/project';
 import { stabOf, retryStab } from '../lib/stabilize';
-import { FONTS } from '../lib/layout';
-import { Slider, Section, Segmented, Switch, fmtTime } from './Controls';
+import { Slider, Section, Segmented, Switch, ColorField, fmtTime } from './Controls';
+import { TextInspector } from './inspector/TextInspector';
 import { Crop as CropIcon, RotateCw, RotateCcw, FlipH, FlipV, Fit, Reset } from './Icons';
 
 type Group = 'light' | 'color' | 'finish';
@@ -64,7 +64,7 @@ function ClipTab({ clip }: { clip: Clip }) {
         <b>{clip.kind === 'text' ? clip.text?.content.split('\n')[0] || 'Text' : clip.media}</b>
         <span className="dim small num">{fmtTime(clip.start)} → {fmtTime(clipEnd(clip))} · {dur.toFixed(2)} s</span>
       </div>
-      {clip.kind === 'text' && clip.text && <TextSection clip={clip} />}
+      {clip.kind === 'text' && clip.text && <TextInspector clip={clip} />}
       {clip.kind === 'video' && <StabilizeSection clip={clip} />}
       {visual && (
         <Section title="Transform" dirty={transformDirty} onReset={() => set({ x: 0.5, y: 0.5, scale: 100, rotation: 0, opacity: 100, flipH: false, flipV: false })}>
@@ -249,56 +249,6 @@ function EffectsTab() {
       <Slider label="Grain" value={F.grain} min={0} max={100} onChange={fx.set('grain')} />
       <Slider label="Sharpen" value={F.sharpen} min={0} max={100} onChange={fx.set('sharpen')} />
       <p className="hint">Vignette and grain cover the whole frame. Sharpen applies to layers that use the look. None of the three can go into an exported LUT.</p>
-    </Section>
-  );
-}
-
-const SWATCHES = ['#ffffff', '#000000', '#ffd60a', '#ff453a', '#32d74b', '#0a84ff', '#bf5af2', '#ff9f0a'];
-
-function ColorField({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
-  return (
-    <div className="color-field">
-      <span>{label}</span>
-      <div className="swatches">
-        {SWATCHES.map((c) => (
-          <button key={c} className={'swatch' + (c.toLowerCase() === value.toLowerCase() ? ' on' : '')} style={{ background: c }} onClick={() => onChange(c)} title={c} />
-        ))}
-        <label className="swatch custom" title="Custom color" style={{ background: SWATCHES.includes(value.toLowerCase()) ? undefined : value }}>
-          <input type="color" value={value} onChange={(e) => onChange(e.target.value)} />
-        </label>
-      </div>
-    </div>
-  );
-}
-
-function TextSection({ clip }: { clip: Clip }) {
-  const t = clip.text!;
-  const set = (patch: Partial<TextStyle>) => updateText(clip.id, patch);
-  return (
-    <Section title="Text">
-      <textarea id="text-content" className="text-area" value={t.content} rows={Math.min(6, Math.max(2, t.content.split('\n').length))} onChange={(e) => set({ content: e.target.value })} />
-      <div className="row">
-        <select className="select" value={t.font} onChange={(e) => set({ font: e.target.value })}>
-          {FONTS.map((f) => <option key={f.value} value={f.value} style={{ fontFamily: f.value }}>{f.label}</option>)}
-          {!FONTS.some((f) => f.value === t.font) && <option value={t.font}>Custom</option>}
-        </select>
-        <button className={'icon-btn' + (t.bold ? ' on' : '')} onClick={() => set({ bold: !t.bold })} title="Bold"><b>B</b></button>
-        <button className={'icon-btn' + (t.italic ? ' on' : '')} onClick={() => set({ italic: !t.italic })} title="Italic"><i style={{ fontFamily: 'Georgia, serif' }}>I</i></button>
-      </div>
-      <Segmented value={t.align} onChange={(align) => set({ align })} options={[{ value: 'left', label: 'Left' }, { value: 'center', label: 'Center' }, { value: 'right', label: 'Right' }]} />
-      <Slider label="Size" value={t.size} min={8} max={400} defaultValue={72} onChange={(v) => set({ size: v })} format={(v) => `${Math.round(v)} px`} />
-      <Slider label="Letter spacing" value={t.spacing} min={-10} max={60} defaultValue={0} onChange={(v) => set({ spacing: v })} format={(v) => `${Math.round(v)}%`} />
-      <ColorField label="Color" value={t.color} onChange={(color) => set({ color })} />
-      <Slider label="Outline" value={t.stroke} min={0} max={20} step={0.5} defaultValue={0} onChange={(v) => set({ stroke: v })} format={(v) => `${v.toFixed(1)} px`} />
-      {t.stroke > 0 && <ColorField label="Outline color" value={t.strokeColor} onChange={(strokeColor) => set({ strokeColor })} />}
-      <label className="check"><input type="checkbox" checked={t.shadow} onChange={(e) => set({ shadow: e.target.checked })} /><span>Drop shadow</span></label>
-      <label className="check"><input type="checkbox" checked={t.background} onChange={(e) => set({ background: e.target.checked })} /><span>Background box</span></label>
-      {t.background && (
-        <>
-          <ColorField label="Box color" value={t.bgColor} onChange={(bgColor) => set({ bgColor })} />
-          <Slider label="Box opacity" value={t.bgOpacity} min={0} max={100} defaultValue={60} onChange={(v) => set({ bgOpacity: v })} format={(v) => `${Math.round(v)}%`} />
-        </>
-      )}
     </Section>
   );
 }

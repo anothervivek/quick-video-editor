@@ -1,16 +1,28 @@
 import { ReactNode, useMemo, useRef, useState } from 'react';
 import { editor, useEditor, setParams, savePreset, applyPreset, deletePreset, captureThumbSource, LeftTab } from '../lib/editor';
-import { importFiles, removeMedia, addMedia, addText, TEXT_PRESETS } from '../lib/actions';
+import { importFiles, removeMedia, addMedia } from '../lib/actions';
 import { activeVideo } from '../lib/engine';
 import { api, MediaKind } from '../lib/api';
-import { DEFAULT_TEXT } from '../lib/project';
 import { dnd } from './Timeline';
 import { fmtTime } from './Controls';
 import { Film, Lut, Plus, Folder, Search, Trash, Music, TextIcon } from './Icons';
+import { Sticker, Sparkles, Blend, Captions } from 'lucide-react';
+import { PanelHead } from './library/PanelHead';
+import { TextPanel } from './library/TextPanel';
+import { AudioPanel } from './library/AudioPanel';
+import { StickersPanel } from './library/StickersPanel';
+import { EffectsPanel } from './library/EffectsPanel';
+import { TransitionsPanel } from './library/TransitionsPanel';
+import { CaptionsPanel } from './library/CaptionsPanel';
 
 const RAIL: { value: LeftTab; label: string; icon: ReactNode }[] = [
   { value: 'media', label: 'Media', icon: <Film width={20} height={20} /> },
+  { value: 'audio', label: 'Audio', icon: <Music width={20} height={20} /> },
   { value: 'text', label: 'Text', icon: <TextIcon width={20} height={20} /> },
+  { value: 'stickers', label: 'Stickers', icon: <Sticker size={20} strokeWidth={1.6} /> },
+  { value: 'effects', label: 'Effects', icon: <Sparkles size={20} strokeWidth={1.6} /> },
+  { value: 'transitions', label: 'Transitions', icon: <Blend size={20} strokeWidth={1.6} /> },
+  { value: 'captions', label: 'Captions', icon: <Captions size={20} strokeWidth={1.6} /> },
   { value: 'filters', label: 'Filters', icon: <Lut width={20} height={20} /> },
 ];
 
@@ -34,18 +46,14 @@ export function LeftPanel() {
   return (
     <aside className="panel left">
       {tab === 'media' && <MediaPanel />}
+      {tab === 'audio' && <AudioPanel />}
       {tab === 'text' && <TextPanel />}
+      {tab === 'stickers' && <StickersPanel />}
+      {tab === 'effects' && <EffectsPanel />}
+      {tab === 'transitions' && <TransitionsPanel />}
+      {tab === 'captions' && <CaptionsPanel />}
       {tab === 'filters' && <FiltersPanel />}
     </aside>
-  );
-}
-
-function PanelHead({ title, children }: { title: string; children?: ReactNode }) {
-  return (
-    <header className="panel-head">
-      <h2>{title}</h2>
-      <div className="row">{children}</div>
-    </header>
   );
 }
 
@@ -120,49 +128,6 @@ function MediaPanel() {
         ))}
       </div>
       {media.length > 0 && <p className="hint inline">Press + or double-click to add a file to the end of the timeline, or drag it onto a track.</p>}
-      </div>
-    </>
-  );
-}
-
-function TextPanel() {
-  return (
-    <>
-      <PanelHead title="Text" />
-      <div className="panel-body">
-      <p className="hint">Click a style to add it at the playhead, or drag it onto the timeline. Double-click text in the player to change the words.</p>
-      <div className="text-presets">
-        {TEXT_PRESETS.map((t) => {
-          const st = { ...DEFAULT_TEXT, ...t.style };
-          return (
-            <button
-              key={t.id}
-              className="text-preset"
-              draggable
-              onDragStart={(e) => { dnd.item = { type: 'text', preset: t.id }; e.dataTransfer.effectAllowed = 'copy'; e.dataTransfer.setData('text/plain', t.label); }}
-              onDragEnd={() => { dnd.item = null; }}
-              onClick={() => addText(t.id)}
-            >
-              <span
-                className="text-preset-sample"
-                style={{
-                  fontFamily: st.font,
-                  fontWeight: st.bold ? 700 : 400,
-                  fontStyle: st.italic ? 'italic' : 'normal',
-                  fontSize: Math.min(26, Math.max(12, st.size / 4)),
-                  color: st.color,
-                  WebkitTextStroke: st.stroke ? `${Math.min(1.5, st.stroke / 4)}px ${st.strokeColor}` : undefined,
-                  background: st.background ? st.bgColor : undefined,
-                  padding: st.background ? '2px 6px' : undefined,
-                  borderRadius: 3,
-                  textAlign: st.align,
-                }}
-              >{st.content.split('\n')[0]}</span>
-              <span className="text-preset-label">{t.label}</span>
-            </button>
-          );
-        })}
-      </div>
       </div>
     </>
   );

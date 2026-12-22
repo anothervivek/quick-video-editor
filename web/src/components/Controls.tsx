@@ -127,3 +127,22 @@ export function fmtTime(t: number, fps?: number): string {
   const f = Math.floor((t % 1) * fps + 1e-6);
   return `${base}:${String(f).padStart(2, '0')}`;
 }
+
+export const SWATCHES = ['#ffffff', '#000000', '#ffd60a', '#ff453a', '#32d74b', '#0a84ff', '#bf5af2', '#ff9f0a'];
+
+export function ColorField({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+  return (
+    <div className="color-field">
+      <span>{label}</span>
+      <div className="swatches">
+        {SWATCHES.map((c) => (
+          <button key={c} className={'swatch' + (c.toLowerCase() === value.toLowerCase() ? ' on' : '')} style={{ background: c }} onClick={() => onChange(c)} title={c} />
+        ))}
+        <label className="swatch custom" title="Custom color" style={{ background: SWATCHES.includes(value.toLowerCase()) ? undefined : value }}>
+          <input type="color" value={value} onChange={(e) => onChange(e.target.value)} />
+        </label>
+      </div>
+    </div>
+  );
+}
+
