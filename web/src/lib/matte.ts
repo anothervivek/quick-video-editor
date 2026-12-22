@@ -1,7 +1,7 @@
-// Person segmentation for export: the exporter calls the registered segmenter
-// with each decoded source frame (RGBA, top row first) of a clip with
-// removeBg and uploads the result as texture 'matte:'+clipId. The mask must be
-// RGBA w*h*4 with red = keep. Registered by the AI module (lib/ai/segment.ts).
+// Hook for "remove background" during export. The AI module registers a
+// segmenter; the exporter calls it with each decoded source frame (RGBA, top
+// row first) and uploads the returned mask (RGBA or single channel scaled to
+// RGBA, red = keep) as the clip's matte texture.
 
 export type Segmenter = (rgba: Uint8Array, w: number, h: number) => Promise<Uint8Array | null>;
 

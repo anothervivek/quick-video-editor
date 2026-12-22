@@ -161,7 +161,8 @@ export async function startExport(body) {
       graph.push(`[${last}]format=gbrp16le[g]`, `[${mi}:v]format=gbrp16le[m]`, `[g][m]blend=all_mode=multiply:shortest=1[gv]`);
       last = 'gv';
     }
-    const post = ['scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int', `format=${pixFmt}`];
+    const post = ['scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int', `format=${pixFmt}`,
+      'setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv'];
     if (noise > 0) post.push(`noise=c0s=${Math.round(noise)}:c0f=t+u`);
     graph.push(`[${last}]${post.join(',')}[vout]`);
 
