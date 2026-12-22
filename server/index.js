@@ -15,6 +15,9 @@ import { streamFrames } from './frames.js';
 import { startRenderExport, postFrames, finishRender, warmEncoders } from './render-export.js';
 import { listVoices, makeSpeech } from './tts.js';
 import { FFMPEG } from './bin.js';
+import { startCaptions, captionsStatus, cancelCaptions } from './captions.js';
+import { silences, scenes, pcm } from './smart.js';
+import { modelStatus, ensureSegmenter, mediapipeWasmDir } from './models.js';
 
 /**
  * Start the editor's local server. `dev` serves the UI through Vite with hot
@@ -104,6 +107,18 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1' 
   // ---------- Text to speech ----------
   app.get('/api/tts/voices', h(async (req, res) => res.json(await listVoices())));
   app.post('/api/tts', express.json({ limit: '1mb' }), h(async (req, res) => res.json(await makeSpeech(req.body))));
+
+  // ---------- AI (on-device models, smart tools) ----------
+  app.post('/api/captions', express.json({ limit: '1mb' }), h(async (req, res) => res.json(startCaptions(req.body))));
+  app.get('/api/captions/:id', h(async (req, res) => res.json(captionsStatus(req.params.id))));
+  app.post('/api/captions/:id/cancel', h(async (req, res) => res.json(cancelCaptions(req.params.id))));
+  app.get('/api/ai/models', h(async (req, res) => res.json(modelStatus())));
+  app.get('/api/ai/segmenter.tflite', h(async (req, res) => res.sendFile(await ensureSegmenter(), { maxAge: '1y' })));
+  app.get('/api/ai/silences', h(async (req, res) => res.json(await silences(req, res))));
+  app.get('/api/ai/scenes', h(async (req, res) => res.json(await scenes(req, res))));
+  app.get('/api/ai/pcm', h(pcm));
+  const wasmDir = mediapipeWasmDir();
+  if (wasmDir) app.use('/ai/mediapipe/wasm', express.static(wasmDir, { maxAge: '1d' }));
 
   // ---------- Stabilization ----------
   app.get('/api/media/:name/stabilize', h(async (req, res) => res.json(await stabilizeStatus(req.params.name, String(req.query.level)))));
