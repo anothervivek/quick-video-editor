@@ -61,3 +61,5 @@ export const Layers = (p: P) => <svg {...base(p)}><path d="M12 3l9 5-9 5-9-5z" /
 export const Canvas = (p: P) => <svg {...base(p)}><rect x="3" y="6" width="18" height="12" rx="1.5" /><path d="M7 3v3M17 3v3M7 18v3M17 18v3" /></svg>;
 export const Gap = (p: P) => <svg {...base(p)}><rect x="3" y="7" width="5" height="10" rx="1" /><rect x="16" y="7" width="5" height="10" rx="1" /><path d="M10 12h4M12 10l2 2-2 2" /></svg>;
 export const Center = (p: P) => <svg {...base(p)}><circle cx="12" cy="12" r="3" /><path d="M12 2v5M12 17v5M2 12h5M17 12h5" /></svg>;
+export const Stabilize = (p: P) => <svg {...base(p)}><rect x="6" y="7" width="12" height="10" rx="1.5" /><path d="M3 9v6M21 9v6" /><path d="M2 5l2 2M22 5l-2 2M2 19l2-2M22 19l-2-2" strokeOpacity={0.5} /></svg>;
+export const Ratio = (p: P) => <svg {...base(p)}><rect x="3" y="6" width="18" height="12" rx="1.5" /><path d="M7 10v4h3M17 14v-4h-3" /></svg>;

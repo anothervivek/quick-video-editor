@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { editor, useEditor, pushHistory, dropHistory, updateProject, setProject } from '../lib/editor';
 import {
-  seek, select, splitAtPlayhead, deleteClips, duplicateClips, addMedia, addText, addTrack, updateTrack,
+  seek, select, splitAtPlayhead, deleteClips, duplicateClips, addMedia, addText, updateTrack, updateClip,
   deleteTrack, moveTrack, closeGaps, IMAGE_DURATION, TEXT_DURATION,
 } from '../lib/actions';
 import * as engine from '../lib/engine';
@@ -13,8 +13,9 @@ import {
 import { fmtTime } from './Controls';
 import {
   Scissors, Copy, Trash, Magnet, Ripple, Eye, EyeOff, Volume, Mute, ChevUp, ChevDown, ZoomIn, ZoomOut, Fit,
-  Film, TextIcon, Music, Plus, Gap,
+  Film, TextIcon, Music, Gap, Stabilize,
 } from './Icons';
+import { stabOf } from '../lib/stabilize';
 
 const STRIP_FRAMES = 30; // matches server/media.js
 const HEAD = 176;
@@ -343,22 +344,26 @@ export function Timeline() {
   };
 
   const hasSel = selection.length > 0;
+  const selectedVideo = selection.length === 1 ? project.clips.find((c) => c.id === selection[0] && c.kind === 'video') : undefined;
 
   return (
     <div className="timeline">
       <div className="tl-resize" onPointerDown={startResize} title="Drag to resize" />
       <div className="timeline-head">
         <div className="row">
-          <button className="icon-btn" onClick={splitAtPlayhead} disabled={!project.clips.length} title="Split at playhead (S)"><Scissors /></button>
-          <button className="icon-btn" onClick={() => duplicateClips()} disabled={!hasSel} title="Duplicate (⌘D)"><Copy /></button>
-          <button className="icon-btn" onClick={() => deleteClips()} disabled={!hasSel} title="Delete (⌫)"><Trash /></button>
+          <button className="tool" onClick={splitAtPlayhead} disabled={!project.clips.length} title="Split at playhead (S)"><Scissors /><span>Split</span></button>
+          <button className="tool" onClick={() => deleteClips()} disabled={!hasSel} title="Delete (⌫)"><Trash /><span>Delete</span></button>
+          <button className="tool" onClick={() => duplicateClips()} disabled={!hasSel} title="Duplicate (⌘D)"><Copy /><span>Duplicate</span></button>
+          {selectedVideo && (
+            <button
+              className={'tool' + (selectedVideo.stabilize !== 'off' ? ' on' : '')}
+              onClick={() => { updateClip(selectedVideo.id, { stabilize: selectedVideo.stabilize === 'off' ? 'recommended' : 'off' }); editor.set({ rightTab: 'clip' }); }}
+              title="Stabilize the selected video"
+            ><Stabilize /><span>Stabilize</span></button>
+          )}
           <span className="tl-sep" />
           <button className={'icon-btn' + (snapping ? ' on' : '')} onClick={() => editor.set({ snapping: !snapping })} title="Snapping (N)"><Magnet /></button>
           <button className={'icon-btn' + (ripple ? ' on' : '')} onClick={() => editor.set({ ripple: !ripple })} title="Ripple delete: close the gap when deleting"><Ripple /></button>
-          <span className="tl-sep" />
-          <button className="btn ghost sm" onClick={() => addTrack('media')} title="Add a video track"><Plus width={12} height={12} /> Video</button>
-          <button className="btn ghost sm" onClick={() => addText()} title="Add text at the playhead"><Plus width={12} height={12} /> Text</button>
-          <button className="btn ghost sm" onClick={() => addTrack('audio')} title="Add an audio track"><Plus width={12} height={12} /> Audio</button>
         </div>
         <div className="row">
           <PlayTime fps={fps} duration={duration} />
@@ -510,6 +515,8 @@ interface ClipProps {
 }
 
 function ClipBlock({ clip, pps, selected, item, height, onMove, onTrim }: ClipProps) {
+  const stab = useEditor((s) => s.stab);
+  const st = stabOf(clip, stab);
   const w = Math.max(2, clipDur(clip) * pps);
   const label = clip.kind === 'text' ? clip.text?.content.split('\n')[0] || 'Text' : clip.media ?? '';
   const inner = height - 4;
@@ -527,6 +534,12 @@ function ClipBlock({ clip, pps, selected, item, height, onMove, onTrim }: ClipPr
       {clip.fadeIn > 0 && <i className="tl-fade in" style={{ width: clip.fadeIn * pps }} />}
       {clip.fadeOut > 0 && <i className="tl-fade out" style={{ width: clip.fadeOut * pps }} />}
       <span className="tl-label">{clip.kind === 'text' && <TextIcon width={11} height={11} />}{label}</span>
+      {st && (
+        <span className={'tl-badge' + (st.state === 'error' ? ' bad' : '')} title={st.state === 'done' ? 'Stabilized' : st.state === 'error' ? 'Stabilization failed' : 'Stabilizing…'}>
+          <Stabilize width={11} height={11} />
+          {st.state === 'running' && <span className="num">{Math.round(st.progress * 100)}%</span>}
+        </span>
+      )}
       <div className="tl-trim l" onPointerDown={(e) => onTrim(e, clip, 'l')} />
       <div className="tl-trim r" onPointerDown={(e) => onTrim(e, clip, 'r')} />
     </div>

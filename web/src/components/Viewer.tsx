@@ -1,13 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { editor, useEditor, getLut, toast, pushHistory, dropHistory, updateProject } from '../lib/editor';
+import { editor, useEditor, getLut, toast, pushHistory, dropHistory, updateProject, setProject } from '../lib/editor';
 import { togglePlay, stepFrames, importFiles, select } from '../lib/actions';
 import * as engine from '../lib/engine';
 import { bakeGrade, finishUniforms } from '../lib/grade';
 import { Renderer } from '../lib/renderer';
-import { Clip, hitBox, visibleAt, projectDuration } from '../lib/project';
+import { ASPECT_PRESETS, Clip, aspectOf, canvasFor, hitBox, visibleAt, projectDuration } from '../lib/project';
+import { AspectShape } from './Inspector';
 import { clipBox } from '../lib/layout';
 import { fmtTime } from './Controls';
-import { Play, Pause, StepBack, StepFwd, Loop, Split, Eye, Volume, Mute, Plus } from './Icons';
+import { Play, Pause, StepBack, StepFwd, Loop, Split, Eye, Volume, Mute, Plus, ChevDown } from './Icons';
 
 export function Viewer() {
   const params = useEditor((s) => s.params);
@@ -252,6 +253,8 @@ function Transport() {
         <button className="icon-btn" onClick={() => stepFrames(1)} title="Next frame (→)"><StepFwd /></button>
       </div>
       <div className="transport-side right">
+        <RatioMenu />
+        <span className="tl-sep" />
         <button className={'icon-btn' + (looping ? ' on' : '')} onClick={() => editor.set({ loop: !looping })} title="Loop (L)"><Loop /></button>
         <button className={'icon-btn' + (muted ? ' on' : '')} onClick={() => editor.set({ previewMuted: !muted })} title="Mute preview (M)">{muted ? <Mute /> : <Volume />}</button>
         <button className={'icon-btn' + (split !== null ? ' on' : '')} onClick={() => editor.set({ split: split === null ? 0.5 : null })} title="Before / After split (C)"><Split /></button>
@@ -263,6 +266,47 @@ function Transport() {
           title="Hold to see original (\)"
         ><Eye /></button>
       </div>
+    </div>
+  );
+}
+
+/** Quick canvas aspect ratio picker under the player. */
+function RatioMenu() {
+  const canvas = useEditor((s) => s.project.canvas);
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    window.addEventListener('pointerdown', close);
+    return () => window.removeEventListener('pointerdown', close);
+  }, [open]);
+  const aspect = aspectOf(canvas);
+  const pick = (a: string) => {
+    setProject((p) => ({ ...p, canvas: { ...p.canvas, ...canvasFor(a, Math.min(p.canvas.w, p.canvas.h)), auto: false } }), 'canvas');
+    setOpen(false);
+  };
+  return (
+    <div className="ratio-menu" ref={ref}>
+      <button className="btn ghost sm" onClick={() => setOpen(!open)} title="Canvas aspect ratio">
+        {aspect ?? `${canvas.w}×${canvas.h}`}{canvas.auto ? ' · auto' : ''} <ChevDown width={12} height={12} />
+      </button>
+      {open && (
+        <div className="menu">
+          <div className="menu-title">Aspect ratio</div>
+          {ASPECT_PRESETS.map((a) => (
+            <button key={a.value} className={'menu-item' + (aspect === a.value ? ' on' : '')} onClick={() => pick(a.value)}>
+              <span className="menu-shape"><AspectShape value={a.value} /></span>
+              <span>{a.label}</span>
+              <span className="dim">{a.hint}</span>
+            </button>
+          ))}
+          <button className="menu-item foot" onClick={() => { editor.set({ selection: [], rightTab: 'clip' }); setOpen(false); }}>
+            <span />
+            <span className="dim" style={{ gridColumn: 'span 2' }}>Size, frame rate, background…</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,23 +1,84 @@
 {
   "name": "quick-video-editor",
+  "productName": "Quick Video Editor",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
+  "description": "Desktop video editor: multi-track timeline, LUT color grading and stabilization",
   "type": "module",
+  "main": "electron/main.mjs",
   "scripts": {
     "start": "node server/index.js",
+    "app": "vite build && electron .",
+    "app:dev": "QVE_DEV=1 electron .",
+    "build": "vite build",
+    "dist": "npm run icon && vite build && electron-builder --mac",
+    "icon": "node scripts/make-icon.mjs",
     "check": "tsc --noEmit -p .",
     "samples": "node scripts/make-sample-luts.mjs"
   },
   "dependencies": {
+    "@ffprobe-installer/ffprobe": "^2.1.2",
     "express": "^4.21.2",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "vite": "^5.4.11",
-    "@vitejs/plugin-react": "^4.3.4"
+    "ffmpeg-static": "^5.3.0"
   },
   "devDependencies": {
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
-    "typescript": "^5.6.3"
+    "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "typescript": "^5.6.3",
+    "vite": "^5.4.11"
+  },
+  "build": {
+    "appId": "co.quickvideoeditor.app",
+    "productName": "Quick Video Editor",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "electron/**",
+      "server/**",
+      "shared/**",
+      "web/dist/**",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "luts/Examples",
+        "to": "luts-examples"
+      }
+    ],
+    "asarUnpack": [
+      "node_modules/ffmpeg-static/**",
+      "node_modules/@ffprobe-installer/**"
+    ],
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "category": "public.app-category.video",
+      "icon": "build/icon.png",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false
+    },
+    "dmg": {
+      "title": "Quick Video Editor"
+    }
   }
 }

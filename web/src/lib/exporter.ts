@@ -62,6 +62,7 @@ export async function buildExport(opts: OutputOptions) {
           kind: 'media', media: c.media, in: c.in, ...timing,
           box: { cx: b.cx * k, cy: b.cy * k, w: b.w * k, h: b.h * k, rot: b.rot },
           opacity: c.opacity / 100, graded: c.graded, flipH: c.flipH, flipV: c.flipV,
+          stabilize: c.kind === 'video' ? c.stabilize : 'off',
         });
       }
     }

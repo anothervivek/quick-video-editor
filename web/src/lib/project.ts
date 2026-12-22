@@ -23,6 +23,15 @@ export interface TextStyle {
   spacing: number; // letter spacing, % of font size
 }
 
+/** Stabilization strength. Stronger levels are steadier but zoom in more. */
+export type StabLevel = 'off' | 'minimal' | 'recommended' | 'max';
+
+export const STAB_LEVELS: { value: Exclude<StabLevel, 'off'>; label: string; hint: string }[] = [
+  { value: 'minimal', label: 'Minimal crop', hint: 'Light smoothing, keeps most of the frame' },
+  { value: 'recommended', label: 'Recommended', hint: 'Balanced smoothing and crop' },
+  { value: 'max', label: 'Most stable', hint: 'Strongest smoothing, crops the most' },
+];
+
 export interface Clip {
   id: string;
   track: string;
@@ -43,6 +52,7 @@ export interface Clip {
   volume: number; // %
   fadeIn: number; // s, picture and sound
   fadeOut: number;
+  stabilize: StabLevel; // videos only
   text?: TextStyle;
 }
 
@@ -224,7 +234,7 @@ export function newClip(kind: ClipKind, track: string, start: number, dur: numbe
   return {
     id: uid('c'), track, kind, start, in: 0, out: dur,
     x: 0.5, y: 0.5, scale: 100, rotation: 0, opacity: 100, fit: 'contain', flipH: false, flipV: false,
-    graded: kind !== 'text', volume: 100, fadeIn: 0, fadeOut: 0,
+    graded: kind !== 'text', volume: 100, fadeIn: 0, fadeOut: 0, stabilize: 'off',
     ...extra,
   };
 }

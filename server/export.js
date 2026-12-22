@@ -6,6 +6,8 @@ import { spawn } from 'node:child_process';
 import { DIRS, uniquePath } from './paths.js';
 import { probe, mediaPath, inputColor } from './media.js';
 import { vignetteAt } from '../shared/vignette.js';
+import { FFMPEG } from './bin.js';
+import { stabilizedPath } from './stabilize.js';
 
 const jobs = new Map();
 
@@ -99,7 +101,11 @@ export async function startExport(body) {
         inputs.push(['-loop', '1', '-framerate', String(fps), '-t', f4(dur), '-i', png]);
         f.push('format=gbrap');
       } else {
-        const file = mediaPath(layer.media);
+        let file = mediaPath(layer.media);
+        if (layer.stabilize && layer.stabilize !== 'off') {
+          file = await stabilizedPath(layer.media, layer.stabilize);
+          if (!file) throw Object.assign(new Error(`${layer.media} is still being stabilized. Export when it's done.`), { status: 409 });
+        }
         const info = await probe(file);
         const image = info.kind === 'image';
         inputs.push(image
@@ -193,7 +199,7 @@ export async function startExport(body) {
         ...(format === 'prores' ? [] : ['-movflags', '+faststart']),
         outPath,
       ];
-      const proc = spawn('ffmpeg', args);
+      const proc = spawn(FFMPEG, args);
       job.proc = proc;
       let stderr = '';
       proc.stderr.on('data', (d) => { stderr = (stderr + d).slice(-8000); });

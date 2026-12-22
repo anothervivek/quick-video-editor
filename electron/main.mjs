@@ -1,0 +1,120 @@
+// Desktop shell: runs the editor's local server inside the app and shows it
+// in a native window. Media, LUTs, presets and exports live in
+// ~/Documents/Quick Video Editor so they're easy to find in Finder.
+
+import { app, BrowserWindow, Menu, dialog, shell } from 'electron';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+if (!app.requestSingleInstanceLock()) app.quit();
+
+process.env.QVE_DATA ||= path.join(app.getPath('documents'), 'Quick Video Editor');
+process.env.QVE_SEED_LUTS ||= app.isPackaged ? path.join(process.resourcesPath, 'luts-examples') : path.join(ROOT, 'luts', 'Examples');
+
+let win = null;
+let serverUrl = null;
+
+function buildMenu() {
+  const send = (code) => () => win?.webContents.executeJavaScript(`window.__qve?.${code}`, true);
+  // Undo, redo and select all belong to the editor (timeline + grade), so their
+  // shortcuts are shown but not captured by the menu.
+  const editorKey = { registerAccelerator: false };
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    { role: 'appMenu' },
+    {
+      label: 'File',
+      submenu: [
+        { label: 'Import Media…', accelerator: 'CmdOrCtrl+I', click: send('importMedia()') },
+        { label: 'Export…', accelerator: 'CmdOrCtrl+E', ...editorKey, click: send('openExport()') },
+        { type: 'separator' },
+        { label: 'Show Files in Finder', click: () => shell.openPath(process.env.QVE_DATA) },
+        { type: 'separator' },
+        { role: 'close' },
+      ],
+    },
+    {
+      label: 'Edit',
+      submenu: [
+        { label: 'Undo', accelerator: 'CmdOrCtrl+Z', ...editorKey, click: send('undo()') },
+        { label: 'Redo', accelerator: 'Shift+CmdOrCtrl+Z', ...editorKey, click: send('redo()') },
+        { type: 'separator' },
+        { role: 'cut' },
+        { role: 'copy' },
+        { role: 'paste' },
+        { label: 'Select All', accelerator: 'CmdOrCtrl+A', ...editorKey, click: send('selectAll()') },
+      ],
+    },
+    {
+      label: 'View',
+      submenu: [
+        { role: 'reload' },
+        { role: 'toggleDevTools' },
+        { type: 'separator' },
+        { role: 'togglefullscreen' },
+      ],
+    },
+    { role: 'windowMenu' },
+  ]));
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1480,
+    height: 920,
+    minWidth: 1100,
+    minHeight: 680,
+    title: 'Quick Video Editor',
+    backgroundColor: '#141416',
+    titleBarStyle: 'hiddenInset',
+    trafficLightPosition: { x: 16, y: 14 },
+    show: false,
+    webPreferences: { contextIsolation: true, sandbox: true, spellcheck: false },
+  });
+  win.once('ready-to-show', () => win.show());
+  win.on('closed', () => { win = null; });
+
+  // Links to other sites open in the browser; the window never leaves the editor.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (e, url) => {
+    if (!url.startsWith(serverUrl)) e.preventDefault();
+  });
+  win.loadURL(`${serverUrl}/?desktop=1`);
+
+  // Development aid: QVE_SNAPSHOT=/path/shot.png saves a screenshot of the window and quits.
+  if (process.env.QVE_SNAPSHOT) {
+    win.webContents.once('did-finish-load', () => setTimeout(async () => {
+      const { writeFile } = await import('node:fs/promises');
+      if (process.env.QVE_SNAPSHOT_JS) await win.webContents.executeJavaScript(process.env.QVE_SNAPSHOT_JS, true).catch((e) => console.error(e));
+      await new Promise((r) => setTimeout(r, Number(process.env.QVE_SNAPSHOT_WAIT) || 1500));
+      await writeFile(process.env.QVE_SNAPSHOT, (await win.webContents.capturePage()).toPNG());
+      app.quit();
+    }, 2500));
+  }
+}
+
+app.whenReady().then(async () => {
+  try {
+    const { startServer } = await import('../server/index.js');
+    ({ url: serverUrl } = await startServer({ port: Number(process.env.PORT) || 0, dev: !app.isPackaged && !!process.env.QVE_DEV }));
+  } catch (err) {
+    dialog.showErrorBox('Quick Video Editor could not start', String(err?.stack || err));
+    app.quit();
+    return;
+  }
+  buildMenu();
+  createWindow();
+  app.on('activate', () => { if (!win) createWindow(); });
+});
+
+app.on('second-instance', () => {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.focus();
+});
+
+app.on('window-all-closed', () => app.quit());

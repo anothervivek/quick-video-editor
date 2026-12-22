@@ -32,7 +32,7 @@ export function stepFrames(n: number) {
 export function select(ids: string[], openLayer = false) {
   editor.set((s) => ({
     selection: ids,
-    rightTab: openLayer || (ids.length && s.rightTab === 'canvas') ? 'layer' : s.rightTab,
+    rightTab: openLayer ? 'clip' : s.rightTab,
   }));
 }
 
@@ -66,7 +66,7 @@ export async function importFiles(files: File[], target: 'auto' | 'media' | 'lut
   }
   if (luts.length) {
     toast(`Added ${luts.length} LUT${luts.length > 1 ? 's' : ''}`);
-    editor.set({ leftTab: 'luts' });
+    editor.set({ leftTab: 'filters' });
   }
 
   const names: string[] = [];

@@ -11,12 +11,13 @@ import { editor, toast, captureThumbSource } from './editor';
 import { Clip, clipEnd, fadeAt, hasSource, projectDuration, visibleAt } from './project';
 import { clipBox, renderTextCanvas } from './layout';
 import type { DrawLayer, Renderer } from './renderer';
+import { stabUrl } from './stabilize';
 
 const PREVIEW_MAX = 1920; // longest preview side, device px
 
 interface Slot {
   clip: string;
-  media: string;
+  src: string; // what the element plays: the media file, or its stabilized copy
   el: HTMLMediaElement;
   gain: GainNode | null;
 }
@@ -132,11 +133,14 @@ function connect(slot: Slot) {
 }
 
 function slotFor(c: Clip): Slot | null {
+  // Stabilized clips play their steadied copy once it's rendered, the original until then.
+  const steady = c.kind === 'video' ? stabUrl(c) : null;
+  const src = steady ?? 'media:' + c.media;
   const existing = slots.get(c.id);
-  if (existing && existing.media === c.media) return existing;
+  if (existing && existing.src === src) return existing;
+  const url = steady ?? mediaUrl(c.media!);
+  if (!url) return existing ?? null;
   if (existing) dispose(existing);
-  const url = mediaUrl(c.media!);
-  if (!url) return null;
   const el = document.createElement(c.kind === 'video' ? 'video' : 'audio');
   el.preload = 'auto';
   el.crossOrigin = 'anonymous';
@@ -145,7 +149,7 @@ function slotFor(c: Clip): Slot | null {
   el.addEventListener('seeked', () => { dirty = true; });
   el.addEventListener('loadeddata', () => { dirty = true; });
   host.appendChild(el);
-  const slot: Slot = { clip: c.id, media: c.media!, el, gain: null };
+  const slot: Slot = { clip: c.id, src, el, gain: null };
   connect(slot);
   slots.set(c.id, slot);
   return slot;
@@ -217,7 +221,7 @@ function sync(t: number) {
       if (slot && !slot.el.paused) slot.el.pause();
       continue;
     }
-    const sl = slot ?? slotFor(c);
+    const sl = slotFor(c);
     if (!sl) continue;
     const el = sl.el;
     if (active) {

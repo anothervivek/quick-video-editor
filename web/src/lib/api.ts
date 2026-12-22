@@ -29,6 +29,14 @@ export interface Preset {
   mtime: number;
 }
 
+export interface StabStatus {
+  state: 'none' | 'running' | 'done' | 'error';
+  phase?: 'analyze' | 'render';
+  progress: number;
+  url?: string;
+  error?: string | null;
+}
+
 export interface ExportJob {
   id: string;
   status: 'running' | 'done' | 'error' | 'canceled';
@@ -53,6 +61,12 @@ export const api = {
   thumbUrl: (name: string) => `/api/media/${encodeURIComponent(name)}/thumb`,
   filmstripUrl: (name: string) => `/api/media/${encodeURIComponent(name)}/filmstrip`,
   waveform: (name: string) => fetch(`/api/media/${encodeURIComponent(name)}/waveform`).then((r) => json<{ rate: number; peaks: number[] }>(r)),
+
+  stabStatus: (name: string, level: string) => fetch(`/api/media/${encodeURIComponent(name)}/stabilize?level=${level}`).then((r) => json<StabStatus>(r)),
+  stabStart: (name: string, level: string) => post(`/api/media/${encodeURIComponent(name)}/stabilize?level=${level}`).then((r) => json<StabStatus>(r)),
+
+  session: () => fetch('/api/session').then((r) => json<unknown>(r)),
+  saveSession: (body: unknown, keepalive = false) => fetch('/api/session', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive }),
 
   luts: () => fetch('/api/luts').then((r) => json<LutEntry[]>(r)),
   lutFile: (id: string) => fetch('/luts/' + id.split('/').map(encodeURIComponent).join('/')),

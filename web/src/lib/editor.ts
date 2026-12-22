@@ -2,13 +2,15 @@
 // Timeline edits live in ./actions, playback + compositing in ./engine.
 
 import { createStore, useStore } from './store';
-import { api, LutEntry, MediaItem, Preset } from './api';
+import { api, LutEntry, MediaItem, Preset, StabStatus } from './api';
 import { DEFAULT_PARAMS, GradeParams, normalizeParams } from './grade';
 import { Lut3D, decodeImage, lutFromImage, parseCube, sampleLut } from './lut';
 import { EMPTY_PROJECT, Project, newClip, newTrack, normalizeProject } from './project';
 
-export type LeftTab = 'media' | 'text' | 'luts' | 'presets';
-export type RightTab = 'adjust' | 'curves' | 'wheels' | 'effects' | 'layer' | 'canvas';
+export type LeftTab = 'media' | 'text' | 'filters';
+/** 'clip' shows the selected clip, or the project settings when nothing is selected. */
+export type RightTab = 'clip' | 'color';
+export type ColorSection = 'basic' | 'curves' | 'wheels' | 'effects';
 
 export interface LutInfo { layout?: string; error?: string; thumb?: string }
 
@@ -35,6 +37,8 @@ export interface EditorState {
 
   leftTab: LeftTab;
   rightTab: RightTab;
+  colorSection: ColorSection;
+  stab: Record<string, StabStatus>; // `${media}|${level}`
   split: number | null;
   bypass: boolean;
   previewMuted: boolean;
@@ -64,7 +68,9 @@ export const editor = createStore<EditorState>({
   lutsVersion: 0,
   presets: [],
   leftTab: 'media',
-  rightTab: 'adjust',
+  rightTab: 'clip',
+  colorSection: 'basic',
+  stab: {},
   split: null,
   bypass: false,
   previewMuted: false,
@@ -301,46 +307,53 @@ export async function deletePreset(name: string) {
 
 
 // ---------------------------------------------------------------- session persistence
+// The open edit is saved next to the user's files (server side), so it
+// survives restarts of the app and of the browser alike.
 
-const SESSION_KEY = 'qve.session.v2';
+const LOCAL_KEY = 'qve.session.v2';
 const OLD_SESSION_KEY = 'qve.session.v1';
+let restored = false;
 
-export function saveSession() {
+export function saveSession(unloading = false) {
+  if (!restored) return; // never overwrite the saved edit with the empty startup state
   const s = editor.get();
-  try {
-    localStorage.setItem(SESSION_KEY, JSON.stringify({ project: s.project, params: s.params, time: s.time }));
-  } catch { /* storage unavailable */ }
+  api.saveSession({ project: s.project, params: s.params, time: s.time }, unloading).catch(() => {});
 }
 
-export function restoreSession(media: MediaItem[]) {
+function applySaved(saved: { project?: Partial<Project>; params?: unknown; time?: unknown }, media: MediaItem[]) {
+  const project = normalizeProject(saved.project);
+  const known = new Set(media.map((m) => m.name));
+  const missing = project.clips.filter((c) => c.media && !known.has(c.media));
+  if (missing.length) toast(`${missing.length} clip${missing.length > 1 ? 's' : ''} removed: media file not found`);
+  editor.set({
+    project: { ...project, clips: project.clips.filter((c) => !c.media || known.has(c.media)) },
+    params: normalizeParams(saved.params as Partial<GradeParams>),
+    time: Number(saved.time) || 0,
+  });
+}
+
+export async function restoreSession(media: MediaItem[]) {
   try {
-    const raw = localStorage.getItem(SESSION_KEY);
-    if (raw) {
-      const saved = JSON.parse(raw);
-      const project = normalizeProject(saved.project);
-      const known = new Set(media.map((m) => m.name));
-      const missing = project.clips.filter((c) => c.media && !known.has(c.media));
-      if (missing.length) toast(`${missing.length} clip${missing.length > 1 ? 's' : ''} removed: media file not found`);
-      editor.set({
-        project: { ...project, clips: project.clips.filter((c) => !c.media || known.has(c.media)) },
-        params: normalizeParams(saved.params),
-        time: Number(saved.time) || 0,
-      });
-      return;
-    }
+    const saved = await api.session().catch(() => null);
+    if (saved && typeof saved === 'object') return applySaved(saved, media);
+    // Older versions kept the session in the browser.
+    const local = localStorage.getItem(LOCAL_KEY);
+    if (local) return applySaved(JSON.parse(local), media);
     // Sessions from the single-clip version: one clip, its trim and its grade.
     const old = localStorage.getItem(OLD_SESSION_KEY);
     if (!old) return;
-    const saved = JSON.parse(old);
-    const item = media.find((m) => m.name === saved.clip);
+    const prev = JSON.parse(old);
+    const item = media.find((m) => m.name === prev.clip);
     let project = EMPTY_PROJECT;
     if (item && !item.error) {
       const track = newTrack('media', project);
-      const start = Number(saved.trim?.start) || 0;
-      const end = Number(saved.trim?.end) || item.duration;
+      const start = Number(prev.trim?.start) || 0;
+      const end = Number(prev.trim?.end) || item.duration;
       const clip = newClip('video', track.id, 0, end - start, { media: item.name, in: start, out: end });
       project = { canvas: { ...project.canvas, w: item.width, h: item.height, fps: Math.round(item.fps) || 30 }, tracks: [track], clips: [clip] };
     }
-    editor.set({ project, params: normalizeParams(saved.params) });
-  } catch { /* ignore corrupt session */ }
+    editor.set({ project, params: normalizeParams(prev.params) });
+  } catch { /* ignore a corrupt session */ } finally {
+    restored = true;
+  }
 }

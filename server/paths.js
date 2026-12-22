@@ -4,17 +4,29 @@ import { fileURLToPath } from 'node:url';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
+/**
+ * Where the user's files live. Running from source (npm start) keeps them in
+ * the project folder; the desktop app sets QVE_DATA to ~/Documents/Quick Video Editor.
+ */
+export const DATA = process.env.QVE_DATA ? path.resolve(process.env.QVE_DATA) : ROOT;
+
 export const DIRS = {
-  luts: path.join(ROOT, 'luts'),
-  media: path.join(ROOT, 'media'),
-  exports: path.join(ROOT, 'exports'),
-  presets: path.join(ROOT, 'presets'),
-  cache: path.join(ROOT, '.cache'),
+  luts: path.join(DATA, 'luts'),
+  media: path.join(DATA, 'media'),
+  exports: path.join(DATA, 'exports'),
+  presets: path.join(DATA, 'presets'),
+  cache: path.join(DATA, '.cache'),
 };
 
+export const SESSION_FILE = path.join(DATA, '.session.json');
+
 export function ensureDirs() {
+  const fresh = !fs.existsSync(DIRS.luts);
   for (const dir of Object.values(DIRS)) fs.mkdirSync(dir, { recursive: true });
-  for (const sub of ['thumbs', 'strips', 'proxy', 'waves']) fs.mkdirSync(path.join(DIRS.cache, sub), { recursive: true });
+  for (const sub of ['thumbs', 'strips', 'proxy', 'waves', 'stab']) fs.mkdirSync(path.join(DIRS.cache, sub), { recursive: true });
+  // First launch of the app: start the LUT library with the bundled examples.
+  const seed = process.env.QVE_SEED_LUTS;
+  if (fresh && seed && fs.existsSync(seed)) fs.cpSync(seed, path.join(DIRS.luts, 'Examples'), { recursive: true });
 }
 
 /** Resolve `rel` inside `base`, refusing anything that escapes it. */

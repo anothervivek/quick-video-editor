@@ -1,34 +1,51 @@
-import { useMemo, useRef, useState } from 'react';
-import { editor, useEditor, setParams, savePreset, applyPreset, deletePreset, captureThumbSource } from '../lib/editor';
+import { ReactNode, useMemo, useRef, useState } from 'react';
+import { editor, useEditor, setParams, savePreset, applyPreset, deletePreset, captureThumbSource, LeftTab } from '../lib/editor';
 import { importFiles, removeMedia, addMedia, addText, TEXT_PRESETS } from '../lib/actions';
 import { activeVideo } from '../lib/engine';
 import { api, MediaKind } from '../lib/api';
 import { DEFAULT_TEXT } from '../lib/project';
 import { dnd } from './Timeline';
-import { Slider, Segmented, Tabs, fmtTime } from './Controls';
-import { Film, Lut, Bookmark, Plus, Folder, Search, Trash, Music, TextIcon } from './Icons';
+import { Slider, fmtTime } from './Controls';
+import { Film, Lut, Plus, Folder, Search, Trash, Music, TextIcon } from './Icons';
+
+const RAIL: { value: LeftTab; label: string; icon: ReactNode }[] = [
+  { value: 'media', label: 'Media', icon: <Film width={20} height={20} /> },
+  { value: 'text', label: 'Text', icon: <TextIcon width={20} height={20} /> },
+  { value: 'filters', label: 'Filters', icon: <Lut width={20} height={20} /> },
+];
+
+/** The vertical icon bar on the far left. */
+export function Rail() {
+  const tab = useEditor((s) => s.leftTab);
+  return (
+    <nav className="rail">
+      {RAIL.map((r) => (
+        <button key={r.value} className={'rail-btn' + (tab === r.value ? ' on' : '')} onClick={() => editor.set({ leftTab: r.value })}>
+          {r.icon}
+          <span>{r.label}</span>
+        </button>
+      ))}
+    </nav>
+  );
+}
 
 export function LeftPanel() {
   const tab = useEditor((s) => s.leftTab);
   return (
     <aside className="panel left">
-      <Tabs
-        value={tab}
-        onChange={(leftTab) => editor.set({ leftTab })}
-        tabs={[
-          { value: 'media', label: 'Media', icon: <Film /> },
-          { value: 'text', label: 'Text', icon: <TextIcon /> },
-          { value: 'luts', label: 'LUTs', icon: <Lut /> },
-          { value: 'presets', label: 'Presets', icon: <Bookmark /> },
-        ]}
-      />
-      <div className="panel-body">
-        {tab === 'media' && <MediaPanel />}
-        {tab === 'text' && <TextPanel />}
-        {tab === 'luts' && <LutPanel />}
-        {tab === 'presets' && <PresetsPanel />}
-      </div>
+      {tab === 'media' && <MediaPanel />}
+      {tab === 'text' && <TextPanel />}
+      {tab === 'filters' && <FiltersPanel />}
     </aside>
+  );
+}
+
+function PanelHead({ title, children }: { title: string; children?: ReactNode }) {
+  return (
+    <header className="panel-head">
+      <h2>{title}</h2>
+      <div className="row">{children}</div>
+    </header>
   );
 }
 
@@ -43,24 +60,32 @@ function MediaPanel() {
 
   return (
     <>
-      <div className="panel-toolbar">
-        <button className="btn primary" onClick={() => input.current?.click()}><Plus /> Import</button>
-        <div className="chips grow">
+      <PanelHead title="Media">
+        <button className="icon-btn" onClick={() => api.reveal('media')} title="Show media folder in Finder"><Folder /></button>
+        <button className="btn primary sm" onClick={() => input.current?.click()}><Plus width={13} height={13} /> Import</button>
+        <input ref={input} type="file" multiple accept="video/*,image/*,audio/*,.mov,.mkv" hidden onChange={(e) => { importFiles([...(e.target.files ?? [])], 'media'); e.target.value = ''; }} />
+      </PanelHead>
+      <div className="panel-body">
+      {media.length > 0 && (
+        <div className="chips">
           {(['all', 'video', 'image', 'audio'] as const).map((k) => (
-            <button key={k} className={filter === k ? 'on' : ''} onClick={() => setFilter(k)}>{k === 'all' ? 'All' : k === 'video' ? 'Video' : k === 'image' ? 'Photos' : 'Audio'}</button>
+            <button key={k} className={filter === k ? 'on' : ''} onClick={() => setFilter(k)}>{k === 'all' ? 'All' : k === 'video' ? 'Videos' : k === 'image' ? 'Photos' : 'Audio'}</button>
           ))}
         </div>
-        <button className="icon-btn" onClick={() => api.reveal('media')} title="Open media folder"><Folder /></button>
-        <input ref={input} type="file" multiple accept="video/*,image/*,audio/*,.mov,.mkv" hidden onChange={(e) => { importFiles([...(e.target.files ?? [])], 'media'); e.target.value = ''; }} />
-      </div>
+      )}
       {uploads.map((u) => (
         <div key={u.name} className="upload-row">
           <span>{u.name}</span>
           <div className="bar"><div style={{ width: `${u.progress * 100}%` }} /></div>
         </div>
       ))}
-      {!media.length && !uploads.length && <p className="hint">Import videos, photos or music, or drop them anywhere. Files are copied into the <b>media/</b> folder.</p>}
-      {media.length > 0 && <p className="hint inline">Click to add to the timeline, or drag onto a track.</p>}
+      {!media.length && !uploads.length && (
+        <button className="drop-card" onClick={() => input.current?.click()}>
+          <Plus width={18} height={18} />
+          <b>Import videos, photos or music</b>
+          <span>or drop files anywhere in the window</span>
+        </button>
+      )}
       <div className="media-grid">
         {shown.map((m) => (
           <button
@@ -89,6 +114,8 @@ function MediaPanel() {
           </button>
         ))}
       </div>
+      {media.length > 0 && <p className="hint inline">Click a file to add it to the end of the timeline, or drag it onto a track.</p>}
+      </div>
     </>
   );
 }
@@ -96,7 +123,9 @@ function MediaPanel() {
 function TextPanel() {
   return (
     <>
-      <p className="hint">Click a style to add it at the playhead, or drag it onto the timeline. Edit the words in the <b>Layer</b> tab or double-click the text in the viewer.</p>
+      <PanelHead title="Text" />
+      <div className="panel-body">
+      <p className="hint">Click a style to add it at the playhead, or drag it onto the timeline. Double-click text in the player to change the words.</p>
       <div className="text-presets">
         {TEXT_PRESETS.map((t) => {
           const st = { ...DEFAULT_TEXT, ...t.style };
@@ -129,11 +158,12 @@ function TextPanel() {
           );
         })}
       </div>
+      </div>
     </>
   );
 }
 
-function LutPanel() {
+function FiltersPanel() {
   const luts = useEditor((s) => s.luts);
   const info = useEditor((s) => s.lutInfo);
   const lut = useEditor((s) => s.params.lut);
@@ -149,17 +179,17 @@ function LutPanel() {
 
   return (
     <>
-      <div className="panel-toolbar">
-        <div className="search">
-          <Search width={14} height={14} />
-          <input placeholder="Search LUTs" value={query} onChange={(e) => setQuery(e.target.value)} />
-        </div>
-        <button className="icon-btn" onClick={() => input.current?.click()} title="Add LUT files"><Plus /></button>
-        <button className="icon-btn" onClick={() => api.reveal('luts')} title="Open LUT folder"><Folder /></button>
+      <PanelHead title="Filters">
+        <button className="icon-btn" onClick={() => api.reveal('luts')} title="Show LUT folder in Finder"><Folder /></button>
+        <button className="btn sm" onClick={() => input.current?.click()} title="Add .cube, .png or .jpg LUTs"><Plus width={13} height={13} /> Add LUT</button>
         <input ref={input} type="file" multiple accept=".cube,.png,.jpg,.jpeg" hidden onChange={(e) => { importFiles([...(e.target.files ?? [])], 'lut'); e.target.value = ''; }} />
+      </PanelHead>
+      <div className="panel-body">
+      <p className="hint">A filter (LUT) colors every clip in the edit. Fine-tune it in the <b>Color</b> tab on the right.</p>
+      <div className="search">
+        <Search width={14} height={14} />
+        <input placeholder="Search filters" value={query} onChange={(e) => setQuery(e.target.value)} />
       </div>
-
-      <LutDropZone onBrowse={() => input.current?.click()} />
 
       {current && (
         <div className="lut-active">
@@ -168,14 +198,6 @@ function LutPanel() {
             <span className="dim small">{info[current.id]?.layout}</span>
           </div>
           <Slider label="Intensity" value={lut.intensity} min={0} max={100} defaultValue={100} onChange={(v) => setParams((p) => ({ ...p, lut: { ...p.lut, intensity: v } }))} format={(v) => `${Math.round(v)}%`} />
-          <div className="row">
-            <span className="dim small">Apply</span>
-            <Segmented
-              value={lut.order}
-              onChange={(order) => setParams((p) => ({ ...p, lut: { ...p.lut, order } }))}
-              options={[{ value: 'before', label: 'Before adjust' }, { value: 'after', label: 'After adjust' }]}
-            />
-          </div>
         </div>
       )}
 
@@ -202,9 +224,12 @@ function LutPanel() {
         })}
       </div>
 
+      {luts.length === 0 && <LutDropZone onBrowse={() => input.current?.click()} />}
       {hasClips && luts.length > 0 && (
-        <button className="btn ghost full" onClick={() => captureThumbSource(activeVideo())}>Refresh previews from current frame</button>
+        <button className="btn ghost sm full" onClick={() => captureThumbSource(activeVideo())}>Refresh thumbnails from the current frame</button>
       )}
+      <SavedLooks />
+      </div>
     </>
   );
 }
@@ -226,7 +251,7 @@ function LutDropZone({ onBrowse }: { onBrowse: () => void }) {
   );
 }
 
-function PresetsPanel() {
+function SavedLooks() {
   const presets = useEditor((s) => s.presets);
   const [name, setName] = useState('');
   const save = () => {
@@ -235,20 +260,21 @@ function PresetsPanel() {
     savePreset(n).then(() => setName(''));
   };
   return (
-    <>
+    <section className="saved-looks">
+      <h3>My looks</h3>
       <div className="panel-toolbar">
-        <input className="text-input" placeholder="Preset name" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && save()} />
-        <button className="btn primary" onClick={save} disabled={!name.trim()}>Save</button>
+        <input className="text-input" placeholder="Name this look" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && save()} />
+        <button className="btn sm" onClick={save} disabled={!name.trim()}>Save</button>
       </div>
-      {!presets.length && <p className="hint">Save the current look (LUT, adjustments, curves, wheels and effects) to reuse it in other edits. Presets live in the <b>presets/</b> folder.</p>}
+      {!presets.length && <p className="hint inline">Save the filter and every Color setting together, to reuse them in other edits.</p>}
       <div className="preset-list">
         {presets.map((p) => (
           <div key={p.name} className="preset-row">
             <button className="preset-name" onClick={() => applyPreset(p)}>{p.name}</button>
-            <button className="icon-btn sm" title="Delete preset" onClick={() => confirm(`Delete preset "${p.name}"?`) && deletePreset(p.name)}><Trash width={14} height={14} /></button>
+            <button className="icon-btn sm" title="Delete look" onClick={() => confirm(`Delete the look "${p.name}"?`) && deletePreset(p.name)}><Trash width={14} height={14} /></button>
           </div>
         ))}
       </div>
-    </>
+    </section>
   );
 }

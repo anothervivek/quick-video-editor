@@ -5,6 +5,7 @@ import { bakeGrade } from '../lib/grade';
 import { ImageLayout, lutToCube, lutToImage } from '../lib/lut';
 import { projectDuration } from '../lib/project';
 import { buildExport, outputSize } from '../lib/exporter';
+import { pendingStab } from '../lib/stabilize';
 import { Segmented, fmtTime } from './Controls';
 import { Close } from './Icons';
 
@@ -22,6 +23,9 @@ const LUT_FORMATS: Record<LutFormat, { label: string; size: number; layout?: Ima
 export function ExportModal() {
   const project = useEditor((s) => s.project);
   const media = useEditor((s) => s.media);
+  const stab = useEditor((s) => s.stab);
+  const waiting = pendingStab(project.clips, stab);
+  const stabPct = waiting.length ? Math.round((waiting.reduce((a, c) => a + (stab[`${c.media}|${c.stabilize}`]?.progress ?? 0), 0) / waiting.length) * 100) : 100;
   const duration = projectDuration(project);
   const hasEdit = duration > 0;
   const firstName = project.clips.find((c) => c.media)?.media;
@@ -128,7 +132,13 @@ export function ExportModal() {
               </div>
             )}
             <p className="summary">{outDims} · {fmtTime(duration, project.canvas.fps)} · {project.canvas.fps} fps · {project.clips.length} clip{project.clips.length === 1 ? '' : 's'} on {project.tracks.length} track{project.tracks.length === 1 ? '' : 's'}{project.clips.some((c) => media.find((m) => m.name === c.media)?.hdr) ? ' · HDR sources exported as SDR without tone mapping' : ''}</p>
-            <button className="btn primary full lg" onClick={startVideo} disabled={busy}>Export video</button>
+            {waiting.length > 0 && (
+              <div className="stab-status">
+                <div className="row space"><span>Waiting for stabilization to finish ({waiting.length} clip{waiting.length > 1 ? 's' : ''})…</span><span className="num">{stabPct}%</span></div>
+                <div className="bar"><div style={{ width: `${stabPct}%` }} /></div>
+              </div>
+            )}
+            <button className="btn primary full lg" onClick={startVideo} disabled={busy || waiting.length > 0}>Export video</button>
           </>
         )}
 

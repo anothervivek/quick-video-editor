@@ -1,23 +1,37 @@
-import { useEffect, useState } from 'react';
-import { editor, useEditor, undo, redo, replaceParams, refreshMedia, refreshLuts, refreshPresets, restoreSession, saveSession } from './lib/editor';
+import { useEffect, useRef, useState } from 'react';
+import { editor, useEditor, undo, redo, refreshMedia, refreshLuts, refreshPresets, restoreSession, saveSession } from './lib/editor';
 import {
   togglePlay, stepFrames, seek, importFiles, splitAtPlayhead, deleteClips, duplicateClips, trimToPlayhead, select,
 } from './lib/actions';
-import { DEFAULT_PARAMS, isDefault } from './lib/grade';
 import { projectDuration } from './lib/project';
-import { LeftPanel } from './components/LeftPanel';
+import { LeftPanel, Rail } from './components/LeftPanel';
 import { Viewer } from './components/Viewer';
 import { Inspector } from './components/Inspector';
 import { Timeline, zoomTimeline } from './components/Timeline';
 import { ExportModal } from './components/ExportModal';
 import { fmtTime } from './components/Controls';
-import { Undo, Redo, Export, Reset } from './components/Icons';
+import { Undo, Redo, Export } from './components/Icons';
+
+/** Running inside the desktop app (Electron) rather than a browser tab. */
+const DESKTOP = new URLSearchParams(location.search).has('desktop');
+if (DESKTOP) document.documentElement.classList.add('desktop');
 
 export function App() {
   const exportOpen = useEditor((s) => s.exportOpen);
   const toastMsg = useEditor((s) => s.toast);
   const tlHeight = useEditor((s) => s.timelineHeight);
   const [dragging, setDragging] = useState(false);
+  const importInput = useRef<HTMLInputElement>(null);
+
+  // Hooks for the desktop app's menu bar.
+  useEffect(() => {
+    (window as unknown as { __qve: unknown }).__qve = {
+      importMedia: () => importInput.current?.click(),
+      openExport: () => editor.set({ exportOpen: true }),
+      undo, redo,
+      selectAll: () => select(editor.get().project.clips.map((c) => c.id)),
+    };
+  }, []);
 
   // Initial load + live LUT folder updates.
   useEffect(() => {
@@ -40,7 +54,7 @@ export function App() {
       clearTimeout(t);
       t = window.setTimeout(saveSession, 500);
     });
-    const flush = () => saveSession();
+    const flush = () => saveSession(true);
     window.addEventListener('beforeunload', flush);
     return () => { unsub(); clearTimeout(t); window.removeEventListener('beforeunload', flush); };
   }, []);
@@ -110,6 +124,7 @@ export function App() {
   return (
     <div className="app" style={{ ['--tl-h' as string]: `${tlHeight}px` }} onDragOver={onDragOver} onDrop={onDrop}>
       <TopBar />
+      <Rail />
       <LeftPanel />
       <Viewer />
       <Inspector />
@@ -117,6 +132,7 @@ export function App() {
       {exportOpen && <ExportModal />}
       {toastMsg && <div className="toast">{toastMsg}</div>}
       {dragging && <div className="drop-overlay"><div>Drop videos, photos, music or LUTs</div></div>}
+      <input ref={importInput} type="file" multiple accept="video/*,image/*,audio/*,.mov,.mkv,.cube" hidden onChange={(e) => { importFiles([...(e.target.files ?? [])]); e.target.value = ''; }} />
     </div>
   );
 }
@@ -124,7 +140,6 @@ export function App() {
 function TopBar() {
   const canUndo = useEditor((s) => s.past.length > 0);
   const canRedo = useEditor((s) => s.future.length > 0);
-  const params = useEditor((s) => s.params);
   const project = useEditor((s) => s.project);
   const duration = projectDuration(project);
   return (
@@ -133,14 +148,13 @@ function TopBar() {
         <span className="logo" />
         <span>Quick Video Editor</span>
         {project.clips.length > 0 && (
-          <span className="dim clip-name">/ {project.canvas.w}×{project.canvas.h} · {fmtTime(duration)} · {project.clips.length} clip{project.clips.length === 1 ? '' : 's'}</span>
+          <span className="dim clip-name">{project.canvas.w}×{project.canvas.h} · {project.canvas.fps} fps · {fmtTime(duration)}</span>
         )}
       </div>
       <div className="row">
         <button className="icon-btn" onClick={undo} disabled={!canUndo} title="Undo (⌘Z)"><Undo /></button>
         <button className="icon-btn" onClick={redo} disabled={!canRedo} title="Redo (⇧⌘Z)"><Redo /></button>
-        <button className="btn ghost" onClick={() => replaceParams(DEFAULT_PARAMS)} disabled={isDefault(params)} title="Reset the whole grade"><Reset width={14} height={14} /> Reset look</button>
-        <button className="btn primary" onClick={() => editor.set({ exportOpen: true })} title="Export (⌘E)"><Export width={14} height={14} /> Export</button>
+        <button className="btn primary" onClick={() => editor.set({ exportOpen: true })} disabled={!project.clips.length} title="Export (⌘E)"><Export width={14} height={14} /> Export</button>
       </div>
     </header>
   );

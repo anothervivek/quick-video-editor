@@ -4,6 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { DIRS } from './paths.js';
+import { FFMPEG, FFPROBE } from './bin.js';
 
 export const VIDEO_EXT = new Set(['.mp4', '.mov', '.m4v', '.mkv', '.webm', '.avi', '.mts', '.mxf']);
 export const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp']);
@@ -53,7 +54,7 @@ export async function probe(file) {
   const key = cacheKey(file, stat);
   if (probeCache.has(key)) return probeCache.get(key);
 
-  const { stdout } = await run('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', file]);
+  const { stdout } = await run(FFPROBE, ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', file]);
   const json = JSON.parse(stdout);
   const v = json.streams.find((s) => s.codec_type === 'video' && s.disposition?.attached_pic !== 1);
   const a = json.streams.find((s) => s.codec_type === 'audio');
@@ -139,12 +140,14 @@ export async function trashMedia(name) {
   if (info) {
     for (const [dir, ext] of [['thumbs', '.jpg'], ['strips', '.jpg'], ['proxy', '.mp4'], ['proxy', '.m4a'], ['waves', '.json']])
       fs.rmSync(path.join(DIRS.cache, dir, info.key + ext), { force: true });
+    const stab = path.join(DIRS.cache, 'stab');
+    for (const f of fs.readdirSync(stab)) if (f.startsWith(info.key)) fs.rmSync(path.join(stab, f), { force: true });
   }
 }
 
 const pending = new Map();
 /** Run `make(outPath)` once per output path, even if requested concurrently. */
-function once(outPath, make) {
+export function once(outPath, make) {
   if (fs.existsSync(outPath)) return Promise.resolve(outPath);
   if (!pending.has(outPath)) {
     const tmp = outPath + '.part' + path.extname(outPath);
@@ -163,7 +166,7 @@ export async function thumbnail(name) {
   if (info.kind === 'audio') throw Object.assign(new Error('Audio has no thumbnail'), { status: 404 });
   const out = path.join(DIRS.cache, 'thumbs', info.key + '.jpg');
   const at = Math.min(1, info.duration * 0.1).toFixed(3);
-  return once(out, (tmp) => run('ffmpeg', ['-v', 'error', '-y', '-ss', at, '-i', file, '-frames:v', '1', '-vf', 'scale=320:-2', '-q:v', '4', tmp]));
+  return once(out, (tmp) => run(FFMPEG, ['-v', 'error', '-y', '-ss', at, '-i', file, '-frames:v', '1', '-vf', 'scale=320:-2', '-q:v', '4', tmp]));
 }
 
 export const STRIP_FRAMES = 30;
@@ -176,7 +179,7 @@ export async function filmstrip(name) {
   const out = path.join(DIRS.cache, 'strips', info.key + '.jpg');
   const fps = (STRIP_FRAMES / Math.max(info.duration, 0.1)).toFixed(6);
   const fast = info.duration > 60 ? ['-skip_frame', 'nokey'] : [];
-  return once(out, (tmp) => run('ffmpeg', [
+  return once(out, (tmp) => run(FFMPEG, [
     '-v', 'error', '-y', ...fast, '-i', file,
     '-vf', `fps=${fps},scale=-2:90,tile=${STRIP_FRAMES}x1`,
     '-frames:v', '1', '-q:v', '5', tmp,
@@ -194,12 +197,12 @@ export async function ensurePreview(name) {
   if (!info.needsProxy) return `/media/${encodeURIComponent(name)}`;
   if (info.kind === 'audio') {
     const out = path.join(DIRS.cache, 'proxy', info.key + '.m4a');
-    await once(out, (tmp) => run('ffmpeg', ['-v', 'error', '-y', '-i', file, '-vn', '-c:a', 'aac', '-b:a', '192k', '-f', 'mp4', tmp]));
+    await once(out, (tmp) => run(FFMPEG, ['-v', 'error', '-y', '-i', file, '-vn', '-c:a', 'aac', '-b:a', '192k', '-f', 'mp4', tmp]));
     return `/cache/proxy/${info.key}.m4a`;
   }
   const out = path.join(DIRS.cache, 'proxy', info.key + '.mp4');
   const { matrix, range } = inputColor(info);
-  await once(out, (tmp) => run('ffmpeg', [
+  await once(out, (tmp) => run(FFMPEG, [
     '-v', 'error', '-y', '-i', file,
     '-vf', `scale=in_color_matrix=${matrix}:in_range=${range}:flags=accurate_rnd+full_chroma_int,format=gbrp16le,` +
       'scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv420p',
@@ -221,7 +224,7 @@ export async function waveform(name) {
   await once(out, (tmp) => new Promise((resolve, reject) => {
     const sampleRate = 2000;
     const per = sampleRate / WAVE_RATE;
-    const proc = spawn('ffmpeg', ['-v', 'error', '-i', file, '-vn', '-ac', '1', '-ar', String(sampleRate), '-f', 's16le', 'pipe:1']);
+    const proc = spawn(FFMPEG, ['-v', 'error', '-i', file, '-vn', '-ac', '1', '-ar', String(sampleRate), '-f', 's16le', 'pipe:1']);
     const peaks = [];
     let max = 0, count = 0, carry = null;
     proc.stdout.on('data', (chunk) => {

@@ -67,6 +67,20 @@ export function Segmented<T extends string | number>({ value, options, onChange 
   );
 }
 
+/** On/off switch. */
+export function Switch({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      className={'switch' + (checked ? ' on' : '')}
+      onClick={(e) => { e.preventDefault(); onChange(!checked); }}
+    ><i /></button>
+  );
+}
+
 export function Tabs<T extends string>({ value, tabs, onChange }: { value: T; tabs: { value: T; label: string; icon?: ReactNode }[]; onChange: (v: T) => void }) {
   return (
     <nav className="tabs">
