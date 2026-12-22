@@ -1,0 +1,257 @@
+// The project at time t -> a FrameDesc for the Renderer. Shared by the preview
+// (engine.ts) and the export (exporter.ts); only where source pictures come
+// from differs (a SourceProvider).
+
+import type { MediaItem } from './api';
+import { DEFAULT_PARAMS, GradeParams, bakeGrade } from './grade';
+import { Lut3D } from './lut';
+import {
+  Box, Clip, ClipAdjust, DEFAULT_ADJUST, Project, clipDur, clipEnd, fadeAt, layerBox, prevAdjacent, visibleAt,
+} from './project';
+import { animOffset, applyKeyframes, sourceTimeAt } from './anim';
+import { clipBox, rawSourceSize, renderTextCanvas } from './layout';
+import { effectById } from './effects';
+import type { EffectPass, FrameBackground, FrameDesc, FrameItem, LayerDesc, Renderer } from './renderer';
+import { stickerCanvas } from './stickers';
+
+export interface SourceProvider {
+  /** Upload the video frame for source time `src` (original media time) and return its texture key, or null if not ready. */
+  video(c: Clip, src: number, r: Renderer): string | null;
+  /** Upload an image file and return its texture key, or null. */
+  image(name: string, r: Renderer): string | null;
+  /** Optional segmentation matte for clips with removeBg (texture key, red = keep). */
+  matte?(c: Clip, sourceKey: string, r: Renderer): string | null;
+}
+
+export interface ComposeState {
+  project: Project;
+  media: MediaItem[];
+  getLut: (id: string | null) => Lut3D | null;
+}
+
+// ---------------------------------------------------------------- clip LUTs (per-clip adjust)
+
+const isDefaultAdjust = (a: ClipAdjust) => JSON.stringify(a) === JSON.stringify(DEFAULT_ADJUST);
+const lutCache = new Map<string, Lut3D>();
+
+export function adjustParams(a: ClipAdjust): GradeParams {
+  const d = DEFAULT_PARAMS;
+  return {
+    ...d,
+    lut: { id: a.lut.id, intensity: a.lut.intensity, order: 'before' },
+    light: { ...d.light, exposure: a.exposure, brightness: a.brightness, contrast: a.contrast, highlights: a.highlights, shadows: a.shadows },
+    color: { ...d.color, temperature: a.temperature, tint: a.tint, vibrance: a.vibrance, saturation: a.saturation, hue: a.hue },
+    finish: { ...d.finish, fade: a.fade },
+  };
+}
+
+/** Texture key of the clip's own adjust LUT (baked on demand), or null. */
+function clipLutKey(c: Clip, r: Renderer, getLut: ComposeState['getLut']): string | null {
+  const a = c.adjust;
+  if (!a || isDefaultAdjust({ ...a, sharpen: 0, vignette: 0 } as ClipAdjust) && !a.lut.id) return null;
+  const { sharpen: _s, vignette: _v, ...rest } = a;
+  const key = 'adj:' + JSON.stringify(rest);
+  if (!r.hasClipLut(key)) {
+    let lut = lutCache.get(key);
+    if (!lut) {
+      lut = bakeGrade(adjustParams(a), getLut(a.lut.id), 33);
+      lutCache.set(key, lut);
+      if (lutCache.size > 64) lutCache.delete(lutCache.keys().next().value!);
+    }
+    r.setClipLut(key, lut);
+  }
+  return key;
+}
+
+// ---------------------------------------------------------------- text
+
+const textHashes = new Map<string, string>();
+
+/** Characters revealed by a typewriter animation. */
+function revealText(content: string, reveal: number): string {
+  if (reveal >= 1) return content;
+  const chars = [...content];
+  return chars.slice(0, Math.floor(chars.length * Math.max(0, reveal))).join('');
+}
+
+// ---------------------------------------------------------------- layers
+
+interface Resolved { clip: Clip; local: number; layer: LayerDesc }
+
+/** One clip at timeline time t as a renderer layer, or null if its picture isn't ready. */
+export function resolveLayer(c: Clip, t: number, st: ComposeState, r: Renderer, src: SourceProvider): Resolved | null {
+  const p = st.project;
+  const local = t - c.start;
+  const dur = clipDur(c);
+  const rc = applyKeyframes(c, local);
+  const off = animOffset(rc, Math.max(0, Math.min(dur, local)));
+
+  let key: string | null = null;
+  let box: Box;
+  if (c.kind === 'video') {
+    key = src.video(c, sourceTimeAt(c, local), r);
+    box = clipBox(rc, p.canvas, st.media);
+  } else if (c.kind === 'image') {
+    key = c.media ? src.image(c.media, r) : null;
+    box = clipBox(rc, p.canvas, st.media);
+  } else if (c.kind === 'sticker') {
+    key = 'stk:' + c.sticker;
+    if (!r.hasTexture(key)) {
+      const cv = c.sticker ? stickerCanvas(c.sticker) : null;
+      if (cv) r.upload(key, cv, cv.width, cv.height); else key = null;
+    }
+    box = clipBox(rc, p.canvas, st.media);
+  } else if (c.kind === 'text' && rc.text) {
+    const style = off.reveal < 1 ? { ...rc.text, content: revealText(rc.text.content, off.reveal) } : rc.text;
+    key = 'txt:' + c.id;
+    const hash = JSON.stringify([style, p.canvas.w, p.canvas.h, r.scale]);
+    if (textHashes.get(key + r.canvas.width) !== hash || !r.hasTexture(key)) {
+      const cv = renderTextCanvas(style, p.canvas, r.scale);
+      r.upload(key, cv, cv.width, cv.height);
+      textHashes.set(key + r.canvas.width, hash);
+    }
+    // Box from the full text so the block doesn't shift while typing.
+    box = clipBox(rc, p.canvas, st.media);
+  } else {
+    return null;
+  }
+  if (!key) return null;
+
+  box = {
+    cx: box.cx + off.dx * p.canvas.w,
+    cy: box.cy + off.dy * p.canvas.h,
+    w: box.w * off.scale,
+    h: box.h * off.scale,
+    rot: box.rot + off.rot,
+  };
+  // While typing, the texture is narrower than the full block: keep it left/center/right aligned like the text.
+  if (c.kind === 'text' && off.reveal < 1 && rc.text) {
+    const full = rawSourceSize(rc, p.canvas, st.media);
+    const ts = r.textureSize(key);
+    if (ts && full.w > 0) {
+      const k = (rc.scale / 100) * off.scale;
+      const nw = (ts.w / r.scale) * k;
+      const dx = rc.text.align === 'left' ? -(box.w - nw) / 2 : rc.text.align === 'right' ? (box.w - nw) / 2 : 0;
+      const a = (box.rot * Math.PI) / 180;
+      box = { ...box, cx: box.cx + dx * Math.cos(a), cy: box.cy + dx * Math.sin(a), w: nw };
+    }
+  }
+
+  const effects: EffectPass[] = [];
+  const progress = dur > 0 ? Math.max(0, Math.min(1, local / dur)) : 0;
+  for (const e of rc.effects ?? []) {
+    const def = effectById(e.id);
+    if (!def) continue;
+    effects.push({ id: e.id, params: def.params.map((pp) => e.params?.[pp.key] ?? pp.def), time: local, progress, intensity: 1 });
+  }
+  if (rc.adjust?.vignette) effects.push({ id: 'vignette', params: [rc.adjust.vignette], time: local, progress, intensity: 1 });
+  if (off.blur > 0.05) effects.push({ id: 'blur', params: [off.blur * 4], time: local, progress, intensity: 1 });
+
+  const fade = fadeAt(c, Math.max(c.start, Math.min(clipEnd(c) - 1e-4, t)));
+  const layer: LayerDesc = {
+    key,
+    box,
+    opacity: Math.max(0, Math.min(1, (rc.opacity / 100) * fade * off.opacity)),
+    blend: rc.blend ?? 'normal',
+    graded: rc.graded && (c.kind === 'video' || c.kind === 'image'),
+    flipH: rc.flipH,
+    flipV: rc.flipV,
+    crop: c.kind === 'video' || c.kind === 'image' ? rc.crop : null,
+    clipLut: c.kind === 'video' || c.kind === 'image' ? clipLutKey(rc, r, st.getLut) : null,
+    chroma: rc.chroma?.on ? rc.chroma : null,
+    mask: rc.mask?.shape && rc.mask.shape !== 'none' ? rc.mask : null,
+    matte: rc.removeBg && src.matte ? src.matte(c, key, r) : null,
+    wipe: off.wipe,
+    effects,
+  };
+  return { clip: c, local, layer };
+}
+
+// ---------------------------------------------------------------- frame
+
+/** Everything visible at timeline time t. */
+export function composeFrame(t: number, st: ComposeState, r: Renderer, src: SourceProvider): FrameDesc {
+  const p = st.project;
+  const items: FrameItem[] = [];
+  const visible = visibleAt(p, t);
+
+  // Clips in an active transition are drawn as a pair.
+  const pairs = new Map<string, { from: Clip; to: Clip; progress: number }>(); // keyed by the incoming clip
+  const paired = new Set<string>();
+  for (const c of visible) {
+    if (!c.transition) continue;
+    const prev = prevAdjacent(p, c);
+    if (!prev) continue;
+    const d = c.transition.dur;
+    const t0 = c.start - d / 2;
+    if (t < t0 || t >= t0 + d) continue;
+    pairs.set(c.id, { from: prev, to: c, progress: (t - t0) / d });
+    paired.add(prev.id);
+  }
+
+  for (const c of visible) {
+    if (paired.has(c.id) && !pairs.has(c.id)) continue; // drawn with its successor
+    if (c.kind === 'effect') {
+      const e = c.effect;
+      const def = e && effectById(e.id);
+      if (!def) continue;
+      const local = t - c.start, dur = clipDur(c);
+      const fade = fadeAt(c, t);
+      items.push({ type: 'effect', pass: { id: e.id, params: def.params.map((pp) => e.params?.[pp.key] ?? pp.def), time: local, progress: dur > 0 ? local / dur : 0, intensity: fade * (c.opacity / 100) } });
+      continue;
+    }
+    const pair = pairs.get(c.id);
+    if (pair) {
+      const a = resolveLayer(pair.from, t, st, r, src);
+      const b = resolveLayer(pair.to, t, st, r, src);
+      if (!a && !b) continue;
+      const tr = pair.to.transition!;
+      // Each side's own opacity is applied inside the pair; the pair itself blends normally.
+      const fromL = a ? { ...a.layer } : null;
+      const toL = b ? { ...b.layer } : null;
+      items.push({ type: 'transition', id: tr.id, progress: pair.progress, params: [], from: fromL && premulOpacity(fromL), to: toL && premulOpacity(toL), blend: 'normal', opacity: 1 });
+      continue;
+    }
+    // Only visible because of a transition pad that isn't active.
+    if (c.start > t || clipEnd(c) <= t) continue;
+    const res = resolveLayer(c, t, st, r, src);
+    if (res) items.push({ type: 'layer', layer: res.layer });
+  }
+
+  return { items, bg: background(t, st, r, src) };
+}
+
+/** Inside a transition the layer's opacity is baked into its texture (the pair blends at full opacity). */
+function premulOpacity(l: LayerDesc): LayerDesc {
+  if (l.opacity >= 0.999) return l;
+  return { ...l, effects: [...(l.effects ?? []), { id: 'opacity', params: [l.opacity], time: 0, progress: 0, intensity: l.opacity }] };
+}
+
+function background(t: number, st: ComposeState, r: Renderer, src: SourceProvider): FrameBackground | undefined {
+  const p = st.project;
+  const cv = p.canvas;
+  if (!cv.bgMode || cv.bgMode === 'color') return undefined;
+  if (cv.bgMode === 'image') {
+    if (!cv.bgImage) return undefined;
+    const key = src.image(cv.bgImage, r);
+    const m = st.media.find((x) => x.name === cv.bgImage);
+    if (!key || !m) return undefined;
+    const box = coverBox(cv, m.width, m.height);
+    return { mode: 'image', blur: 0, layer: { key, box, opacity: 1, blend: 'normal', graded: false, flipH: false, flipV: false } };
+  }
+  // Blur: the lowest video/photo under the playhead, cover-fitted and blurred.
+  const base = visibleAt(p, t).find((c) => (c.kind === 'video' || c.kind === 'image') && t >= c.start && t < clipEnd(c));
+  if (!base) return undefined;
+  const res = resolveLayer(base, t, st, r, src);
+  if (!res) return undefined;
+  const sz = rawSourceSize(base, cv, st.media);
+  const box = coverBox(cv, sz.w, sz.h);
+  return { mode: 'blur', blur: cv.bgBlur, layer: { ...res.layer, box, opacity: 1, blend: 'normal', mask: null, chroma: null, matte: null, wipe: null, effects: [], crop: null, flipH: base.flipH, flipV: base.flipV } };
+}
+
+function coverBox(cv: { w: number; h: number }, w: number, h: number): Box {
+  const k = Math.max(cv.w / Math.max(1, w), cv.h / Math.max(1, h)) * 1.04;
+  return { cx: cv.w / 2, cy: cv.h / 2, w: w * k, h: h * k, rot: 0 };
+}
+
+export { layerBox };

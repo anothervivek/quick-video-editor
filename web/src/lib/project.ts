@@ -3,8 +3,8 @@
 // positions are normalized to the canvas (0..1, center of the layer).
 // Everything here is pure so the timeline, preview and exporter agree.
 
-export type TrackType = 'media' | 'text' | 'audio';
-export type ClipKind = 'video' | 'image' | 'text' | 'audio';
+export type TrackType = 'media' | 'text' | 'audio' | 'effect';
+export type ClipKind = 'video' | 'image' | 'text' | 'audio' | 'sticker' | 'effect';
 
 export interface TextStyle {
   content: string;
@@ -21,7 +21,57 @@ export interface TextStyle {
   bgOpacity: number; // 0..100
   shadow: boolean;
   spacing: number; // letter spacing, % of font size
+  underline: boolean;
+  lineHeight: number; // % of font size (122 = default)
+  opacity: number; // text fill 0..100
+  shadowColor: string;
+  shadowBlur: number; // % of font size
+  shadowDist: number; // % of font size
+  shadowAngle: number; // degrees, 90 = straight down
+  glow: number; // 0..100
+  glowColor: string;
+  bgRadius: number; // % of font size
+  bgPad: number; // % of font size
+  curve: number; // -100..100 arc
+  caps: 'none' | 'upper' | 'lower';
+  preset?: string; // style preset id that produced this look
+  /** Karaoke-style word highlight (captions). */
+  highlight?: { color: string; words?: { t0: number; t1: number }[] };
 }
+
+export interface Keyframe { t: number; v: number; ease: Ease } // t: s from clip start (timeline time)
+export type Ease = 'linear' | 'in' | 'out' | 'inout' | 'hold';
+
+export type BlendMode = 'normal' | 'multiply' | 'screen' | 'overlay' | 'darken' | 'lighten' | 'colordodge' | 'colorburn'
+  | 'hardlight' | 'softlight' | 'difference' | 'exclusion' | 'add' | 'subtract' | 'linearburn';
+
+export type MaskShape = 'none' | 'linear' | 'mirror' | 'circle' | 'rect' | 'heart' | 'star';
+export interface Mask { shape: MaskShape; cx: number; cy: number; w: number; h: number; rot: number; feather: number; round: number; invert: boolean }
+export interface Chroma { on: boolean; color: string; strength: number; shadow: number }
+export interface Crop { l: number; t: number; r: number; b: number } // fraction of the source cut from each side
+export interface EffectRef { id: string; params: Record<string, number> }
+export interface AnimRef { id: string; dur: number }
+export interface ClipAnim { in?: AnimRef; out?: AnimRef; loop?: { id: string; speed: number } }
+export interface Transition { id: string; dur: number }
+export interface SpeedPoint { x: number; y: number } // x: 0..1 of the clip, y: speed multiplier
+export interface ClipAdjust {
+  brightness: number; contrast: number; saturation: number; exposure: number; temperature: number; tint: number;
+  highlights: number; shadows: number; vibrance: number; hue: number; sharpen: number; fade: number; vignette: number;
+  lut: { id: string | null; intensity: number };
+}
+export interface ClipAudio { denoise: boolean; normalize: boolean; voice: string }
+
+export const DEFAULT_MASK: Mask = { shape: 'none', cx: 0.5, cy: 0.5, w: 0.5, h: 0.5, rot: 0, feather: 0, round: 0, invert: false };
+export const DEFAULT_CHROMA: Chroma = { on: false, color: '#00ff00', strength: 40, shadow: 20 };
+export const DEFAULT_CROP: Crop = { l: 0, t: 0, r: 0, b: 0 };
+export const DEFAULT_ADJUST: ClipAdjust = {
+  brightness: 0, contrast: 0, saturation: 0, exposure: 0, temperature: 0, tint: 0,
+  highlights: 0, shadows: 0, vibrance: 0, hue: 0, sharpen: 0, fade: 0, vignette: 0,
+  lut: { id: null, intensity: 100 },
+};
+export const DEFAULT_CLIP_AUDIO: ClipAudio = { denoise: false, normalize: false, voice: 'none' };
+
+export interface Marker { id: string; t: number; color: string; note: string }
 
 /** Stabilization strength. Stronger levels are steadier but zoom in more. */
 export type StabLevel = 'off' | 'minimal' | 'recommended' | 'max';
@@ -54,6 +104,32 @@ export interface Clip {
   fadeOut: number;
   stabilize: StabLevel; // videos only
   text?: TextStyle;
+
+  // Time
+  speed: number; // constant speed; timeline duration = (out - in) / speed
+  curve: SpeedPoint[] | null; // speed curve, overrides speed when set
+  reverse: boolean;
+  preservePitch: boolean;
+  freeze: boolean; // still of the source frame at `in`
+
+  // Motion
+  kf: Record<string, Keyframe[]>; // keyframes by property path
+  anim: ClipAnim;
+  transition: Transition | null; // into this clip from the previous adjacent clip on its track
+
+  // Look
+  blend: BlendMode;
+  crop: Crop;
+  mask: Mask;
+  chroma: Chroma;
+  removeBg: boolean;
+  adjust: ClipAdjust;
+  effects: EffectRef[];
+
+  audio: ClipAudio;
+  sticker?: string; // sticker id (kind 'sticker')
+  effect?: EffectRef; // kind 'effect': applies to everything below
+  linkedTo?: string; // follows this main-track clip when it moves
 }
 
 export interface Track {
@@ -70,16 +146,20 @@ export interface Canvas {
   fps: number;
   background: string;
   auto: boolean; // follow the first clip until the user picks a size
+  bgMode: 'color' | 'blur' | 'image';
+  bgBlur: number; // 0..100
+  bgImage: string | null; // media name
 }
 
 export interface Project {
   canvas: Canvas;
   tracks: Track[];
   clips: Clip[];
+  markers: Marker[];
 }
 
-export const DEFAULT_CANVAS: Canvas = { w: 1920, h: 1080, fps: 30, background: '#000000', auto: true };
-export const EMPTY_PROJECT: Project = { canvas: DEFAULT_CANVAS, tracks: [], clips: [] };
+export const DEFAULT_CANVAS: Canvas = { w: 1920, h: 1080, fps: 30, background: '#000000', auto: true, bgMode: 'color', bgBlur: 50, bgImage: null };
+export const EMPTY_PROJECT: Project = { canvas: DEFAULT_CANVAS, tracks: [], clips: [], markers: [] };
 
 export const DEFAULT_TEXT: TextStyle = {
   content: 'Your text',
@@ -96,6 +176,19 @@ export const DEFAULT_TEXT: TextStyle = {
   bgOpacity: 60,
   shadow: true,
   spacing: 0,
+  underline: false,
+  lineHeight: 122,
+  opacity: 100,
+  shadowColor: '#000000',
+  shadowBlur: 12,
+  shadowDist: 4,
+  shadowAngle: 90,
+  glow: 0,
+  glowColor: '#20d0da',
+  bgRadius: 22,
+  bgPad: 38,
+  curve: 0,
+  caps: 'none',
 };
 
 export const ASPECT_PRESETS = [
@@ -110,10 +203,27 @@ export const ASPECT_PRESETS = [
 let counter = 0;
 export const uid = (p: string) => `${p}${Date.now().toString(36)}${(counter++).toString(36)}${Math.random().toString(36).slice(2, 5)}`;
 
-export const clipDur = (c: Clip) => c.out - c.in;
-export const clipEnd = (c: Clip) => c.start + c.out - c.in;
+/** Average speed over the clip (curve area, or the constant speed). */
+export function avgSpeed(c: Pick<Clip, 'speed' | 'curve' | 'freeze'>): number {
+  if (c.freeze) return 1;
+  const pts = c.curve;
+  if (!pts || pts.length < 2) return Math.max(0.01, c.speed || 1);
+  // Timeline time per unit of source time is the integral of 1/speed.
+  let inv = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i];
+    inv += (b.x - a.x) * (1 / Math.max(0.01, a.y) + 1 / Math.max(0.01, b.y)) / 2;
+  }
+  return 1 / Math.max(1e-3, inv);
+}
+
+/** Timeline duration of a clip. For video/audio this is the source span divided by its speed. */
+export const clipDur = (c: Clip) => (c.kind === 'video' || c.kind === 'audio') && !c.freeze ? (c.out - c.in) / avgSpeed(c) : c.out - c.in;
+export const clipEnd = (c: Clip) => c.start + clipDur(c);
+/** Source span that gives a timeline duration `dur` at the clip's speed. */
+export const srcSpan = (c: Clip, dur: number) => (c.kind === 'video' || c.kind === 'audio') && !c.freeze ? dur * avgSpeed(c) : dur;
 export const isVisual = (c: Clip) => c.kind !== 'audio';
-export const hasSource = (c: Clip) => c.kind === 'video' || c.kind === 'audio';
+export const hasSource = (c: Clip) => (c.kind === 'video' || c.kind === 'audio') && !!c.media;
 
 export function projectDuration(p: Project): number {
   let d = 0;
@@ -122,7 +232,7 @@ export function projectDuration(p: Project): number {
 }
 
 export function trackFor(kind: ClipKind): TrackType {
-  return kind === 'text' ? 'text' : kind === 'audio' ? 'audio' : 'media';
+  return kind === 'text' ? 'text' : kind === 'audio' ? 'audio' : kind === 'effect' ? 'effect' : 'media';
 }
 
 export function trackAccepts(t: Track, kind: ClipKind) {
@@ -153,13 +263,34 @@ export function freeStart(p: Project, trackId: string, want: number, dur: number
   return best;
 }
 
-/** Visual clips showing at time t, bottom layer first. */
+/** Half of a clip's incoming transition (it starts that much early), and of the next clip's (it ends that much late). */
+export function transitionPads(p: Project, c: Clip): { before: number; after: number } {
+  const before = c.transition && prevAdjacent(p, c) ? c.transition.dur / 2 : 0;
+  const next = nextAdjacent(p, c);
+  const after = next?.transition ? next.transition.dur / 2 : 0;
+  return { before, after };
+}
+
+const ADJ = 1 / 120;
+export function prevAdjacent(p: Project, c: Clip): Clip | undefined {
+  return p.clips.find((o) => o.track === c.track && o.id !== c.id && Math.abs(clipEnd(o) - c.start) < ADJ);
+}
+export function nextAdjacent(p: Project, c: Clip): Clip | undefined {
+  const end = clipEnd(c);
+  return p.clips.find((o) => o.track === c.track && o.id !== c.id && Math.abs(o.start - end) < ADJ);
+}
+
+/** Visual clips showing at time t (transitions included), bottom layer first. */
 export function visibleAt(p: Project, t: number): Clip[] {
   const out: Clip[] = [];
   for (let i = p.tracks.length - 1; i >= 0; i--) {
     const track = p.tracks[i];
     if (track.type === 'audio' || track.hidden) continue;
-    for (const c of p.clips) if (c.track === track.id && t >= c.start && t < clipEnd(c)) out.push(c);
+    for (const c of p.clips) {
+      if (c.track !== track.id) continue;
+      const pad = c.transition || p.clips.some((o) => o.transition && o.track === c.track) ? transitionPads(p, c) : { before: 0, after: 0 };
+      if (t >= c.start - pad.before && t < clipEnd(c) + pad.after) out.push(c);
+    }
   }
   return out;
 }
@@ -211,7 +342,7 @@ export function aspectOf(c: Canvas): string | null {
 }
 
 export function newTrack(type: TrackType, p: Project): Track {
-  const base = type === 'media' ? 'Video' : type === 'text' ? 'Text' : 'Audio';
+  const base = type === 'media' ? 'Video' : type === 'text' ? 'Text' : type === 'effect' ? 'Effects' : 'Audio';
   const n = p.tracks.filter((t) => t.type === type).length + 1;
   return { id: uid('t'), type, name: `${base} ${n}`, hidden: false, muted: false };
 }
@@ -219,7 +350,7 @@ export function newTrack(type: TrackType, p: Project): Track {
 /** Insert a new track where that kind of track belongs: text on top, audio at the bottom, video above other video. */
 export function insertTrack(p: Project, track: Track): Project {
   const tracks = [...p.tracks];
-  if (track.type === 'text') tracks.unshift(track);
+  if (track.type === 'text' || track.type === 'effect') tracks.unshift(track);
   else if (track.type === 'audio') tracks.push(track);
   else {
     const firstMedia = tracks.findIndex((t) => t.type === 'media');
@@ -234,7 +365,11 @@ export function newClip(kind: ClipKind, track: string, start: number, dur: numbe
   return {
     id: uid('c'), track, kind, start, in: 0, out: dur,
     x: 0.5, y: 0.5, scale: 100, rotation: 0, opacity: 100, fit: 'contain', flipH: false, flipV: false,
-    graded: kind !== 'text', volume: 100, fadeIn: 0, fadeOut: 0, stabilize: 'off',
+    graded: kind === 'video' || kind === 'image', volume: 100, fadeIn: 0, fadeOut: 0, stabilize: 'off',
+    speed: 1, curve: null, reverse: false, preservePitch: true, freeze: false,
+    kf: {}, anim: {}, transition: null,
+    blend: 'normal', crop: DEFAULT_CROP, mask: DEFAULT_MASK, chroma: DEFAULT_CHROMA, removeBg: false,
+    adjust: DEFAULT_ADJUST, effects: [], audio: DEFAULT_CLIP_AUDIO,
     ...extra,
   };
 }
@@ -248,7 +383,13 @@ export function normalizeProject(raw: Partial<Project> | undefined): Project {
     .filter((c) => ids.has(c.track))
     .map((c) => {
       const base = newClip(c.kind, c.track, c.start, c.out - c.in);
-      return { ...base, ...c, text: c.kind === 'text' ? { ...DEFAULT_TEXT, ...c.text } : undefined };
+      return {
+        ...base, ...c,
+        text: c.kind === 'text' ? { ...DEFAULT_TEXT, ...c.text } : undefined,
+        crop: { ...DEFAULT_CROP, ...c.crop }, mask: { ...DEFAULT_MASK, ...c.mask }, chroma: { ...DEFAULT_CHROMA, ...c.chroma },
+        adjust: { ...DEFAULT_ADJUST, ...c.adjust, lut: { ...DEFAULT_ADJUST.lut, ...c.adjust?.lut } },
+        audio: { ...DEFAULT_CLIP_AUDIO, ...c.audio }, kf: c.kf ?? {}, anim: c.anim ?? {}, effects: c.effects ?? [],
+      };
     });
-  return { canvas, tracks, clips };
+  return { canvas, tracks, clips, markers: raw?.markers ?? [] };
 }

@@ -140,8 +140,11 @@ export async function trashMedia(name) {
   if (info) {
     for (const [dir, ext] of [['thumbs', '.jpg'], ['strips', '.jpg'], ['proxy', '.mp4'], ['proxy', '.m4a'], ['waves', '.json']])
       fs.rmSync(path.join(DIRS.cache, dir, info.key + ext), { force: true });
-    const stab = path.join(DIRS.cache, 'stab');
-    for (const f of fs.readdirSync(stab)) if (f.startsWith(info.key)) fs.rmSync(path.join(stab, f), { force: true });
+    for (const sub of ['stab', 'rev']) {
+      const dir = path.join(DIRS.cache, sub);
+      if (!fs.existsSync(dir)) continue;
+      for (const f of fs.readdirSync(dir)) if (f.startsWith(info.key)) fs.rmSync(path.join(dir, f), { recursive: true, force: true });
+    }
   }
 }
 

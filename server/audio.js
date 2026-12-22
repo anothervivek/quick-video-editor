@@ -1,0 +1,158 @@
+// The audio half of an export: every clip is cut from its source, sped up or
+// slowed down, reversed, cleaned up, voice-changed, leveled, faded and placed
+// on the timeline, then all clips are mixed into one stereo 48 kHz stream.
+//
+// AudioClip = {
+//   media, in (source s), start (timeline s), dur (timeline s),
+//   volume (%), fadeIn, fadeOut (s),
+//   speed = 1, reverse, preservePitch = true,
+//   volumeKeys?: [{t (s from clip start), v (%)}]   overrides `volume` when present,
+//   denoise?, voice?: VOICE id, normalize?, stab? (ignored: same audio), freeze? (no audio)
+// }
+// The source window is [in, in + dur*speed]. With `reverse`, `in` is measured on
+// the reversed copy's timeline (see reverse.js).
+
+import { probe, mediaPath } from './media.js';
+import { reversedPath } from './reverse.js';
+
+const RATE = 48000;
+const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
+const f4 = (v) => num(v).toFixed(4);
+const f6 = (v) => num(v).toFixed(6);
+
+/** atempo factors (each within 0.5..2) whose product is `f`. */
+function tempoChain(f) {
+  const out = [];
+  while (f > 2) { out.push(2); f /= 2; }
+  while (f < 0.5) { out.push(0.5); f /= 0.5; }
+  if (Math.abs(f - 1) > 1e-4) out.push(f);
+  return out.map((x) => `atempo=${f6(x)}`);
+}
+
+/** Shift the pitch by `ratio` (2 = an octave up) without changing the length. */
+const pitch = (ratio) => [`asetrate=${Math.round(RATE * ratio)}`, `aresample=${RATE}`, ...tempoChain(1 / ratio)];
+
+/** Voice presets: ids are the API; labels are for the UI. Built from stock ffmpeg filters. */
+export const VOICES = {
+  none: { label: 'Original', filters: [] },
+  chipmunk: { label: 'Chipmunk', filters: pitch(1.5) },
+  deep: { label: 'Deep', filters: pitch(0.75) },
+  robot: {
+    label: 'Robot',
+    // Zero every bin's phase: a flat, buzzy, pitch-locked voice.
+    filters: ["afftfilt=real='hypot(re,im)*sin(0)':imag='hypot(re,im)*cos(0)':win_size=512:overlap=0.75", 'volume=1.4'],
+  },
+  echo: { label: 'Echo', filters: ['aecho=0.8:0.85:280|560:0.4|0.22'] },
+  telephone: {
+    label: 'Telephone',
+    filters: ['highpass=f=400', 'highpass=f=400', 'lowpass=f=3200', 'lowpass=f=3200',
+      'acompressor=threshold=0.125:ratio=6:attack=5:release=80:makeup=2.5'],
+  },
+  megaphone: {
+    label: 'Megaphone',
+    filters: ['highpass=f=600', 'lowpass=f=4000', 'acompressor=threshold=0.06:ratio=10:attack=2:release=60:makeup=5',
+      'asoftclip=type=atan', 'equalizer=f=1800:t=q:w=1.2:g=6'],
+  },
+  hall: {
+    label: 'Hall',
+    filters: ['aecho=0.85:0.75:43|71|103|149|211|293:0.42|0.36|0.3|0.24|0.18|0.12'],
+  },
+};
+
+/** Piecewise-linear volume (keys in %) as an ffmpeg expression of t, without nesting. */
+export function volumeExpr(keys) {
+  const k = keys
+    .map((p) => ({ t: Math.max(0, num(p.t)), v: Math.max(0, num(p.v, 100)) / 100 }))
+    .sort((a, b) => a.t - b.t);
+  let expr = f6(k[0].v);
+  for (let i = 0; i + 1 < k.length; i++) {
+    const dv = k[i + 1].v - k[i].v;
+    if (Math.abs(dv) < 1e-6) continue;
+    const span = k[i + 1].t - k[i].t;
+    const ramp = span > 1e-6 ? `clip((t-${f6(k[i].t)})/${f6(span)},0,1)` : `gte(t,${f6(k[i].t)})`;
+    expr += `${dv < 0 ? '-' : '+'}${f6(Math.abs(dv))}*${ramp}`;
+  }
+  return expr;
+}
+
+/**
+ * Build the audio part of an ffmpeg command.
+ * `firstInput` is the index the first audio input will get.
+ * Returns {inputs: string[][], filters: string[], label: '[aout]' | null}.
+ * With `fill`, an all-silent timeline still yields `duration` seconds of silence.
+ */
+export async function buildAudio(clips, { duration, firstInput = 0, fill = false }) {
+  const inputs = [];
+  const filters = [];
+  const mixed = [];
+  for (const [n, a] of (Array.isArray(clips) ? clips : []).entries()) {
+    if (!a || a.freeze) continue;
+    const dur = Math.max(0.01, num(a.dur));
+    const speed = Math.min(100, Math.max(0.05, num(a.speed, 1)));
+    const span = dur * speed; // seconds of source
+    let file = mediaPath(a.media);
+    let info = await probe(file);
+    if (!info.hasAudio) continue;
+
+    let from = Math.max(0, num(a.in));
+    let length = span;
+    let reverseHere = false;
+    if (a.reverse) {
+      const rev = await reversedPath(a.media);
+      if (rev) {
+        file = rev;
+        info = await probe(rev);
+        if (!info.hasAudio) continue;
+      } else {
+        // No reversed copy yet: cut the matching forward window and reverse it here.
+        const end = Math.max(0, info.duration - from);
+        from = Math.max(0, end - span);
+        length = end - from;
+        reverseHere = true;
+      }
+    }
+    if (length <= 0.001) continue;
+
+    const idx = firstInput + inputs.length;
+    inputs.push(['-ss', f4(from), '-t', f4(length), '-i', file]);
+    const af = ['asetpts=PTS-STARTPTS', `aresample=${RATE}`, 'aformat=sample_fmts=fltp:channel_layouts=stereo'];
+    if (reverseHere) af.push('areverse');
+    if (a.denoise) af.push('afftdn=nr=14:nf=-40');
+    if (Math.abs(speed - 1) > 1e-3) {
+      if (a.preservePitch === false) af.push(`asetrate=${Math.round(RATE * speed)}`, `aresample=${RATE}`);
+      else af.push(...tempoChain(speed));
+    }
+    const voice = VOICES[a.voice];
+    if (voice) af.push(...voice.filters);
+    if (a.normalize) af.push('loudnorm=I=-16:TP=-1.5:LRA=11', `aresample=${RATE}`);
+    af.push(`atrim=end=${f4(dur)}`, 'asetpts=PTS-STARTPTS');
+
+    const keys = Array.isArray(a.volumeKeys) ? a.volumeKeys.filter((k) => k && Number.isFinite(Number(k.t))) : [];
+    if (keys.length) {
+      af.push(`volume='${volumeExpr(keys)}':eval=frame`);
+    } else {
+      const vol = Math.max(0, num(a.volume, 100)) / 100;
+      if (Math.abs(vol - 1) > 1e-3) af.push(`volume=${vol.toFixed(4)}`);
+    }
+    const fi = Math.min(dur, Math.max(0, num(a.fadeIn)));
+    const fo = Math.min(dur, Math.max(0, num(a.fadeOut)));
+    if (fi > 0) af.push(`afade=t=in:st=0:d=${f4(fi)}`);
+    if (fo > 0) af.push(`afade=t=out:st=${f4(dur - fo)}:d=${f4(fo)}`);
+    const delay = Math.round(Math.max(0, num(a.start)) * 1000);
+    if (delay > 0) af.push(`adelay=${delay}:all=1`);
+    filters.push(`[${idx}:a:0]${af.join(',')}[a${n}]`);
+    mixed.push(`[a${n}]`);
+  }
+
+  const end = `apad,atrim=0:${f4(duration)}[aout]`;
+  if (mixed.length > 1) {
+    filters.push(`${mixed.join('')}amix=inputs=${mixed.length}:normalize=0:dropout_transition=0,${end}`);
+  } else if (mixed.length === 1) {
+    filters.push(`${mixed[0]}anull,${end}`);
+  } else if (fill) {
+    filters.push(`anullsrc=r=${RATE}:cl=stereo,atrim=0:${f4(duration)}[aout]`);
+  } else {
+    return { inputs, filters, label: null };
+  }
+  return { inputs, filters, label: '[aout]' };
+}

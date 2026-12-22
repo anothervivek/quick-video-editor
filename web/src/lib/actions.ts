@@ -3,6 +3,7 @@
 import { api, uploadFile, MediaItem } from './api';
 import { editor, toast, setProject, refreshMedia, looksLikeLut } from './editor';
 import * as engine from './engine';
+import { splitClip } from './anim';
 import {
   Clip, ClipKind, Project, TextStyle, Track, TrackType, DEFAULT_TEXT,
   clipDur, clipEnd, collides, freeStart, insertTrack, newClip, newTrack, projectDuration, trackAccepts, trackFor, uid,
@@ -229,10 +230,9 @@ export function splitAtPlayhead() {
     ...p,
     clips: p.clips.flatMap((c) => {
       if (!ids.has(c.id)) return [c];
-      const cut = c.in + (t - c.start);
-      const right: Clip = { ...c, id: uid('c'), start: t, in: cut, fadeIn: 0 };
+      const [left, right] = splitClip(c, t - c.start, uid('c'));
       added.push(right.id);
-      return [{ ...c, out: cut, fadeOut: 0 }, right];
+      return [left, right];
     }),
   }));
   select(added.length === 1 ? added : []);
@@ -283,8 +283,8 @@ export function trimToPlayhead(side: 'start' | 'end') {
   const c = s.project.clips.find((x) => s.selection.includes(x.id) && t > x.start && t < clipEnd(x))
     ?? s.project.clips.find((x) => t > x.start && t < clipEnd(x));
   if (!c) return;
-  if (side === 'start') updateClip(c.id, { start: t, in: c.in + (t - c.start) }, '');
-  else updateClip(c.id, { out: c.in + (t - c.start) }, '');
+  const [left, right] = splitClip(c, t - c.start, c.id);
+  setProject((p) => ({ ...p, clips: p.clips.map((x) => (x.id === c.id ? (side === 'start' ? { ...right, fadeIn: c.fadeIn, anim: c.anim, transition: c.transition } : { ...left, fadeOut: c.fadeOut, anim: c.anim }) : x)) }));
 }
 
 /** Remove empty gaps on a track: clips slide left until they touch. */

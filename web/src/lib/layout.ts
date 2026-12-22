@@ -96,14 +96,26 @@ export function renderTextCanvas(s: TextStyle, canvas: Canvas, k: number): HTMLC
   return c;
 }
 
-/** Natural size of a clip's picture: media pixels, or the text block in canvas px. */
-export function sourceSize(c: Clip, canvas: Canvas, media: MediaItem[]): { w: number; h: number } {
+/** Uncropped natural size of a clip's picture: media pixels, the text block, or a sticker, in canvas px. */
+export function rawSourceSize(c: Clip, canvas: Canvas, media: MediaItem[]): { w: number; h: number } {
   if (c.kind === 'text' && c.text) {
     const L = textLayout(c.text, canvas);
     return { w: L.w, h: L.h };
   }
+  if (c.kind === 'sticker') {
+    const s = Math.min(canvas.w, canvas.h) * 0.3;
+    return { w: s, h: s };
+  }
   const m = media.find((i) => i.name === c.media);
   return m && m.width ? { w: m.width, h: m.height } : { w: canvas.w, h: canvas.h };
+}
+
+/** Natural size after the clip's crop. */
+export function sourceSize(c: Clip, canvas: Canvas, media: MediaItem[]): { w: number; h: number } {
+  const { w, h } = rawSourceSize(c, canvas, media);
+  const cr = c.crop;
+  if (!cr || (c.kind !== 'video' && c.kind !== 'image')) return { w, h };
+  return { w: Math.max(1, w * (1 - cr.l - cr.r)), h: Math.max(1, h * (1 - cr.t - cr.b)) };
 }
 
 export function clipBox(c: Clip, canvas: Canvas, media: MediaItem[]): Box {

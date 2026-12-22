@@ -8,8 +8,10 @@ import { probe, mediaPath, inputColor } from './media.js';
 import { vignetteAt } from '../shared/vignette.js';
 import { FFMPEG, track } from './bin.js';
 import { stabilizedPath } from './stabilize.js';
+import { addJob, publicJob } from './jobs.js';
+import { buildAudio } from './audio.js';
 
-const jobs = new Map();
+export { getJob, cancelJob } from './jobs.js';
 
 const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
 const f4 = (v) => num(v).toFixed(4);
@@ -31,15 +33,25 @@ function writeVignetteMask(file, w, h, amount, size) {
   fs.writeFileSync(file, Buffer.concat([header, body]));
 }
 
-function videoCodecArgs(format, quality, w, h, fps, software) {
+const BITRATE = { low: 0.5, recommended: 1, high: 1.6 };
+
+/**
+ * Encoder arguments. `software` picks libx264 / libx265 instead of VideoToolbox;
+ * `bitrate` ('low' | 'recommended' | 'high') scales the target rate.
+ */
+export function videoCodecArgs(format, quality, w, h, fps, software, bitrate = 'recommended') {
   if (format === 'prores') {
     return ['-c:v', 'prores_ks', '-profile:v', quality === 'high' ? '3' : '2', '-vendor', 'apl0'];
   }
+  const scale = BITRATE[bitrate] || 1;
   if (software) {
-    return ['-c:v', 'libx264', '-preset', 'medium', '-crf', quality === 'high' ? '16' : '20', '-profile:v', 'high'];
+    const crf = (quality === 'high' ? 16 : 20) + (scale < 1 ? 4 : scale > 1 ? -2 : 0);
+    return format === 'hevc'
+      ? ['-c:v', 'libx265', '-preset', 'medium', '-crf', String(crf + 4), '-tag:v', 'hvc1']
+      : ['-c:v', 'libx264', '-preset', 'medium', '-crf', String(crf), '-profile:v', 'high'];
   }
-  const bpp = (quality === 'high' ? 0.2 : 0.1) * (format === 'hevc' ? 0.6 : 1);
-  const rate = Math.max(4e6, Math.round(w * h * Math.min(fps, 60) * bpp));
+  const bpp = (quality === 'high' ? 0.2 : 0.1) * (format === 'hevc' ? 0.6 : 1) * scale;
+  const rate = Math.max(2e6, Math.round(w * h * Math.min(fps, 60) * bpp));
   const common = ['-b:v', String(rate), '-maxrate', String(Math.round(rate * 1.5)), '-bufsize', String(rate * 2), '-allow_sw', '1'];
   return format === 'hevc'
     ? ['-c:v', 'hevc_videotoolbox', '-tag:v', 'hvc1', ...common]
@@ -153,47 +165,25 @@ export async function startExport(body) {
     if (noise > 0) post.push(`noise=c0s=${Math.round(noise)}:c0f=t+u`);
     graph.push(`[${last}]${post.join(',')}[vout]`);
 
-    // Audio: every clip is trimmed, faded, delayed to its timeline position, then mixed.
-    const mixed = [];
-    if (!output?.mute) {
-      for (const [n, a] of audioClips.entries()) {
-        const file = mediaPath(a.media);
-        const info = await probe(file);
-        if (!info.hasAudio) continue;
-        const dur = Math.max(0.01, num(a.dur));
-        const idx = inputs.length;
-        inputs.push(['-ss', f4(Math.max(0, num(a.in))), '-t', f4(dur), '-i', file]);
-        const af = ['asetpts=PTS-STARTPTS', 'aresample=48000', 'aformat=channel_layouts=stereo'];
-        const vol = Math.max(0, num(a.volume, 100)) / 100;
-        if (Math.abs(vol - 1) > 1e-3) af.push(`volume=${vol.toFixed(3)}`);
-        const fi = Math.min(dur, Math.max(0, num(a.fadeIn))), fo = Math.min(dur, Math.max(0, num(a.fadeOut)));
-        if (fi > 0) af.push(`afade=t=in:st=0:d=${f4(fi)}`);
-        if (fo > 0) af.push(`afade=t=out:st=${f4(dur - fo)}:d=${f4(fo)}`);
-        const delay = Math.round(Math.max(0, num(a.start)) * 1000);
-        if (delay > 0) af.push(`adelay=${delay}:all=1`);
-        graph.push(`[${idx}:a:0]${af.join(',')}[a${n}]`);
-        mixed.push(`[a${n}]`);
-      }
-      if (mixed.length) {
-        const mix = mixed.length > 1 ? `${mixed.join('')}amix=inputs=${mixed.length}:normalize=0:dropout_transition=0,` : `${mixed[0]}`;
-        graph.push(`${mix}${mixed.length > 1 ? '' : 'anull,'}apad,atrim=0:${f4(duration)}[aout]`);
-      }
-    }
+    // Audio: every clip is cut, retimed, filtered, placed and mixed (audio.js).
+    const audio = output?.mute ? { inputs: [], filters: [], label: null } : await buildAudio(audioClips, { duration, firstInput: inputs.length });
+    inputs.push(...audio.inputs);
+    graph.push(...audio.filters);
 
     const job = { id: crypto.randomUUID(), status: 'running', progress: 0, outPath, fileName: path.basename(outPath), error: null, proc: null, startedAt: Date.now() };
-    jobs.set(job.id, job);
+    addJob(job);
     const cleanup = () => { job.proc = null; fs.rmSync(tmp, { recursive: true, force: true }); };
 
     const launch = (software) => {
-      const audioArgs = mixed.length
-        ? ['-map', '[aout]', '-c:a', format === 'prores' ? 'pcm_s16le' : 'aac', ...(format === 'prores' ? [] : ['-b:a', '256k'])]
+      const audioArgs = audio.label
+        ? ['-map', audio.label, '-c:a', format === 'prores' ? 'pcm_s16le' : 'aac', ...(format === 'prores' ? [] : ['-b:a', '256k'])]
         : ['-an'];
       const args = [
         '-hide_banner', '-y', '-nostats', '-progress', 'pipe:1',
         ...inputs.flat(),
         '-filter_complex', graph.join(';'),
         '-map', '[vout]', ...audioArgs,
-        ...videoCodecArgs(format, output?.quality, W, H, fps, software),
+        ...videoCodecArgs(format, output?.quality, W, H, fps, software, output?.bitrate),
         '-r', String(fps), '-t', f4(duration),
         '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv',
         ...(format === 'prores' ? [] : ['-movflags', '+faststart']),
@@ -226,20 +216,4 @@ export async function startExport(body) {
     fs.rmSync(tmp, { recursive: true, force: true });
     throw err;
   }
-}
-
-function publicJob(job) {
-  const { proc, ...rest } = job;
-  return rest;
-}
-
-export function getJob(id) {
-  const job = jobs.get(id);
-  return job ? publicJob(job) : null;
-}
-
-export function cancelJob(id) {
-  const job = jobs.get(id);
-  if (job?.proc) { job.status = 'canceled'; job.proc.kill('SIGTERM'); }
-  return job ? publicJob(job) : null;
 }

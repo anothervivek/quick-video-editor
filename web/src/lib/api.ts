@@ -65,6 +65,16 @@ export const api = {
   stabStatus: (name: string, level: string) => fetch(`/api/media/${encodeURIComponent(name)}/stabilize?level=${level}`).then((r) => json<StabStatus>(r)),
   stabStart: (name: string, level: string) => post(`/api/media/${encodeURIComponent(name)}/stabilize?level=${level}`).then((r) => json<StabStatus>(r)),
 
+  revStatus: (name: string) => fetch(`/api/media/${encodeURIComponent(name)}/reverse`).then((r) => json<StabStatus>(r)),
+  revStart: (name: string) => post(`/api/media/${encodeURIComponent(name)}/reverse`).then((r) => json<StabStatus>(r)),
+
+  /** Frame-input export (the client renders every frame). */
+  renderExport: (body: unknown) => post('/api/render-export', body).then((r) => json<ExportJob>(r)),
+  exportFrames: (id: string, data: Uint8Array) =>
+    fetch(`/api/render-export/${id}/frames`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: data as unknown as BodyInit }).then((r) => json<{ ok: boolean }>(r)),
+  finishExport: (id: string) => post(`/api/render-export/${id}/finish`).then((r) => json<ExportJob>(r)),
+  framesUrl: (q: Record<string, string | number>) => '/api/frames?' + new URLSearchParams(Object.entries(q).map(([k, v]) => [k, String(v)])).toString(),
+
   session: () => fetch('/api/session').then((r) => json<unknown>(r)),
   saveSession: (body: unknown, keepalive = false) => fetch('/api/session', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive }),
 

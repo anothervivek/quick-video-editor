@@ -39,6 +39,7 @@ export interface EditorState {
   rightTab: RightTab;
   colorSection: ColorSection;
   stab: Record<string, StabStatus>; // `${media}|${level}`
+  rev: Record<string, StabStatus>; // reversed copies, by media name
   split: number | null;
   bypass: boolean;
   previewMuted: boolean;
@@ -80,6 +81,7 @@ export const editor = createStore<EditorState>({
   rightTab: 'clip',
   colorSection: 'basic',
   stab: {},
+  rev: {},
   split: null,
   bypass: false,
   previewMuted: false,
@@ -362,9 +364,9 @@ export async function restoreSession(media: MediaItem[]) {
       const start = Number(prev.trim?.start) || 0;
       const end = Number(prev.trim?.end) || item.duration;
       const clip = newClip('video', track.id, 0, end - start, { media: item.name, in: start, out: end });
-      project = { canvas: { ...project.canvas, w: item.width, h: item.height, fps: Math.round(item.fps) || 30 }, tracks: [track], clips: [clip] };
+      project = { ...project, canvas: { ...project.canvas, w: item.width, h: item.height, fps: Math.round(item.fps) || 30 }, tracks: [track], clips: [clip] };
     }
-    editor.set({ project, params: normalizeParams(prev.params) });
+    editor.set({ project: normalizeProject(project), params: normalizeParams(prev.params) });
   } catch { /* ignore a corrupt session */ } finally {
     restored = true;
   }

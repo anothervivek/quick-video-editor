@@ -1,5 +1,15 @@
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import './styles.css';
+import { editor, setProject } from './lib/editor';
+import * as actions from './lib/actions';
+import * as engine from './lib/engine';
+import * as project from './lib/project';
+import * as rendererMod from './lib/renderer';
+import * as effects from './lib/effects';
+import * as transitions from './lib/transitions';
+
+// Handle for automated checks (Electron snapshot runs) and the console.
+(window as unknown as { __qveDebug: unknown }).__qveDebug = { editor, setProject, actions, engine, project, renderer: rendererMod, effects, transitions };
 
 createRoot(document.getElementById('root')!).render(<App />);

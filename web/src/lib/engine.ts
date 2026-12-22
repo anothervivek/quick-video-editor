@@ -7,26 +7,35 @@
 // Renderer.
 
 import { api } from './api';
-import { editor, toast, captureThumbSource } from './editor';
-import { Clip, clipEnd, fadeAt, hasSource, projectDuration, visibleAt } from './project';
-import { clipBox, renderTextCanvas } from './layout';
-import type { DrawLayer, Renderer } from './renderer';
+import { editor, toast, captureThumbSource, getLut } from './editor';
+import { Clip, clipEnd, fadeAt, hasSource, projectDuration, transitionPads, visibleAt } from './project';
+import type { Renderer } from './renderer';
 import { stabUrl } from './stabilize';
+import { revUrl } from './reverse';
+import { applyKeyframes, sourceTimeAt, speedAt } from './anim';
+import { SourceProvider, composeFrame } from './compose';
 
 const PREVIEW_MAX = 1920; // longest preview side, device px
 
 interface Slot {
   clip: string;
-  src: string; // what the element plays: the media file, or its stabilized copy
+  src: string; // what the element plays: the media file, its stabilized or reversed copy
+  reversed: boolean; // element plays the reversed copy (its time = duration - source time)
   el: HTMLMediaElement;
   gain: GainNode | null;
+}
+
+/** Segmentation mattes for "remove background" (set by the AI module). */
+let matteProvider: SourceProvider['matte'] | undefined;
+export function setMatteProvider(fn: SourceProvider['matte']) {
+  matteProvider = fn;
+  dirty = true;
 }
 
 let renderer: Renderer | null = null;
 const slots = new Map<string, Slot>();
 const urls = new Map<string, string | Promise<string | null>>();
 const images = new Map<string, HTMLImageElement>();
-const textHashes = new Map<string, string>();
 let audioCtx: AudioContext | null = null;
 let raf = 0;
 let dirty = true;
@@ -133,12 +142,13 @@ function connect(slot: Slot) {
 }
 
 function slotFor(c: Clip): Slot | null {
-  // Stabilized clips play their steadied copy once it's rendered, the original until then.
-  const steady = c.kind === 'video' ? stabUrl(c) : null;
-  const src = steady ?? 'media:' + c.media;
+  // Reversed clips play their reversed copy; stabilized clips their steadied copy once rendered.
+  const rev = c.reverse ? revUrl(c) : null;
+  const steady = !rev && c.kind === 'video' ? stabUrl(c) : null;
+  const src = rev ?? steady ?? 'media:' + c.media;
   const existing = slots.get(c.id);
   if (existing && existing.src === src) return existing;
-  const url = steady ?? mediaUrl(c.media!);
+  const url = rev ?? steady ?? mediaUrl(c.media!);
   if (!url) return existing ?? null;
   if (existing) dispose(existing);
   const el = document.createElement(c.kind === 'video' ? 'video' : 'audio');
@@ -149,7 +159,7 @@ function slotFor(c: Clip): Slot | null {
   el.addEventListener('seeked', () => { dirty = true; });
   el.addEventListener('loadeddata', () => { dirty = true; });
   host.appendChild(el);
-  const slot: Slot = { clip: c.id, src, el, gain: null };
+  const slot: Slot = { clip: c.id, src, reversed: !!rev, el, gain: null };
   connect(slot);
   slots.set(c.id, slot);
   return slot;
@@ -209,13 +219,15 @@ function sync(t: number) {
   const fps = p.canvas.fps || 30;
   const live = new Set<string>();
   const trackOf = new Map(p.tracks.map((tr) => [tr.id, tr]));
+  const anyTransitions = p.clips.some((c) => c.transition);
 
   for (const c of p.clips) {
-    if (!hasSource(c) || !c.media) continue;
+    if (!hasSource(c)) continue;
     live.add(c.id);
+    const pad = anyTransitions ? transitionPads(p, c) : { before: 0, after: 0 };
     const end = clipEnd(c);
-    const active = t >= c.start && t < end;
-    const upcoming = !active && clock.playing && c.start > t && c.start - t < 1.5;
+    const active = t >= c.start - pad.before && t < end + pad.after;
+    const upcoming = !active && clock.playing && c.start - pad.before > t && c.start - pad.before - t < 1.5;
     const slot = slots.get(c.id);
     if (!active && !upcoming) {
       if (slot && !slot.el.paused) slot.el.pause();
@@ -224,13 +236,24 @@ function sync(t: number) {
     const sl = slotFor(c);
     if (!sl) continue;
     const el = sl.el;
+    const mediaDur = s.media.find((m) => m.name === c.media)?.duration || el.duration || 0;
+    const toEl = (src: number) => {
+      const v = sl.reversed ? mediaDur - src : src;
+      return Math.max(0, mediaDur ? Math.min(mediaDur - 0.5 / fps, v) : v);
+    };
+    // Reversed but the reversed copy isn't ready: step through the original frame by frame.
+    const scrubOnly = c.freeze || (c.reverse && !sl.reversed);
+    const local = active ? t - c.start : -pad.before;
+    const target = toEl(sourceTimeAt(c, local));
     if (active) {
-      const target = c.in + (t - c.start);
-      if (clock.playing) {
+      const rate = Math.min(16, Math.max(0.0625, Math.abs(speedAt(c, local)) || 1));
+      if (Math.abs(el.playbackRate - rate) > 1e-3) el.playbackRate = rate;
+      (el as HTMLMediaElement & { preservesPitch: boolean }).preservesPitch = c.preservePitch;
+      if (clock.playing && !scrubOnly) {
         if (el.paused) {
           if (Math.abs(el.currentTime - target) > 0.05) el.currentTime = target;
           el.play().catch(() => {});
-        } else if (Math.abs(el.currentTime - target) > 0.3) {
+        } else if (Math.abs(el.currentTime - target) > 0.3 * Math.max(1, rate)) {
           el.currentTime = target;
         }
       } else {
@@ -238,16 +261,46 @@ function sync(t: number) {
         if (!el.seeking && Math.abs(el.currentTime - target) > 0.5 / fps) el.currentTime = target;
       }
       const track = trackOf.get(c.track);
-      const g = s.previewMuted || track?.muted ? 0 : (c.volume / 100) * fadeAt(c, t);
+      const inBody = t >= c.start && t < end;
+      const vol = applyKeyframes(c, t - c.start).volume;
+      const g = s.previewMuted || track?.muted || c.freeze || !inBody ? 0 : (vol / 100) * fadeAt(c, t);
       if (sl.gain) { sl.gain.gain.value = g; el.volume = 1; }
       else el.volume = Math.min(1, g);
     } else {
       // Pre-roll: park the next clip on its first frame so the cut is clean.
       if (!el.paused) el.pause();
-      if (!el.seeking && Math.abs(el.currentTime - c.in) > 0.05) el.currentTime = c.in;
+      if (!el.seeking && Math.abs(el.currentTime - target) > 0.05) el.currentTime = target;
     }
   }
   for (const slot of [...slots.values()]) if (!live.has(slot.clip)) dispose(slot);
+}
+
+const preview: SourceProvider = {
+  video(c, _src, r) {
+    const el = slots.get(c.id)?.el as HTMLVideoElement | undefined;
+    if (el && el.readyState >= 2 && el.videoWidth) {
+      r.upload(c.id, el, el.videoWidth, el.videoHeight);
+      if (!thumbTaken) { thumbTaken = true; captureThumbSource(el); }
+    }
+    return r.hasTexture(c.id) ? c.id : null;
+  },
+  image(name, r) {
+    const key = 'img:' + name;
+    if (!r.hasTexture(key)) {
+      const img = imageFor(name);
+      if (!img) return null;
+      r.upload(key, img, img.naturalWidth, img.naturalHeight);
+    }
+    return key;
+  },
+  matte(c, key, r) {
+    return matteProvider ? matteProvider(c, key, r) : null;
+  },
+};
+
+/** The element showing a clip right now (for the AI matte module). */
+export function elementFor(clipId: string): HTMLMediaElement | null {
+  return slots.get(clipId)?.el ?? null;
 }
 
 function render(t: number) {
@@ -255,52 +308,14 @@ function render(t: number) {
   const s = editor.get();
   const p = s.project;
   r.setCanvas(p.canvas.w, p.canvas.h, PREVIEW_MAX, p.canvas.background);
-  const layers: DrawLayer[] = [];
-  const usedText = new Set<string>();
-
-  for (const c of visibleAt(p, t)) {
-    let key: string;
-    if (c.kind === 'video') {
-      const el = slots.get(c.id)?.el as HTMLVideoElement | undefined;
-      if (el && el.readyState >= 2 && el.videoWidth) {
-        r.upload(c.id, el, el.videoWidth, el.videoHeight);
-        if (!thumbTaken) { thumbTaken = true; captureThumbSource(el); }
-      }
-      if (!r.hasTexture(c.id)) continue;
-      key = c.id;
-    } else if (c.kind === 'image') {
-      key = 'img:' + c.media;
-      if (!r.hasTexture(key)) {
-        const img = imageFor(c.media!);
-        if (!img) continue;
-        r.upload(key, img, img.naturalWidth, img.naturalHeight);
-      }
-    } else {
-      key = 'txt:' + c.id;
-      usedText.add(key);
-      const hash = JSON.stringify([c.text, p.canvas.w, p.canvas.h, r.scale]);
-      if (textHashes.get(key) !== hash) {
-        const cv = renderTextCanvas(c.text!, p.canvas, r.scale);
-        r.upload(key, cv, cv.width, cv.height);
-        textHashes.set(key, hash);
-      }
-    }
-    layers.push({
-      key,
-      box: clipBox(c, p.canvas, s.media),
-      opacity: (c.opacity / 100) * fadeAt(c, t),
-      graded: c.graded,
-      flipH: c.flipH,
-      flipV: c.flipV,
-    });
+  const frame = composeFrame(t, { project: p, media: s.media, getLut }, r, preview);
+  // Free textures of clips that no longer exist.
+  const ids = new Set(p.clips.map((c) => c.id));
+  for (const key of r.textureKeys()) {
+    const id = key.startsWith('txt:') ? key.slice(4) : key.startsWith('matte:') ? key.slice(6) : null;
+    if (id && !ids.has(id)) r.dropTexture(key);
   }
-  // Free text textures for clips that no longer exist.
-  for (const key of r.textureKeys())
-    if (key.startsWith('txt:') && !usedText.has(key) && !p.clips.some((c) => 'txt:' + c.id === key)) {
-      r.dropTexture(key);
-      textHashes.delete(key);
-    }
-  r.draw(layers);
+  r.draw(frame);
 }
 
 /** Forget a media file's cached preview (after it was removed). */

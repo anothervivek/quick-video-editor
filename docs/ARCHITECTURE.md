@@ -1,0 +1,68 @@
+# Architecture (v0.3, "export what you see")
+
+The preview and the export use the same compositor (`web/src/lib/renderer.ts`) and the same
+per-frame description (`web/src/lib/compose.ts`). ffmpeg only decodes source frames,
+encodes the finished frames and mixes audio. A visual feature is written once, in
+TypeScript + GLSL, and it automatically exports exactly as previewed.
+
+```
+project + time t
+  -> anim.ts        resolve every clip at t (keyframes, in/out/loop animations, speed/time map)
+  -> compose.ts     build a FrameDesc (background, layers, transitions, effect passes)
+  -> renderer.ts    WebGL2: per layer -> layer texture (crop, chroma key, clip adjust, clip LUT,
+                    global look LUT, mask, clip effects) -> blend onto composite (blend modes)
+                    -> adjustment/effect clips over the composite -> vignette/grain -> screen
+```
+
+Preview: video frames come from `<video>` elements (engine.ts), played at `playbackRate = speed`.
+Export: video frames come from `GET /api/frames` (raw RGBA decoded by ffmpeg), the client renders
+each output frame, reads pixels and POSTs them to the encoder (`/api/render-export`).
+
+## Data model (web/src/lib/project.ts)
+
+Clip fields beyond the basics (all optional in saved files, filled by `normalizeProject`):
+
+| field | meaning |
+|---|---|
+| `speed` | constant speed multiplier (0.1–100). Timeline duration = (out - in) / speed |
+| `curve` | optional speed curve: points `{x: 0..1 of clip, y: speed multiplier}`; overrides `speed` |
+| `reverse` | play the source backwards (uses the reversed proxy from the server) |
+| `preservePitch` | keep the audio pitch when speed != 1 |
+| `freeze` | true = a still frame of the source at `in` (video only) |
+| `kf` | keyframes: `Record<path, Keyframe[]>`; `path` is a numeric clip property such as `x`, `y`, `scale`, `rotation`, `opacity`, `volume`, `mask.feather`, `adjust.brightness`. `Keyframe = {t (s from clip start), v, ease}` |
+| `anim` | `{in?: {id, dur}, out?: {id, dur}, loop?: {id, speed}}` preset animations (`web/src/lib/animations.ts`) |
+| `transition` | `{id, dur}` transition INTO this clip from the previous adjacent clip on the same track (`web/src/lib/transitions.ts`) |
+| `blend` | blend mode id (`normal`, `multiply`, `screen`, `overlay`, ... see renderer) |
+| `crop` | `{l, t, r, b}` fractions of the source cut from each side |
+| `mask` | `{shape: none/linear/mirror/circle/rect/heart/star, cx, cy, w, h, rot, feather, round, invert}` in layer-local units (0..1 of the layer box, center 0.5) |
+| `chroma` | `{on, color '#rrggbb', strength 0..100, shadow 0..100}` |
+| `removeBg` | `boolean` person segmentation matte (AI) |
+| `adjust` | per-clip color adjustments, same shape as `GradeParams` light/color + `lut {id, intensity}` |
+| `effects` | per-clip effects `[{id, params}]` (`web/src/lib/effects.ts`) |
+| `audio` | `{denoise, voice: id, normalize}` |
+
+Track types: `media` (video/image/sticker clips), `text`, `audio`, `effect` (effect clips: adjustment
+layers that apply an effect or adjustment to everything below them).
+Clip kinds: `video`, `image`, `text`, `audio`, `sticker` (built-in art, `sticker: id`), `effect` (`effect: {id, params}`).
+
+Project: `canvas.bgMode: 'color' | 'blur' | 'image'`, `canvas.bgBlur` (0..100), `canvas.bgImage`, `markers: [{t, color, note}]`.
+
+## Server contracts
+
+- `GET /api/frames?media=&from=&dur=&fps=&w=&h=[&stab=level][&reverse=1]`: raw RGBA frames,
+  `w*h*4` bytes each, top row first, source time `from + i/fps` (fps filter), scaled to exactly w×h,
+  same color conversion as the preview proxy. Aborting the request kills ffmpeg.
+- `POST /api/render-export` `{canvas: {w,h,fps}, duration, audio: AudioClip[], output}` -> job.
+  `POST /api/render-export/:id/frames` (octet-stream, N whole frames) answers after the write drained.
+  `POST /api/render-export/:id/finish` closes the video input. Poll `GET /api/export/:id`; cancel with
+  `POST /api/export/:id/cancel`.
+- `AudioClip = {media, in, start, dur (timeline s), volume, fadeIn, fadeOut, speed, reverse, preservePitch, volumeKeys?: [{t, v}], denoise?, voice?, normalize?}`.
+- `GET|POST /api/media/:name/reverse` reversed copy (like stabilize). `POST /api/tts {text, voice, rate}` makes a media file with macOS `say`.
+
+## Conventions for contributors
+
+- Each feature area keeps its CSS in its own file next to its component (`Foo.css`, imported by `Foo.tsx`).
+- Icons: `lucide-react`.
+- No copied CapCut art, names of their presets, or assets: the UI and presets are ours.
+- `npx tsc --noEmit -p .` must pass; check visually with the Electron snapshot aid
+  (`QVE_SNAPSHOT=/abs/out.png QVE_SNAPSHOT_JS='…' PORT=53xx QVE_DATA=/scratch/dir npx electron .`, after `npx vite build`).

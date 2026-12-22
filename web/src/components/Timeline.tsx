@@ -19,7 +19,7 @@ import { stabOf } from '../lib/stabilize';
 
 const STRIP_FRAMES = 30; // matches server/media.js
 const HEAD = 176;
-const TRACK_H: Record<Track['type'], number> = { media: 58, text: 34, audio: 46 };
+const TRACK_H: Record<Track['type'], number> = { media: 58, text: 34, audio: 46, effect: 30 };
 const NEW_ROW_H = 40;
 const MIN_PPS = 2;
 const MAX_PPS = 600;

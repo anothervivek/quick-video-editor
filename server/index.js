@@ -7,8 +7,13 @@ import { fileURLToPath } from 'node:url';
 import { ROOT, DATA, DIRS, SESSION_FILE, ensureDirs, safeJoin, uniquePath } from './paths.js';
 import { listLuts, watchLuts, LUT_EXT } from './luts.js';
 import { listMedia, thumbnail, filmstrip, ensurePreview, trashMedia, waveform, MEDIA_EXT, STRIP_FRAMES } from './media.js';
-import { startExport, getJob, cancelJob } from './export.js';
+import { startExport } from './export.js';
+import { getJob, cancelJob } from './jobs.js';
 import { startStabilize, stabilizeStatus } from './stabilize.js';
+import { startReverse, reverseStatus } from './reverse.js';
+import { streamFrames } from './frames.js';
+import { startRenderExport, postFrames, finishRender, warmEncoders } from './render-export.js';
+import { listVoices, makeSpeech } from './tts.js';
 import { FFMPEG } from './bin.js';
 
 /**
@@ -87,6 +92,18 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1' 
   app.use('/media', express.static(DIRS.media));
   app.use('/cache/proxy', express.static(path.join(DIRS.cache, 'proxy')));
   app.use('/cache/stab', express.static(path.join(DIRS.cache, 'stab')));
+  app.use('/cache/rev', express.static(path.join(DIRS.cache, 'rev')));
+
+  // Raw RGBA source frames for the exporter's renderer (frames.js).
+  app.get('/api/frames', h(streamFrames));
+
+  // ---------- Reversed copies ----------
+  app.get('/api/media/:name/reverse', h(async (req, res) => res.json(await reverseStatus(req.params.name))));
+  app.post('/api/media/:name/reverse', h(async (req, res) => res.json(await startReverse(req.params.name))));
+
+  // ---------- Text to speech ----------
+  app.get('/api/tts/voices', h(async (req, res) => res.json(await listVoices())));
+  app.post('/api/tts', express.json({ limit: '1mb' }), h(async (req, res) => res.json(await makeSpeech(req.body))));
 
   // ---------- Stabilization ----------
   app.get('/api/media/:name/stabilize', h(async (req, res) => res.json(await stabilizeStatus(req.params.name, String(req.query.level)))));
@@ -135,6 +152,12 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1' 
     job ? res.json(job) : res.status(404).json({ error: 'No such job' });
   });
   app.post('/api/export/:id/cancel', (req, res) => res.json(cancelJob(req.params.id)));
+
+  // Frame-input export: the browser renders, ffmpeg encodes (render-export.js).
+  warmEncoders();
+  app.post('/api/render-export', express.json({ limit: '64mb' }), h(async (req, res) => res.json(await startRenderExport(req.body))));
+  app.post('/api/render-export/:id/frames', h(async (req, res) => res.json(await postFrames(req.params.id, req))));
+  app.post('/api/render-export/:id/finish', h(async (req, res) => res.json(await finishRender(req.params.id))));
 
   app.post('/api/export-lut', h(async (req, res) => {
     const ext = String(req.query.ext) === 'png' ? '.png' : '.cube';

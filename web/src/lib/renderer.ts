@@ -1,12 +1,22 @@
-// WebGL2 compositor for the preview. Mirrors the ffmpeg export:
-//   background -> each layer (sharpen + grade LUT if graded, flip, rotate,
-//   opacity) blended bottom to top -> vignette -> grain.
+// WebGL2 compositor. Used by the preview AND the export, so they match.
+//
+//   background (color / blurred clip / image)
+//   for each item, bottom to top:
+//     layer:      source -> [crop, chroma key, matte, sharpen, clip LUT, look LUT, mask, wipe]
+//                 -> layer texture (premultiplied) -> clip effects -> blend onto the composite
+//     transition: both layers -> transition shader -> blend onto the composite
+//     effect:     effect shader over the composite (effect / adjustment clips)
+//   -> vignette + grain -> screen (or a read-back buffer for export)
 
 import { Lut3D } from './lut';
-import type { Box } from './project';
+import type { BlendMode, Box, Chroma, Crop, Mask } from './project';
 import { VIGNETTE_GLSL } from '../../../shared/vignette.js';
+import { EFFECTS, GLSL_HELPERS } from './effects';
+import { TRANSITIONS } from './transitions';
 
-const LAYER_VERT = `#version 300 es
+// ---------------------------------------------------------------- shaders
+
+const PLACE_VERT = `#version 300 es
 uniform mat3 uM; // unit quad (u right, v down) -> clip space
 out vec2 vUv;
 void main() {
@@ -16,25 +26,91 @@ void main() {
   gl_Position = vec4((uM * vec3(p, 1.0)).xy, 0.0, 1.0);
 }`;
 
-const LAYER_FRAG = `#version 300 es
+const PLACE_FRAG = `#version 300 es
 precision highp float;
 precision highp sampler3D;
 in vec2 vUv;
 out vec4 outColor;
 uniform sampler2D uTex;
+uniform sampler2D uMatte;
 uniform sampler3D uLut;
+uniform sampler3D uClipLut;
 uniform float uLutSize;
+uniform float uClipLutSize;
+uniform bool uUseMatte;
+uniform bool uUseClipLut;
 uniform vec2 uTexel;
 uniform float uSharpen;
 uniform bool uGrade;
-uniform float uOpacity;
 uniform vec2 uFlip;
+uniform vec4 uCrop; // l t r b
 uniform float uSplit; // grade only right of this x (device px)
+uniform bool uChroma;
+uniform vec3 uKey;
+uniform vec2 uKeyAmt; // threshold, softness
+uniform int uMaskShape; // 0 none 1 linear 2 mirror 3 circle 4 rect 5 heart 6 star
+uniform vec2 uMaskC;
+uniform vec2 uMaskHalf; // px
+uniform float uMaskRot;
+uniform float uMaskFeather; // px
+uniform float uMaskRound; // 0..1
+uniform bool uMaskInvert;
+uniform vec2 uBoxPx;
+uniform float uWipe; // -1 = off
 const vec3 LW = vec3(0.2126, 0.7152, 0.0722);
+
+vec2 cbcr(vec3 c) { return vec2(-0.1146 * c.r - 0.3854 * c.g + 0.5 * c.b, 0.5 * c.r - 0.4542 * c.g - 0.0458 * c.b); }
+float sdRoundBox(vec2 p, vec2 b, float r) { vec2 q = abs(p) - b + r; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r; }
+float sdHeart(vec2 p) {
+  p.x = abs(p.x);
+  if (p.y + p.x > 1.0) return sqrt(dot(p - vec2(0.25, 0.75), p - vec2(0.25, 0.75))) - sqrt(2.0) / 4.0;
+  vec2 a = p - vec2(0.0, 1.0); vec2 b = p - 0.5 * max(p.x + p.y, 0.0);
+  return sqrt(min(dot(a, a), dot(b, b))) * sign(p.x - p.y);
+}
+float sdStar(vec2 p, float r, float rf) {
+  const vec2 k1 = vec2(0.809016994375, -0.587785252292);
+  const vec2 k2 = vec2(-k1.x, k1.y);
+  p.x = abs(p.x);
+  p -= 2.0 * max(dot(k1, p), 0.0) * k1;
+  p -= 2.0 * max(dot(k2, p), 0.0) * k2;
+  p.x = abs(p.x);
+  p.y -= r;
+  vec2 ba = rf * vec2(-k1.y, k1.x) - vec2(0, 1);
+  float h = clamp(dot(p, ba) / dot(ba, ba), 0.0, r);
+  return length(p - ba * h) * sign(p.y * ba.x - p.x * ba.y);
+}
+float maskAlpha(vec2 q) {
+  if (uMaskShape == 0) return 1.0;
+  vec2 p = (q - uMaskC) * uBoxPx;
+  float a = radians(uMaskRot);
+  p = mat2(cos(a), sin(a), -sin(a), cos(a)) * p;
+  float s = min(uMaskHalf.x, uMaskHalf.y);
+  float d;
+  if (uMaskShape == 1) d = -p.y;
+  else if (uMaskShape == 2) d = abs(p.y) - uMaskHalf.y;
+  else if (uMaskShape == 3) d = (length(p / uMaskHalf) - 1.0) * s;
+  else if (uMaskShape == 4) d = sdRoundBox(p, uMaskHalf, uMaskRound * s);
+  else if (uMaskShape == 5) d = sdHeart(vec2(p.x, -p.y) / (s * 1.1) + vec2(0.0, 0.55)) * s * 1.1;
+  else d = sdStar(vec2(p.x, -p.y) / s, 1.0, 0.45) * s;
+  float f = max(uMaskFeather, 0.75);
+  float m = 1.0 - smoothstep(-f, f, d);
+  return uMaskInvert ? 1.0 - m : m;
+}
 void main() {
-  vec2 uv = vec2(uFlip.x > 0.5 ? 1.0 - vUv.x : vUv.x, uFlip.y > 0.5 ? vUv.y : 1.0 - vUv.y);
+  vec2 q = vUv; // layer-local, v down
+  vec2 cu = vec2(uCrop.x + q.x * (1.0 - uCrop.x - uCrop.z), uCrop.y + q.y * (1.0 - uCrop.y - uCrop.w));
+  vec2 uv = vec2(uFlip.x > 0.5 ? 1.0 - cu.x : cu.x, uFlip.y > 0.5 ? cu.y : 1.0 - cu.y);
   vec4 s = texture(uTex, uv);
   vec3 c = s.rgb;
+  float alpha = s.a;
+  if (uChroma) {
+    float d = distance(cbcr(c), cbcr(uKey));
+    float k = smoothstep(uKeyAmt.x, uKeyAmt.x + uKeyAmt.y, d);
+    alpha *= k;
+    float spill = 1.0 - smoothstep(uKeyAmt.x, uKeyAmt.x + uKeyAmt.y * 3.0 + 0.05, d);
+    c = mix(c, vec3(dot(c, LW)), spill * 0.9);
+  }
+  if (uUseMatte) alpha *= texture(uMatte, uv).r;
   if (uGrade && gl_FragCoord.x >= uSplit) {
     if (uSharpen > 0.0) {
       float w[5] = float[](1.0, 4.0, 6.0, 4.0, 1.0);
@@ -44,17 +120,81 @@ void main() {
           blur += w[i + 2] * w[j + 2] * dot(texture(uTex, uv + vec2(float(i), float(j)) * uTexel).rgb, LW);
       c = clamp(c + (dot(c, LW) - blur / 256.0) * uSharpen, 0.0, 1.0);
     }
+    if (uUseClipLut) c = texture(uClipLut, c * ((uClipLutSize - 1.0) / uClipLutSize) + 0.5 / uClipLutSize).rgb;
     c = texture(uLut, c * ((uLutSize - 1.0) / uLutSize) + 0.5 / uLutSize).rgb;
+  } else if (uUseClipLut) {
+    c = texture(uClipLut, c * ((uClipLutSize - 1.0) / uClipLutSize) + 0.5 / uClipLutSize).rgb;
   }
-  outColor = vec4(c, s.a * uOpacity);
+  alpha *= maskAlpha(q);
+  if (uWipe >= 0.0) alpha *= 1.0 - smoothstep(uWipe - 0.02, uWipe, q.x);
+  outColor = vec4(c * alpha, alpha); // premultiplied
 }`;
 
-const FINAL_VERT = `#version 300 es
+const FULL_VERT = `#version 300 es
 out vec2 vUv;
 void main() {
   vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
   vUv = p;
   gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+/** Effects/transitions get top-down uv (0,0 = top left of the canvas). */
+const PASS_HEAD = `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 outColor;
+uniform sampler2D uTex;
+uniform sampler2D uTex2;
+uniform vec2 uRes;
+uniform float uTime;
+uniform float uProgress;
+uniform float uIntensity;
+uniform float uP[8];
+vec4 src(vec2 uv) { return texture(uTex, vec2(uv.x, 1.0 - uv.y)); }
+vec4 from(vec2 uv) { return texture(uTex, vec2(uv.x, 1.0 - uv.y)); }
+vec4 to(vec2 uv) { return texture(uTex2, vec2(uv.x, 1.0 - uv.y)); }
+`;
+
+const COPY_GLSL = `vec4 effect(vec2 uv) { return src(uv); }`;
+const GBLUR_GLSL = `vec4 effect(vec2 uv) { return blur9(uv, vec2(uP[0], uP[1]) / uRes); }`;
+
+const BLEND_FRAG = `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 outColor;
+uniform sampler2D uBack;
+uniform sampler2D uLayer;
+uniform float uOpacity;
+uniform int uMode;
+vec3 overlay(vec3 b, vec3 s) { return mix(2.0 * b * s, 1.0 - 2.0 * (1.0 - b) * (1.0 - s), step(0.5, b)); }
+vec3 softLight(vec3 b, vec3 s) {
+  vec3 d = mix(sqrt(b), ((16.0 * b - 12.0) * b + 4.0) * b, step(b, vec3(0.25)));
+  return mix(b - (1.0 - 2.0 * s) * b * (1.0 - b), b + (2.0 * s - 1.0) * (d - b), step(0.5, s));
+}
+vec3 blendFn(vec3 b, vec3 s) {
+  if (uMode == 1) return b * s;
+  if (uMode == 2) return 1.0 - (1.0 - b) * (1.0 - s);
+  if (uMode == 3) return overlay(b, s);
+  if (uMode == 4) return min(b, s);
+  if (uMode == 5) return max(b, s);
+  if (uMode == 6) return min(vec3(1.0), b / max(1.0 - s, 1e-4));
+  if (uMode == 7) return 1.0 - min(vec3(1.0), (1.0 - b) / max(s, 1e-4));
+  if (uMode == 8) return overlay(s, b);
+  if (uMode == 9) return softLight(b, s);
+  if (uMode == 10) return abs(b - s);
+  if (uMode == 11) return b + s - 2.0 * b * s;
+  if (uMode == 12) return min(vec3(1.0), b + s);
+  if (uMode == 13) return max(vec3(0.0), b - s);
+  if (uMode == 14) return max(vec3(0.0), b + s - 1.0);
+  return s;
+}
+void main() {
+  vec4 back = texture(uBack, vUv);
+  vec4 l = texture(uLayer, vUv);
+  float a = l.a * uOpacity;
+  vec3 s = l.a > 1e-5 ? l.rgb / l.a : vec3(0.0);
+  vec3 c = uMode == 0 ? s : blendFn(back.rgb, s);
+  outColor = vec4(mix(back.rgb, c, a), 1.0);
 }`;
 
 const FINAL_FRAG = `#version 300 es
@@ -67,6 +207,7 @@ uniform float uVigSize;
 uniform float uGrain;
 uniform float uSeed;
 uniform float uSplit;
+uniform bool uFlipY;
 ${VIGNETTE_GLSL}
 float hash(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -74,68 +215,120 @@ float hash(vec2 p) {
   return fract((p3.x + p3.y) * p3.z);
 }
 void main() {
-  vec3 c = texture(uComp, vUv).rgb;
+  vec2 uv = uFlipY ? vec2(vUv.x, 1.0 - vUv.y) : vUv;
+  vec3 c = texture(uComp, uv).rgb;
   if (gl_FragCoord.x >= uSplit) {
-    if (uVig > 0.0) c *= vignetteAt(vec2(vUv.x, 1.0 - vUv.y), uVig, uVigSize);
+    if (uVig > 0.0) c *= vignetteAt(vec2(uv.x, 1.0 - uv.y), uVig, uVigSize);
     if (uGrain > 0.0) c += (hash(gl_FragCoord.xy + uSeed) - 0.5) * uGrain;
   }
   outColor = vec4(clamp(c, 0.0, 1.0), 1.0);
 }`;
 
+export const BLEND_MODES: { value: BlendMode; label: string }[] = [
+  { value: 'normal', label: 'Normal' },
+  { value: 'multiply', label: 'Multiply' },
+  { value: 'screen', label: 'Screen' },
+  { value: 'overlay', label: 'Overlay' },
+  { value: 'darken', label: 'Darken' },
+  { value: 'lighten', label: 'Lighten' },
+  { value: 'colordodge', label: 'Color dodge' },
+  { value: 'colorburn', label: 'Color burn' },
+  { value: 'hardlight', label: 'Hard light' },
+  { value: 'softlight', label: 'Soft light' },
+  { value: 'difference', label: 'Difference' },
+  { value: 'exclusion', label: 'Exclusion' },
+  { value: 'add', label: 'Add' },
+  { value: 'subtract', label: 'Subtract' },
+  { value: 'linearburn', label: 'Linear burn' },
+];
+const BLEND_INDEX: Record<string, number> = Object.fromEntries(BLEND_MODES.map((b, i) => [b.value, i]));
+
+const MASK_INDEX: Record<string, number> = { none: 0, linear: 1, mirror: 2, circle: 3, rect: 4, heart: 5, star: 6 };
+
+// ---------------------------------------------------------------- frame description
+
 export interface Finish { vignette: number; vignetteSize: number; noise: number; unsharp: number }
 
-export interface DrawLayer {
-  key: string; // texture key
+export interface EffectPass { id: string; params: number[]; time: number; progress: number; intensity: number }
+
+export interface LayerDesc {
+  key: string; // source texture key
   box: Box; // canvas px (project resolution)
   opacity: number; // 0..1
+  blend: BlendMode;
   graded: boolean;
   flipH: boolean;
   flipV: boolean;
+  crop?: Crop | null;
+  clipLut?: string | null; // key of a clip LUT set with setClipLut
+  chroma?: Chroma | null;
+  mask?: Mask | null;
+  matte?: string | null; // texture key of a segmentation matte (red = keep)
+  wipe?: number | null;
+  effects?: EffectPass[];
 }
 
+export type FrameItem =
+  | { type: 'layer'; layer: LayerDesc }
+  | { type: 'transition'; id: string; progress: number; params: number[]; from: LayerDesc | null; to: LayerDesc | null; blend?: BlendMode; opacity?: number }
+  | { type: 'effect'; pass: EffectPass };
+
+export interface FrameBackground {
+  mode: 'color' | 'blur' | 'image';
+  layer?: LayerDesc | null; // what to draw behind (cover-fit box already computed)
+  blur: number; // canvas px at 1080p
+}
+
+export interface FrameDesc { items: FrameItem[]; bg?: FrameBackground }
+
+// ---------------------------------------------------------------- renderer
+
 interface Tex { tex: WebGLTexture; w: number; h: number }
+interface Target { fbo: WebGLFramebuffer; tex: WebGLTexture; w: number; h: number }
+interface Prog { p: WebGLProgram; u: Record<string, WebGLUniformLocation | null> }
 
 export class Renderer {
   readonly gl: WebGL2RenderingContext;
-  private layerProg: WebGLProgram;
-  private finalProg: WebGLProgram;
-  private lu: Record<string, WebGLUniformLocation | null> = {};
-  private fu: Record<string, WebGLUniformLocation | null> = {};
+  private place: Prog;
+  private blendP: Prog;
+  private finalP: Prog;
+  private passes = new Map<string, Prog | null>();
   private lutTex: WebGLTexture;
   private lutSize = 2;
-  private fbo: WebGLFramebuffer;
-  private compTex: WebGLTexture;
+  private clipLuts = new Map<string, { tex: WebGLTexture; size: number }>();
   private textures = new Map<string, Tex>();
+  private targets: Record<'compA' | 'compB' | 'layerA' | 'layerB' | 'tmp' | 'tmp2' | 'tr' | 'out', Target>;
+  private small: Target[];
   private finish: Finish = { vignette: 0, vignetteSize: 0.5, noise: 0, unsharp: 0 };
   private projW = 1920;
   private projH = 1080;
   private bg: [number, number, number] = [0, 0, 0];
+  private blank: WebGLTexture;
   split = -1; // 0..1 of the width, -1 = off
   bypass = false;
 
-  constructor(readonly canvas: HTMLCanvasElement) {
-    const gl = canvas.getContext('webgl2', { antialias: false, premultipliedAlpha: false, preserveDrawingBuffer: true });
+  constructor(readonly canvas: HTMLCanvasElement | OffscreenCanvas) {
+    const gl = canvas.getContext('webgl2', { antialias: false, premultipliedAlpha: false, preserveDrawingBuffer: true }) as WebGL2RenderingContext | null;
     if (!gl) throw new Error('WebGL2 is not available in this browser');
     this.gl = gl;
-    this.layerProg = this.program(LAYER_VERT, LAYER_FRAG);
-    this.finalProg = this.program(FINAL_VERT, FINAL_FRAG);
-    for (const n of ['uM', 'uTex', 'uLut', 'uLutSize', 'uTexel', 'uSharpen', 'uGrade', 'uOpacity', 'uFlip', 'uSplit'])
-      this.lu[n] = gl.getUniformLocation(this.layerProg, n);
-    for (const n of ['uComp', 'uVig', 'uVigSize', 'uGrain', 'uSeed', 'uSplit'])
-      this.fu[n] = gl.getUniformLocation(this.finalProg, n);
+    this.place = this.program(PLACE_VERT, PLACE_FRAG);
+    this.blendP = this.program(FULL_VERT, BLEND_FRAG);
+    this.finalP = this.program(FULL_VERT, FINAL_FRAG);
 
-    this.lutTex = gl.createTexture()!;
-    gl.bindTexture(gl.TEXTURE_3D, this.lutTex);
-    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE]])
-      gl.texParameteri(gl.TEXTURE_3D, k, v);
+    this.lutTex = this.new3D();
     this.setLut({ size: 2, data: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0, 0, 0, 1, 1, 0, 1, 0, 1, 1, 1, 1, 1]) });
+    this.blank = this.newTexture();
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
 
-    this.compTex = this.newTexture();
-    this.fbo = gl.createFramebuffer()!;
+    const t = () => this.newTarget(2, 2);
+    this.targets = { compA: t(), compB: t(), layerA: t(), layerB: t(), tmp: t(), tmp2: t(), tr: t(), out: t() };
+    this.small = [t(), t()];
     this.resize(2, 2);
   }
 
-  private program(vs: string, fs: string) {
+  // ------------------------------------------------------------ GL plumbing
+
+  private program(vs: string, fs: string): Prog {
     const gl = this.gl;
     const compile = (type: number, src: string) => {
       const s = gl.createShader(type)!;
@@ -149,7 +342,37 @@ export class Renderer {
     gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
     gl.linkProgram(p);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) || 'link error');
-    return p;
+    const u: Record<string, WebGLUniformLocation | null> = {};
+    const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS) as number;
+    for (let i = 0; i < n; i++) {
+      const info = gl.getActiveUniform(p, i)!;
+      const name = info.name.replace(/\[0\]$/, '');
+      u[name] = gl.getUniformLocation(p, info.name);
+    }
+    return { p, u };
+  }
+
+  /** Effect / transition programs, compiled on first use. */
+  private pass(kind: 'fx' | 'tr' | 'sys', id: string): Prog | null {
+    const key = kind + ':' + id;
+    if (this.passes.has(key)) return this.passes.get(key)!;
+    let body: string | undefined;
+    if (kind === 'sys') body = id === 'copy' ? COPY_GLSL : GBLUR_GLSL;
+    else if (kind === 'fx') body = EFFECTS.find((e) => e.id === id)?.glsl;
+    else body = TRANSITIONS.find((t) => t.id === id)?.glsl;
+    let prog: Prog | null = null;
+    if (body) {
+      const main = kind === 'tr'
+        ? 'void main() { outColor = transition(vec2(vUv.x, 1.0 - vUv.y)); }'
+        : 'void main() { outColor = effect(vec2(vUv.x, 1.0 - vUv.y)); }';
+      try {
+        prog = this.program(FULL_VERT, PASS_HEAD + GLSL_HELPERS + body + '\n' + main);
+      } catch (err) {
+        console.error(`Shader ${key} failed to compile`, err);
+      }
+    }
+    this.passes.set(key, prog);
+    return prog;
   }
 
   private newTexture() {
@@ -161,18 +384,59 @@ export class Renderer {
     return t;
   }
 
-  private resize(w: number, h: number) {
+  private new3D() {
     const gl = this.gl;
-    this.canvas.width = w;
-    this.canvas.height = h;
-    gl.bindTexture(gl.TEXTURE_2D, this.compTex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.compTex, 0);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    const t = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_3D, t);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE]])
+      gl.texParameteri(gl.TEXTURE_3D, k, v);
+    return t;
   }
 
-  /** Project size + preview size (device px). */
+  private newTarget(w: number, h: number): Target {
+    const gl = this.gl;
+    const tex = this.newTexture();
+    const fbo = gl.createFramebuffer()!;
+    const t = { fbo, tex, w: 0, h: 0 };
+    this.sizeTarget(t, w, h);
+    return t;
+  }
+
+  private sizeTarget(t: Target, w: number, h: number) {
+    if (t.w === w && t.h === h) return;
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, t.tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, t.fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.tex, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    t.w = w; t.h = h;
+  }
+
+  private resize(w: number, h: number) {
+    this.canvas.width = w;
+    this.canvas.height = h;
+    for (const t of Object.values(this.targets)) this.sizeTarget(t, w, h);
+    const sw = Math.max(2, Math.round(w / 4)), sh = Math.max(2, Math.round(h / 4));
+    for (const t of this.small) this.sizeTarget(t, sw, sh);
+  }
+
+  private bindTarget(t: Target | null) {
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, t ? t.fbo : null);
+    gl.viewport(0, 0, t ? t.w : this.canvas.width, t ? t.h : this.canvas.height);
+  }
+
+  private clear(t: Target, r = 0, g = 0, b = 0, a = 0) {
+    const gl = this.gl;
+    this.bindTarget(t);
+    gl.clearColor(r, g, b, a);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+  }
+
+  // ------------------------------------------------------------ public setup
+
+  /** Project size + render size (device px, longest side at most maxSide). */
   setCanvas(projW: number, projH: number, maxSide: number, background: string) {
     this.projW = projW;
     this.projH = projH;
@@ -183,18 +447,52 @@ export class Renderer {
     this.bg = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number];
   }
 
-  /** Preview px per canvas px. */
+  /** Render size exactly (export). */
+  setOutput(projW: number, projH: number, outW: number, outH: number, background: string) {
+    this.projW = projW;
+    this.projH = projH;
+    if (this.canvas.width !== outW || this.canvas.height !== outH) this.resize(outW, outH);
+    const hex = /^#?([0-9a-f]{6})$/i.exec(background)?.[1] ?? '000000';
+    this.bg = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number];
+  }
+
+  /** Device px per canvas px. */
   get scale() {
     return this.canvas.width / this.projW;
   }
 
-  setLut(lut: Lut3D) {
+  private upload3D(tex: WebGLTexture, lut: Lut3D) {
     const gl = this.gl;
-    gl.bindTexture(gl.TEXTURE_3D, this.lutTex);
+    gl.bindTexture(gl.TEXTURE_3D, tex);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGB16F, lut.size, lut.size, lut.size, 0, gl.RGB, gl.FLOAT, lut.data);
+  }
+
+  setLut(lut: Lut3D) {
+    this.upload3D(this.lutTex, lut);
     this.lutSize = lut.size;
+  }
+
+  hasClipLut(key: string) {
+    return this.clipLuts.has(key);
+  }
+
+  setClipLut(key: string, lut: Lut3D) {
+    let e = this.clipLuts.get(key);
+    if (!e) { e = { tex: this.new3D(), size: lut.size }; this.clipLuts.set(key, e); }
+    this.upload3D(e.tex, lut);
+    e.size = lut.size;
+  }
+
+  dropClipLut(key: string) {
+    const e = this.clipLuts.get(key);
+    if (e) { this.gl.deleteTexture(e.tex); this.clipLuts.delete(key); }
+  }
+
+  clipLutKeys() {
+    return [...this.clipLuts.keys()];
   }
 
   setFinish(f: Finish) {
@@ -203,6 +501,11 @@ export class Renderer {
 
   hasTexture(key: string) {
     return this.textures.has(key);
+  }
+
+  textureSize(key: string) {
+    const t = this.textures.get(key);
+    return t ? { w: t.w, h: t.h } : null;
   }
 
   /** Upload a frame / image / canvas under `key`. */
@@ -217,6 +520,21 @@ export class Renderer {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
   }
 
+  /** Upload raw RGBA pixels (top row first) under `key`. */
+  uploadRaw(key: string, data: Uint8Array, w: number, h: number) {
+    const gl = this.gl;
+    let t = this.textures.get(key);
+    if (!t) { t = { tex: this.newTexture(), w, h }; this.textures.set(key, t); }
+    gl.bindTexture(gl.TEXTURE_2D, t.tex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    if (t.w === w && t.h === h && (t as Tex & { raw?: boolean }).raw) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    t.w = w; t.h = h;
+    (t as Tex & { raw?: boolean }).raw = true;
+  }
+
   dropTexture(key: string) {
     const t = this.textures.get(key);
     if (t) { this.gl.deleteTexture(t.tex); this.textures.delete(key); }
@@ -226,59 +544,227 @@ export class Renderer {
     return [...this.textures.keys()];
   }
 
-  draw(layers: DrawLayer[]) {
-    const gl = this.gl;
-    const W = this.canvas.width, H = this.canvas.height;
-    const k = this.scale;
-    const splitPx = this.bypass ? 1e9 : this.split >= 0 ? this.split * W : -1;
+  // ------------------------------------------------------------ drawing
 
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
-    gl.viewport(0, 0, W, H);
-    gl.clearColor(this.bg[0], this.bg[1], this.bg[2], 1);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.enable(gl.BLEND);
-    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    gl.useProgram(this.layerProg);
+  /** Draw a layer onto a transparent target (premultiplied), then run its effects. Returns the target holding the result. */
+  private drawLayer(l: LayerDesc, target: Target, spare: Target, splitPx: number): Target | null {
+    const gl = this.gl;
+    const t = this.textures.get(l.key);
+    if (!t) return null;
+    this.clear(target);
+    gl.disable(gl.BLEND);
+    const P = this.place, u = P.u;
+    gl.useProgram(P.p);
+    const k = target.w / this.projW;
+    const { cx, cy, w, h } = l.box;
+    const a = (l.box.rot * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
+    const PW = this.projW, PH = this.projH;
+    const a1 = (2 * cos * w) / PW, b1 = (-2 * sin * h) / PW, c1 = (2 * (cx - 0.5 * cos * w + 0.5 * sin * h)) / PW - 1;
+    const a2 = (-2 * sin * w) / PH, b2 = (-2 * cos * h) / PH, c2 = 1 - (2 * (cy - 0.5 * sin * w - 0.5 * cos * h)) / PH;
+    gl.uniformMatrix3fv(u.uM, false, [a1, a2, 0, b1, b2, 0, c1, c2, 1]);
+
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, t.tex);
+    gl.uniform1i(u.uTex, 0);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_3D, this.lutTex);
-    gl.uniform1i(this.lu.uLut, 1);
-    gl.uniform1f(this.lu.uLutSize, this.lutSize);
-    gl.uniform1f(this.lu.uSharpen, this.finish.unsharp);
-    gl.uniform1f(this.lu.uSplit, splitPx);
-    gl.uniform1i(this.lu.uTex, 0);
+    gl.uniform1i(u.uLut, 1);
+    gl.uniform1f(u.uLutSize, this.lutSize);
+    const clip = l.clipLut ? this.clipLuts.get(l.clipLut) : undefined;
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_3D, clip ? clip.tex : this.lutTex);
+    gl.uniform1i(u.uClipLut, 2);
+    gl.uniform1f(u.uClipLutSize, clip ? clip.size : this.lutSize);
+    gl.uniform1i(u.uUseClipLut, clip ? 1 : 0);
+    const matte = l.matte ? this.textures.get(l.matte) : undefined;
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, matte ? matte.tex : this.blank);
+    gl.uniform1i(u.uMatte, 3);
+    gl.uniform1i(u.uUseMatte, matte ? 1 : 0);
     gl.activeTexture(gl.TEXTURE0);
 
-    for (const l of layers) {
-      const t = this.textures.get(l.key);
-      if (!t || l.opacity <= 0) continue;
-      const { cx, cy, w, h } = l.box;
-      const a = (l.box.rot * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
-      // p = c + R * ((u - .5) w, (v - .5) h) in canvas px (y down), then to clip space.
-      const PW = this.projW, PH = this.projH;
-      const a1 = (2 * cos * w) / PW, b1 = (-2 * sin * h) / PW, c1 = (2 * (cx - 0.5 * cos * w + 0.5 * sin * h)) / PW - 1;
-      const a2 = (-2 * sin * w) / PH, b2 = (-2 * cos * h) / PH, c2 = 1 - (2 * (cy - 0.5 * sin * w - 0.5 * cos * h)) / PH;
-      gl.uniformMatrix3fv(this.lu.uM, false, [a1, a2, 0, b1, b2, 0, c1, c2, 1]);
-      gl.bindTexture(gl.TEXTURE_2D, t.tex);
-      gl.uniform2f(this.lu.uTexel, 1 / Math.max(1, w * k), 1 / Math.max(1, h * k));
-      gl.uniform1i(this.lu.uGrade, l.graded ? 1 : 0);
-      gl.uniform1f(this.lu.uOpacity, l.opacity);
-      gl.uniform2f(this.lu.uFlip, l.flipH ? 1 : 0, l.flipV ? 1 : 0);
-      gl.drawArrays(gl.TRIANGLES, 0, 6);
+    gl.uniform1f(u.uSharpen, this.finish.unsharp);
+    gl.uniform1f(u.uSplit, splitPx);
+    gl.uniform2f(u.uTexel, 1 / Math.max(1, w * k), 1 / Math.max(1, h * k));
+    gl.uniform1i(u.uGrade, l.graded ? 1 : 0);
+    gl.uniform2f(u.uFlip, l.flipH ? 1 : 0, l.flipV ? 1 : 0);
+    const cr = l.crop ?? { l: 0, t: 0, r: 0, b: 0 };
+    gl.uniform4f(u.uCrop, cr.l, cr.t, cr.r, cr.b);
+    const ch = l.chroma;
+    gl.uniform1i(u.uChroma, ch?.on ? 1 : 0);
+    if (ch?.on) {
+      const hex = /^#?([0-9a-f]{6})$/i.exec(ch.color)?.[1] ?? '00ff00';
+      gl.uniform3f(u.uKey, parseInt(hex.slice(0, 2), 16) / 255, parseInt(hex.slice(2, 4), 16) / 255, parseInt(hex.slice(4, 6), 16) / 255);
+      gl.uniform2f(u.uKeyAmt, 0.02 + (ch.strength / 100) * 0.3, 0.01 + (ch.shadow / 100) * 0.15);
+    }
+    const m = l.mask;
+    gl.uniform1i(u.uMaskShape, m ? MASK_INDEX[m.shape] ?? 0 : 0);
+    gl.uniform2f(u.uBoxPx, w, h);
+    if (m && m.shape !== 'none') {
+      gl.uniform2f(u.uMaskC, m.cx, m.cy);
+      gl.uniform2f(u.uMaskHalf, Math.max(1, (m.w * w) / 2), Math.max(1, (m.h * h) / 2));
+      gl.uniform1f(u.uMaskRot, m.rot);
+      gl.uniform1f(u.uMaskFeather, (m.feather / 100) * Math.min(w, h) * 0.25);
+      gl.uniform1f(u.uMaskRound, m.round / 100);
+      gl.uniform1i(u.uMaskInvert, m.invert ? 1 : 0);
+    }
+    gl.uniform1f(u.uWipe, l.wipe == null ? -1 : l.wipe * 1.02);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+    // Clip effects, ping-ponging between the two targets.
+    let cur = target, other = spare;
+    for (const fx of l.effects ?? []) {
+      if (this.runPass('fx', fx.id, cur, null, other, fx)) [cur, other] = [other, cur];
+    }
+    return cur;
+  }
+
+  /** Run an effect/transition program from `a` (and `b`) into `out`. */
+  private runPass(kind: 'fx' | 'tr' | 'sys', id: string, a: Target, b: Target | null, out: Target, fx: Partial<EffectPass>): boolean {
+    const P = this.pass(kind, id);
+    if (!P) return false;
+    const gl = this.gl;
+    this.bindTarget(out);
+    gl.disable(gl.BLEND);
+    gl.useProgram(P.p);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, a.tex);
+    gl.uniform1i(P.u.uTex, 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, b ? b.tex : a.tex);
+    gl.uniform1i(P.u.uTex2, 1);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.uniform2f(P.u.uRes, out.w, out.h);
+    gl.uniform1f(P.u.uTime, fx.time ?? 0);
+    gl.uniform1f(P.u.uProgress, fx.progress ?? 0);
+    gl.uniform1f(P.u.uIntensity, fx.intensity ?? 1);
+    const params = new Float32Array(8);
+    (fx.params ?? []).slice(0, 8).forEach((v, i) => { params[i] = v; });
+    gl.uniform1fv(P.u.uP, params);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    return true;
+  }
+
+  /** Blend a premultiplied layer target onto the composite. Returns the new composite. */
+  private blendOnto(comp: Target, layer: Target, out: Target, mode: BlendMode, opacity: number): Target {
+    const gl = this.gl;
+    this.bindTarget(out);
+    gl.disable(gl.BLEND);
+    gl.useProgram(this.blendP.p);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, comp.tex);
+    gl.uniform1i(this.blendP.u.uBack, 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, layer.tex);
+    gl.uniform1i(this.blendP.u.uLayer, 1);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.uniform1f(this.blendP.u.uOpacity, opacity);
+    gl.uniform1i(this.blendP.u.uMode, BLEND_INDEX[mode] ?? 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    return out;
+  }
+
+  /** Blurred / image background. */
+  private drawBackground(bg: FrameBackground, comp: Target, splitPx: number) {
+    if (!bg.layer || bg.mode === 'color') return;
+    const T = this.targets;
+    if (bg.mode === 'image' || bg.blur <= 0) {
+      const res = this.drawLayer({ ...bg.layer, effects: [] }, T.tmp, T.tmp2, splitPx);
+      if (res) {
+        this.blendOnto(comp, res, T.compB, 'normal', 1);
+        this.copy(T.compB, comp);
+      }
+      return;
+    }
+    // Blur at quarter resolution: place, then a few separable passes.
+    const [s0, s1] = this.small;
+    const res = this.drawLayer({ ...bg.layer, effects: [] }, T.tmp, T.tmp2, splitPx);
+    if (!res) return;
+    this.runPass('sys', 'copy', res, null, s0, {});
+    const r = Math.max(0.5, (bg.blur / 100) * 6 * (s0.h / 270));
+    for (let i = 0; i < 3; i++) {
+      this.runPass('sys', 'gblur', s0, null, s1, { params: [r * (i + 1), 0] });
+      this.runPass('sys', 'gblur', s1, null, s0, { params: [0, r * (i + 1)] });
+    }
+    this.runPass('sys', 'copy', s0, null, T.tmp, {});
+    this.blendOnto(comp, T.tmp, T.compB, 'normal', 1);
+    this.copy(T.compB, comp);
+  }
+
+  private copy(from: Target, to: Target) {
+    this.runPass('sys', 'copy', from, null, to, {});
+  }
+
+  /**
+   * Composite a frame. `toScreen` draws to the canvas (preview); otherwise the
+   * result stays in the read-back buffer for readPixels().
+   */
+  draw(frame: FrameDesc, toScreen = true) {
+    const gl = this.gl;
+    const W = this.canvas.width;
+    const splitPx = this.bypass ? 1e9 : this.split >= 0 ? this.split * W : -1;
+    const T = this.targets;
+
+    let comp = T.compA, next = T.compB;
+    this.clear(comp, this.bg[0], this.bg[1], this.bg[2], 1);
+    if (frame.bg) this.drawBackground(frame.bg, comp, splitPx);
+
+    for (const item of frame.items) {
+      if (item.type === 'layer') {
+        const l = item.layer;
+        if (l.opacity <= 0) continue;
+        const res = this.drawLayer(l, T.layerA, T.tmp, splitPx);
+        if (!res) continue;
+        this.blendOnto(comp, res, next, l.blend, l.opacity);
+        [comp, next] = [next, comp];
+      } else if (item.type === 'transition') {
+        let a = item.from ? this.drawLayer(item.from, T.layerA, T.tmp, splitPx) : null;
+        if (!a) { this.clear(T.layerA); a = T.layerA; }
+        let b = item.to ? this.drawLayer(item.to, T.layerB, T.tmp2, splitPx) : null;
+        if (!b) { this.clear(T.layerB); b = T.layerB; }
+        const out = T.tr;
+        if (!this.runPass('tr', item.id, a, b, out, { progress: item.progress, params: item.params })) {
+          this.runPass('tr', 'dissolve', a, b, out, { progress: item.progress });
+        }
+        // Opacity of the pair follows the incoming clip's opacity near the end and the outgoing's at the start.
+        this.blendOnto(comp, out, next, item.blend ?? 'normal', item.opacity ?? 1);
+        [comp, next] = [next, comp];
+      } else {
+        if (this.runPass('fx', item.pass.id, comp, null, next, item.pass)) [comp, next] = [next, comp];
+      }
     }
 
+    // Finish: vignette + grain, to the screen or the read-back buffer.
+    this.bindTarget(toScreen ? null : T.out);
     gl.disable(gl.BLEND);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, W, H);
-    gl.useProgram(this.finalProg);
+    const F = this.finalP;
+    gl.useProgram(F.p);
     gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.compTex);
-    gl.uniform1i(this.fu.uComp, 0);
-    gl.uniform1f(this.fu.uVig, this.finish.vignette);
-    gl.uniform1f(this.fu.uVigSize, this.finish.vignetteSize);
+    gl.bindTexture(gl.TEXTURE_2D, comp.tex);
+    gl.uniform1i(F.u.uComp, 0);
+    gl.uniform1f(F.u.uVig, this.finish.vignette);
+    gl.uniform1f(F.u.uVigSize, this.finish.vignetteSize);
     // ffmpeg noise: uniform ±strength/2 on 8-bit limited-range luma.
-    gl.uniform1f(this.fu.uGrain, this.finish.noise / 219);
-    gl.uniform1f(this.fu.uSeed, Math.random() * 1000);
-    gl.uniform1f(this.fu.uSplit, splitPx);
+    gl.uniform1f(F.u.uGrain, this.finish.noise / 219);
+    gl.uniform1f(F.u.uSeed, Math.random() * 1000);
+    gl.uniform1f(F.u.uSplit, splitPx);
+    gl.uniform1i(F.u.uFlipY, toScreen ? 0 : 1);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  /** Pixels of the last draw(frame, false), RGBA, top row first. */
+  readPixels(out?: Uint8Array): Uint8Array {
+    const gl = this.gl;
+    const { w, h } = this.targets.out;
+    const buf = out && out.length === w * h * 4 ? out : new Uint8Array(w * h * 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.targets.out.fbo);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return buf;
+  }
+
+  dispose() {
+    const ext = this.gl.getExtension('WEBGL_lose_context');
+    ext?.loseContext();
   }
 }

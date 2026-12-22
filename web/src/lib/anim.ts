@@ -1,0 +1,267 @@
+// Everything that changes over a clip's lifetime, as pure functions of the
+// clip and the time since it started (timeline seconds):
+//   - time map: timeline -> source time (speed, speed curves, reverse, freeze)
+//   - keyframes: any numeric clip property by path ('x', 'mask.feather', ...)
+//   - preset animations: in / out / loop (see animations.ts)
+// The preview and the export both resolve clips through here, so they agree.
+
+import { Clip, Ease, Keyframe, avgSpeed, clipDur } from './project';
+import { ANIMATIONS, AnimOffset, NO_OFFSET } from './animations';
+
+// ---------------------------------------------------------------- easing
+
+export function ease(e: Ease, x: number): number {
+  switch (e) {
+    case 'in': return x * x * x;
+    case 'out': return 1 - Math.pow(1 - x, 3);
+    case 'inout': return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+    case 'hold': return 0;
+    default: return x;
+  }
+}
+
+export const EASES: { value: Ease; label: string }[] = [
+  { value: 'linear', label: 'Linear' },
+  { value: 'inout', label: 'Smooth' },
+  { value: 'in', label: 'Ease in' },
+  { value: 'out', label: 'Ease out' },
+  { value: 'hold', label: 'Hold' },
+];
+
+// ---------------------------------------------------------------- time map
+
+const curveTables = new WeakMap<object, Float64Array>();
+const TABLE_N = 256;
+
+/** Cumulative timeline time (as a fraction of the clip) at N+1 evenly spaced source positions. */
+function curveTable(pts: { x: number; y: number }[]): Float64Array {
+  let t = curveTables.get(pts);
+  if (t) return t;
+  t = new Float64Array(TABLE_N + 1);
+  const speedAt = (u: number) => {
+    let i = 1;
+    while (i < pts.length - 1 && pts[i].x < u) i++;
+    const a = pts[i - 1], b = pts[i];
+    const k = b.x > a.x ? Math.min(1, Math.max(0, (u - a.x) / (b.x - a.x))) : 0;
+    return Math.max(0.01, a.y + (b.y - a.y) * k);
+  };
+  let acc = 0;
+  for (let i = 1; i <= TABLE_N; i++) {
+    const u0 = (i - 1) / TABLE_N, u1 = i / TABLE_N;
+    acc += (1 / speedAt(u0) + 1 / speedAt(u1)) / 2 / TABLE_N;
+    t[i] = acc;
+  }
+  for (let i = 1; i <= TABLE_N; i++) t[i] /= acc;
+  curveTables.set(pts, t);
+  return t;
+}
+
+/** Instantaneous speed of the clip at `local` timeline seconds (for playbackRate). */
+export function speedAt(c: Clip, local: number): number {
+  if (c.freeze) return 0;
+  const pts = c.curve;
+  if (!pts || pts.length < 2) return c.speed || 1;
+  const u = sourceProgress(c, local);
+  let i = 1;
+  while (i < pts.length - 1 && pts[i].x < u) i++;
+  const a = pts[i - 1], b = pts[i];
+  const k = b.x > a.x ? Math.min(1, Math.max(0, (u - a.x) / (b.x - a.x))) : 0;
+  return Math.max(0.01, a.y + (b.y - a.y) * k);
+}
+
+/** 0..1 progress through the source span at `local` timeline seconds. */
+function sourceProgress(c: Clip, local: number): number {
+  const dur = clipDur(c);
+  if (dur <= 0) return 0;
+  const f = local / dur; // may be outside 0..1 during transitions
+  const pts = c.curve;
+  if (!pts || pts.length < 2) return f;
+  if (f <= 0 || f >= 1) return f;
+  const t = curveTable(pts);
+  let lo = 0, hi = TABLE_N;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (t[mid] < f) lo = mid; else hi = mid; }
+  const k = t[hi] > t[lo] ? (f - t[lo]) / (t[hi] - t[lo]) : 0;
+  return (lo + k) / TABLE_N;
+}
+
+/**
+ * Source time (seconds into the ORIGINAL media) shown `local` timeline
+ * seconds after the clip starts. For reversed clips this runs from `out` down
+ * to `in`; the reversed proxy's own time is `mediaDuration - result`.
+ */
+export function sourceTimeAt(c: Clip, local: number): number {
+  if (c.kind === 'image' || c.kind === 'text' || c.kind === 'sticker' || c.kind === 'effect') return local;
+  if (c.freeze) return c.in;
+  const span = c.out - c.in;
+  const u = sourceProgress(c, local);
+  return c.reverse ? c.out - u * span : c.in + u * span;
+}
+
+/** Timeline seconds after the clip start at which the source reaches `src` (inverse of sourceTimeAt, constant speed only). */
+export function localTimeOf(c: Clip, src: number): number {
+  const span = c.out - c.in;
+  const u = span > 0 ? (c.reverse ? (c.out - src) / span : (src - c.in) / span) : 0;
+  if (!c.curve || c.curve.length < 2) return u * clipDur(c);
+  return curveTable(c.curve)[Math.max(0, Math.min(TABLE_N, Math.round(u * TABLE_N)))] * clipDur(c);
+}
+
+/** Source span of the first `local` timeline seconds of a clip (for splitting at the playhead). */
+export function splitSource(c: Clip, local: number): number {
+  return Math.abs(sourceTimeAt(c, local) - (c.reverse ? c.out : c.in));
+}
+
+export { avgSpeed };
+
+// ---------------------------------------------------------------- keyframes
+
+export function keyframeValue(keys: Keyframe[], t: number): number {
+  if (keys.length === 1 || t <= keys[0].t) return keys[0].v;
+  const last = keys[keys.length - 1];
+  if (t >= last.t) return last.v;
+  let i = 1;
+  while (keys[i].t < t) i++;
+  const a = keys[i - 1], b = keys[i];
+  const k = (t - a.t) / Math.max(1e-6, b.t - a.t);
+  return a.v + (b.v - a.v) * ease(a.ease, k);
+}
+
+export function getPath(obj: unknown, path: string): number | undefined {
+  let o = obj as Record<string, unknown> | undefined;
+  for (const part of path.split('.')) {
+    if (o == null || typeof o !== 'object') return undefined;
+    o = o[part] as Record<string, unknown> | undefined;
+  }
+  return typeof o === 'number' ? o : undefined;
+}
+
+function setPath<T>(obj: T, path: string, v: number): T {
+  const [head, ...rest] = path.split('.');
+  const o = obj as Record<string, unknown>;
+  if (!rest.length) return { ...o, [head]: v } as T;
+  return { ...o, [head]: setPath((o[head] ?? {}) as object, rest.join('.'), v) } as T;
+}
+
+export function hasKeyframes(c: Clip, path?: string): boolean {
+  if (!c.kf) return false;
+  return path ? (c.kf[path]?.length ?? 0) > 0 : Object.values(c.kf).some((k) => k.length > 0);
+}
+
+/** The clip with every keyframed property set to its value at `local` seconds. */
+export function applyKeyframes(c: Clip, local: number): Clip {
+  if (!c.kf) return c;
+  let out = c;
+  for (const [path, keys] of Object.entries(c.kf)) if (keys.length) out = setPath(out, path, keyframeValue(keys, local));
+  return out;
+}
+
+/** Add or replace a keyframe at `local` (snaps to an existing one within half a frame). */
+export function withKeyframe(c: Clip, path: string, local: number, v: number, fps = 30, e: Ease = 'inout'): Record<string, Keyframe[]> {
+  const keys = [...(c.kf?.[path] ?? [])];
+  const i = keys.findIndex((k) => Math.abs(k.t - local) < 0.5 / fps);
+  if (i >= 0) keys[i] = { ...keys[i], v };
+  else keys.push({ t: local, v, ease: e });
+  keys.sort((a, b) => a.t - b.t);
+  return { ...c.kf, [path]: keys };
+}
+
+export function withoutKeyframe(c: Clip, path: string, local: number, fps = 30): Record<string, Keyframe[]> {
+  const keys = (c.kf?.[path] ?? []).filter((k) => Math.abs(k.t - local) >= 0.5 / fps);
+  const kf = { ...c.kf, [path]: keys };
+  if (!keys.length) delete kf[path];
+  return kf;
+}
+
+/** All keyframe times of a clip (clip-local seconds), sorted and de-duplicated. */
+export function keyframeTimes(c: Clip): number[] {
+  const set = new Set<number>();
+  for (const keys of Object.values(c.kf ?? {})) for (const k of keys) set.add(Math.round(k.t * 1000) / 1000);
+  return [...set].sort((a, b) => a - b);
+}
+
+/**
+ * When a keyframed clip is trimmed at its start by `delta` seconds, keep the
+ * keyframes at the same place in the picture.
+ */
+export function shiftKeyframes(kf: Record<string, Keyframe[]>, delta: number): Record<string, Keyframe[]> {
+  const out: Record<string, Keyframe[]> = {};
+  for (const [p, keys] of Object.entries(kf)) out[p] = keys.map((k) => ({ ...k, t: k.t - delta }));
+  return out;
+}
+
+// ---------------------------------------------------------------- preset animations
+
+/** Combined in/out/loop offset at `local` seconds. */
+export function animOffset(c: Clip, local: number): AnimOffset {
+  const dur = clipDur(c);
+  const a = c.anim;
+  if (!a || (!a.in && !a.out && !a.loop)) return NO_OFFSET;
+  let o: AnimOffset = { ...NO_OFFSET };
+  const add = (p: Partial<AnimOffset>) => {
+    o = {
+      dx: o.dx + (p.dx ?? 0), dy: o.dy + (p.dy ?? 0),
+      scale: o.scale * (p.scale ?? 1), rot: o.rot + (p.rot ?? 0),
+      opacity: o.opacity * (p.opacity ?? 1), blur: o.blur + (p.blur ?? 0),
+      reveal: Math.min(o.reveal, p.reveal ?? 1), wipe: p.wipe ?? o.wipe,
+    };
+  };
+  if (a.in) {
+    const def = ANIMATIONS.find((x) => x.id === a.in!.id);
+    const d = Math.min(a.in.dur, dur);
+    if (def && d > 0 && local < d) add(def.at(Math.max(0, local / d), 'in'));
+  }
+  if (a.out) {
+    const def = ANIMATIONS.find((x) => x.id === a.out!.id);
+    const d = Math.min(a.out.dur, dur);
+    if (def && d > 0 && local > dur - d) add(def.at(Math.min(1, (dur - local) / d), 'out'));
+  }
+  if (a.loop) {
+    const def = ANIMATIONS.find((x) => x.id === a.loop!.id);
+    if (def) add(def.at(((local * (a.loop.speed || 1)) % 1 + 1) % 1, 'loop'));
+  }
+  return o;
+}
+
+// ---------------------------------------------------------------- splitting
+
+const timed = (c: Clip) => (c.kind === 'video' || c.kind === 'audio') && !c.freeze;
+
+function sliceCurve(pts: { x: number; y: number }[], u0: number, u1: number) {
+  const at = (u: number) => {
+    let i = 1;
+    while (i < pts.length - 1 && pts[i].x < u) i++;
+    const a = pts[i - 1], b = pts[i];
+    const k = b.x > a.x ? Math.min(1, Math.max(0, (u - a.x) / (b.x - a.x))) : 0;
+    return a.y + (b.y - a.y) * k;
+  };
+  const span = Math.max(1e-6, u1 - u0);
+  const inner = pts.filter((p) => p.x > u0 && p.x < u1).map((p) => ({ x: (p.x - u0) / span, y: p.y }));
+  return [{ x: 0, y: at(u0) }, ...inner, { x: 1, y: at(u1) }];
+}
+
+/**
+ * Cut a clip `local` timeline seconds after its start. Speed, speed curves,
+ * reverse and keyframes carry over so both halves look exactly as before.
+ */
+export function splitClip(c: Clip, local: number, rightId: string): [Clip, Clip] {
+  const leftAnim = { ...c.anim, out: undefined };
+  const rightAnim = { ...c.anim, in: undefined };
+  const base = {
+    left: { ...c, fadeOut: 0, anim: leftAnim },
+    right: { ...c, id: rightId, start: c.start + local, fadeIn: 0, transition: null, anim: rightAnim, kf: shiftKeyframes(c.kf ?? {}, local) },
+  };
+  if (!timed(c)) {
+    return [{ ...base.left, out: c.in + local }, { ...base.right, in: c.in + local }];
+  }
+  const cut = sourceTimeAt(c, local);
+  const span = c.out - c.in;
+  let curveL = c.curve, curveR = c.curve;
+  if (c.curve && c.curve.length >= 2 && span > 0) {
+    const u = c.reverse ? (c.out - cut) / span : (cut - c.in) / span;
+    curveL = sliceCurve(c.curve, 0, u);
+    curveR = sliceCurve(c.curve, u, 1);
+  }
+  if (!c.reverse) {
+    return [{ ...base.left, out: cut, curve: curveL }, { ...base.right, in: cut, curve: curveR }];
+  }
+  return [{ ...base.left, in: cut, curve: curveL }, { ...base.right, out: cut, curve: curveR }];
+}
