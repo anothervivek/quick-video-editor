@@ -142,7 +142,7 @@ export function stickerCanvas(id: string): HTMLCanvasElement | null {
   }
   const p = new Promise<HTMLCanvasElement>((resolve) => {
     const img = new Image();
-    img.onload = () => { ctx.drawImage(img, 0, 0, STICKER_PX, STICKER_PX); cache.set(id, c); resolve(c); };
+    img.onload = () => { ctx.drawImage(img, 0, 0, STICKER_PX, STICKER_PX); cache.set(id, c); resolve(c); window.dispatchEvent(new Event('qve:asset-loaded')); };
     img.onerror = () => { cache.set(id, c); resolve(c); };
     img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(def.svg!);
   });

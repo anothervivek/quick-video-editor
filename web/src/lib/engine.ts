@@ -86,6 +86,8 @@ export function invalidate() {
 }
 
 editor.subscribe(() => { dirty = true; });
+// Assets that load in the background (SVG stickers) need a redraw when they arrive.
+window.addEventListener('qve:asset-loaded', () => { dirty = true; });
 
 // ---------------------------------------------------------------- transport
 
