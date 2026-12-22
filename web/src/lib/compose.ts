@@ -11,6 +11,7 @@ import {
 import { animOffset, applyKeyframes, sourceTimeAt } from './anim';
 import { activeWordAt, clipBox, rawSourceSize, renderTextCanvas } from './layout';
 import { effectById } from './effects';
+import type { AnimOffset } from './animations';
 import type { EffectPass, FrameBackground, FrameDesc, FrameItem, LayerDesc, Renderer } from './renderer';
 import { stickerCanvas } from './stickers';
 
@@ -76,6 +77,22 @@ function revealText(content: string, reveal: number): string {
 
 // ---------------------------------------------------------------- layers
 
+/** A layer box moved by a preset animation's offset. */
+function offsetBox(box: Box, off: AnimOffset, canvas: { w: number; h: number }): Box {
+  return { cx: box.cx + off.dx * canvas.w, cy: box.cy + off.dy * canvas.h, w: box.w * off.scale, h: box.h * off.scale, rot: box.rot + off.rot };
+}
+
+/**
+ * Where clip c is drawn at timeline time t (keyframes and preset animations
+ * applied), in canvas px. The on-canvas handles use this so they follow the picture.
+ */
+export function resolvedBox(c: Clip, t: number, canvas: Project['canvas'], media: MediaItem[]): Box {
+  const local = t - c.start;
+  const rc = applyKeyframes(c, local);
+  const off = animOffset(rc, Math.max(0, Math.min(clipDur(c), local)));
+  return offsetBox(clipBox(rc, canvas, media), off, canvas);
+}
+
 interface Resolved { clip: Clip; local: number; layer: LayerDesc }
 
 /** One clip at timeline time t as a renderer layer, or null if its picture isn't ready. */
@@ -120,13 +137,7 @@ export function resolveLayer(c: Clip, t: number, st: ComposeState, r: Renderer, 
   }
   if (!key) return null;
 
-  box = {
-    cx: box.cx + off.dx * p.canvas.w,
-    cy: box.cy + off.dy * p.canvas.h,
-    w: box.w * off.scale,
-    h: box.h * off.scale,
-    rot: box.rot + off.rot,
-  };
+  box = offsetBox(box, off, p.canvas);
   // While typing, the texture is narrower than the full block: keep it left/center/right aligned like the text.
   if (c.kind === 'text' && typing && rc.text) {
     const full = rawSourceSize(rc, p.canvas, st.media);

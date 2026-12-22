@@ -1,0 +1,128 @@
+[
+  {
+    "id": "whoosh",
+    "name": "Whoosh",
+    "category": "Transitions",
+    "duration": 0.9,
+    "file": "whoosh.m4a"
+  },
+  {
+    "id": "swoosh",
+    "name": "Swoosh",
+    "category": "Transitions",
+    "duration": 0.5,
+    "file": "swoosh.m4a"
+  },
+  {
+    "id": "riser",
+    "name": "Riser",
+    "category": "Transitions",
+    "duration": 3,
+    "file": "riser.m4a"
+  },
+  {
+    "id": "rise",
+    "name": "Rise",
+    "category": "Transitions",
+    "duration": 1.6,
+    "file": "rise.m4a"
+  },
+  {
+    "id": "impact",
+    "name": "Impact",
+    "category": "Hits",
+    "duration": 1.4,
+    "file": "impact.m4a"
+  },
+  {
+    "id": "bass-drop",
+    "name": "Bass drop",
+    "category": "Hits",
+    "duration": 2,
+    "file": "bass-drop.m4a"
+  },
+  {
+    "id": "pop",
+    "name": "Pop",
+    "category": "UI",
+    "duration": 0.18,
+    "file": "pop.m4a"
+  },
+  {
+    "id": "click",
+    "name": "Click",
+    "category": "UI",
+    "duration": 0.06,
+    "file": "click.m4a"
+  },
+  {
+    "id": "tick",
+    "name": "Tick",
+    "category": "UI",
+    "duration": 0.05,
+    "file": "tick.m4a"
+  },
+  {
+    "id": "ding",
+    "name": "Ding",
+    "category": "UI",
+    "duration": 1.6,
+    "file": "ding.m4a"
+  },
+  {
+    "id": "chime",
+    "name": "Chime",
+    "category": "UI",
+    "duration": 2.2,
+    "file": "chime.m4a"
+  },
+  {
+    "id": "notification",
+    "name": "Notification",
+    "category": "UI",
+    "duration": 0.7,
+    "file": "notification.m4a"
+  },
+  {
+    "id": "shutter",
+    "name": "Camera shutter",
+    "category": "Foley",
+    "duration": 0.4,
+    "file": "shutter.m4a"
+  },
+  {
+    "id": "typing",
+    "name": "Typing",
+    "category": "Foley",
+    "duration": 1.8,
+    "file": "typing.m4a"
+  },
+  {
+    "id": "glitch",
+    "name": "Glitch",
+    "category": "Hits",
+    "duration": 0.6,
+    "file": "glitch.m4a"
+  },
+  {
+    "id": "boing",
+    "name": "Boing",
+    "category": "Cartoon",
+    "duration": 0.7,
+    "file": "boing.m4a"
+  },
+  {
+    "id": "slide-whistle",
+    "name": "Slide up",
+    "category": "Cartoon",
+    "duration": 0.8,
+    "file": "slide-whistle.m4a"
+  },
+  {
+    "id": "heartbeat",
+    "name": "Heartbeat",
+    "category": "Hits",
+    "duration": 1.6,
+    "file": "heartbeat.m4a"
+  }
+]

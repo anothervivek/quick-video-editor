@@ -17,7 +17,8 @@ export async function listVoices() {
     voiceList = run('say', ['-v', '?']).then(({ stdout }) => stdout.split('\n').map((line) => {
       const m = line.match(/^(.+?)\s+([a-z]{2,3}[_-][A-Za-z0-9]+)\s+#\s?(.*)$/);
       return m && { id: m[1].trim(), name: m[1].trim(), lang: m[2].replace('-', '_'), sample: m[3].trim() };
-    }).filter(Boolean)).catch((err) => { voiceList = null; throw err; });
+    }).filter((v, i, all) => v && all.findIndex((o) => o && o.id === v.id) === i))
+      .catch((err) => { voiceList = null; throw err; });
   }
   return voiceList;
 }
@@ -25,7 +26,8 @@ export async function listVoices() {
 /** "Voice - first few words" */
 function fileTitle(text) {
   const words = text.replace(/[\s/\\:*?"<>|]+/g, ' ').trim().split(' ').slice(0, 6).join(' ');
-  const short = words.length > 40 ? words.slice(0, 40).replace(/\s+\S*$/, '') || words.slice(0, 40) : words;
+  const cut = words.length > 40 ? words.slice(0, 40).replace(/\s+\S*$/, '') || words.slice(0, 40) : words;
+  const short = cut.replace(/[\s.,;!?'-]+$/, '');
   return `Voice - ${short || 'speech'}`;
 }
 

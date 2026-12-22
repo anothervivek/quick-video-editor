@@ -57,6 +57,8 @@ export interface EditorState {
   ripple: boolean;
   pps: number | null; // timeline zoom, px per second (null = fit)
   timelineHeight: number;
+  /** Clip whose crop is being edited on the canvas (crop mode), or null. */
+  cropping: string | null;
 }
 
 function savedWidth(side: string, fallback: number) {
@@ -98,6 +100,7 @@ export const editor = createStore<EditorState>({
   ripple: false,
   pps: null,
   timelineHeight: 280,
+  cropping: null,
 });
 
 export const useEditor = <U>(selector: (s: EditorState) => U) => useStore(editor, selector);
@@ -337,7 +340,7 @@ export function saveSession(unloading = false) {
   api.saveSession({ project: s.project, params: s.params, time: s.time }, unloading).catch(() => {});
 }
 
-function applySaved(saved: { project?: Partial<Project>; params?: unknown; time?: unknown }, media: MediaItem[]) {
+export function applySaved(saved: { project?: Partial<Project>; params?: unknown; time?: unknown }, media: MediaItem[]) {
   const project = normalizeProject(saved.project);
   const known = new Set(media.map((m) => m.name));
   const missing = project.clips.filter((c) => c.media && !known.has(c.media));

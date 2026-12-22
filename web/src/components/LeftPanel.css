@@ -1,0 +1,40 @@
+/* Left rail: fits every tab at small window heights (compacts, then scrolls). */
+nav.rail {
+  container-type: size; overflow-y: auto; overflow-x: hidden; scrollbar-width: none;
+  justify-content: flex-start; padding: 6px 0; gap: 2px;
+}
+nav.rail::-webkit-scrollbar { display: none; }
+.rail .rail-btn { flex: none; width: 62px; padding: 8px 0 6px; gap: 4px; line-height: 1.1; }
+.rail .rail-btn span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rail .rail-btn:focus-visible { outline: 1.5px solid var(--accent); outline-offset: -1px; }
+@container (max-height: 500px) {
+  .rail .rail-btn { padding: 5px 0 4px; gap: 3px; font-size: 10px; }
+  .rail .rail-btn svg { width: 18px; height: 18px; }
+}
+@container (max-height: 420px) {
+  .rail .rail-btn { padding: 4px 0 3px; gap: 2px; font-size: 9.5px; letter-spacing: -0.01em; border-radius: 6px; }
+  .rail .rail-btn svg { width: 16px; height: 16px; }
+}
+@container (max-height: 330px) {
+  .rail .rail-btn { padding: 3px 0 2px; gap: 1px; font-size: 9px; }
+  .rail .rail-btn svg { width: 15px; height: 15px; }
+}
+
+/* Media panel: sort + grid/list */
+.panel-body .media-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: -4px; }
+.media-sort { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--dim); }
+.media-sort select {
+  background: none; border: 0; color: var(--muted); font-size: 11px; padding: 2px 0; outline: 0; cursor: pointer;
+}
+.media-sort select:hover { color: var(--text); }
+.media-view button { display: grid; place-items: center; padding: 3px 6px; }
+
+.media-grid.list { grid-template-columns: 1fr; gap: 2px; }
+.media-grid.list .media-card { flex-direction: row; align-items: center; gap: 10px; padding: 3px; border-radius: 7px; }
+.media-grid.list .media-card:hover { background: var(--panel-2); }
+.media-grid.list .media-thumb { width: 64px; flex: none; aspect-ratio: 16 / 10; }
+.media-grid.list .media-thumb .badge:not(.tl) { display: none; }
+.media-grid.list .media-thumb .badge.tl { font-size: 8.5px; padding: 0 3px; top: 2px; left: 2px; }
+.media-grid.list .media-thumb .media-delete, .media-grid.list .media-thumb .media-add { width: 20px; height: 20px; }
+.media-grid.list .media-name { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.media-grid.list .media-name small { font: 10px var(--mono); color: var(--dim); }

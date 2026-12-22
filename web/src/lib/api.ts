@@ -12,6 +12,7 @@ export interface MediaItem {
   hdr: boolean;
   needsProxy: boolean;
   size: number;
+  mtime?: number; // file modified time, ms
   error?: string;
 }
 
