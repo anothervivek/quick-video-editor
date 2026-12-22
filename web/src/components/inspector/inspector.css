@@ -103,7 +103,7 @@
 .curve-presets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .curve-presets button {
   display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 5px; border-radius: 7px;
-  border: 1px solid var(--line-2); color: var(--muted); font-size: 10px; text-align: center; min-width: 0;
+  border: 1px solid var(--line-2); color: var(--muted); font-size: 9.5px; text-align: center; min-width: 0;
 }
 .curve-presets button span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .curve-presets button:hover { color: var(--text); }
@@ -125,18 +125,18 @@
 .anim-kinds button { display: flex; align-items: center; justify-content: center; gap: 5px; padding: 6px 0; border-radius: 6px; color: var(--muted); font-weight: 600; font-size: 11.5px; }
 .anim-kinds button:hover { color: var(--text); }
 .anim-kinds button.on { background: var(--panel-3); color: var(--text); box-shadow: 0 1px 2px #0006; }
-.anim-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-.anim-card { display: flex; flex-direction: column; gap: 4px; min-width: 0; color: var(--muted); font-size: 10.5px; }
+.anim-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px 6px; }
+.anim-card { display: flex; flex-direction: column; gap: 4px; min-width: 0; color: var(--muted); font-size: 10px; }
 .anim-card > span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .anim-stage {
-  position: relative; height: 44px; border-radius: 7px; background: var(--panel-2); overflow: hidden; display: grid; place-items: center;
+  position: relative; height: 38px; border-radius: 7px; background: var(--panel-2); overflow: hidden; display: grid; place-items: center;
   outline: 1.5px solid transparent; outline-offset: 1px; transition: outline-color 0.12s;
 }
 .anim-card:hover { color: var(--text); }
 .anim-card:hover .anim-stage { outline-color: var(--line-2); }
 .anim-card.on { color: var(--accent); }
 .anim-card.on .anim-stage { outline-color: var(--accent); background: var(--accent-soft); }
-.anim-sq { display: block; width: 18px; height: 18px; border-radius: 4px; background: linear-gradient(135deg, #fff, #9ad); }
+.anim-sq { display: block; width: 15px; height: 15px; border-radius: 4px; background: linear-gradient(135deg, #fff, #9ad); }
 .anim-sq.text { width: auto; height: auto; background: none; font: 600 13px/1 -apple-system, sans-serif; color: #fff; font-style: normal; }
 .anim-card.on .anim-sq:not(.text) { background: linear-gradient(135deg, #fff, var(--accent)); }
 
@@ -210,3 +210,4 @@ body.eyedropper, body.eyedropper * { cursor: crosshair !important; }
 .tr-card:hover:not(:disabled) .tr-glyph { outline-color: var(--line-2); }
 .tr-card.on { color: var(--accent); }
 .tr-card.on .tr-glyph { outline-color: var(--accent); }
+.panel.right .btn svg { flex: none; }

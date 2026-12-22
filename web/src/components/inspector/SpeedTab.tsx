@@ -16,7 +16,7 @@ export const SPEED_CURVES: { id: string; name: string; pts: SpeedPoint[] }[] = [
   { id: 'speed-up', name: 'Speed up', pts: [{ x: 0, y: 0.4 }, { x: 0.5, y: 1 }, { x: 1, y: 3 }] },
   { id: 'slow-down', name: 'Slow down', pts: [{ x: 0, y: 3 }, { x: 0.5, y: 1 }, { x: 1, y: 0.4 }] },
   { id: 'pulse', name: 'Pulse', pts: [{ x: 0, y: 1 }, { x: 0.25, y: 3 }, { x: 0.5, y: 0.6 }, { x: 0.75, y: 3 }, { x: 1, y: 1 }] },
-  { id: 'hero', name: 'Hero moment', pts: [{ x: 0, y: 2.5 }, { x: 0.38, y: 2.5 }, { x: 0.46, y: 0.3 }, { x: 0.58, y: 0.3 }, { x: 0.66, y: 2.5 }, { x: 1, y: 2.5 }] },
+  { id: 'hero', name: 'Hero', pts: [{ x: 0, y: 2.5 }, { x: 0.38, y: 2.5 }, { x: 0.46, y: 0.3 }, { x: 0.58, y: 0.3 }, { x: 0.66, y: 2.5 }, { x: 1, y: 2.5 }] },
   { id: 'burst-in', name: 'Burst in', pts: [{ x: 0, y: 6 }, { x: 0.25, y: 1 }, { x: 1, y: 1 }] },
   { id: 'burst-out', name: 'Burst out', pts: [{ x: 0, y: 1 }, { x: 0.75, y: 1 }, { x: 1, y: 6 }] },
   { id: 'drift', name: 'Drift', pts: [{ x: 0, y: 0.5 }, { x: 0.5, y: 1.6 }, { x: 1, y: 0.5 }] },

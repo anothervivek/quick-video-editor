@@ -63,13 +63,6 @@ export function AnimationTab({ clip }: { clip: Clip }) {
           );
         })}
       </div>
-      <div className="anim-grid">
-        <button className={'anim-card' + (!current ? ' on' : '')} onClick={() => pick(null)}>
-          <span className="anim-stage"><Ban size={16} className="dim" /></span>
-          <span>None</span>
-        </button>
-        {defs.map((d) => <AnimCard key={d.id} def={d} kind={kind} on={current === d.id} onPick={() => pick(d.id)} />)}
-      </div>
       {kind !== 'loop' && anim[kind] && (
         <Slider
           label={kind === 'in' ? 'In duration' : 'Out duration'}
@@ -85,6 +78,13 @@ export function AnimationTab({ clip }: { clip: Clip }) {
       {kind === 'loop' && anim.loop && (
         <Slider label="Loop speed" value={anim.loop.speed} min={0.1} max={4} step={0.05} defaultValue={1} onChange={(v) => set({ ...anim, loop: { ...anim.loop!, speed: v } })} format={(v) => `${v.toFixed(2)} / s`} />
       )}
+      <div className="anim-grid">
+        <button className={'anim-card' + (!current ? ' on' : '')} onClick={() => pick(null)}>
+          <span className="anim-stage"><Ban size={16} className="dim" /></span>
+          <span>None</span>
+        </button>
+        {defs.map((d) => <AnimCard key={d.id} def={d} kind={kind} on={current === d.id} onPick={() => pick(d.id)} />)}
+      </div>
       <FadeSection clip={clip} />
     </>
   );
@@ -105,7 +105,7 @@ export function FadeSection({ clip, sound }: { clip: Clip; sound?: boolean }) {
 
 // ---------------------------------------------------------------- cards with a live preview
 
-const STAGE_W = 84, STAGE_H = 44;
+const STAGE_W = 64, STAGE_H = 38;
 
 function keyframesFor(def: AnimationDef, kind: AnimKind): Keyframe[] {
   const N = 24;
