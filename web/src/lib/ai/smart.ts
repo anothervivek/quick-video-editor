@@ -183,7 +183,7 @@ function fft(re: Float32Array, im: Float32Array) {
 }
 
 /** Onset strength envelope: positive spectral flux of the log spectrum, local mean removed. */
-export function onsetEnvelope(x: Float32Array, rate: number, hop = 128, size = 1024): { env: Float32Array; fps: number } {
+export function onsetEnvelope(x: Float32Array, rate: number, hop = 128, size = 512): { env: Float32Array; fps: number; offset: number } {
   const frames = Math.max(0, Math.floor((x.length - size) / hop) + 1);
   const env = new Float32Array(frames);
   const win = new Float32Array(size).map((_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / size));
@@ -219,7 +219,8 @@ export function onsetEnvelope(x: Float32Array, rate: number, hop = 128, size = 1
     max = Math.max(max, out[i]);
   }
   if (max > 0) for (let i = 0; i < frames; i++) out[i] /= max;
-  return { env: out, fps };
+  // Frame f covers samples [f*hop, f*hop+size): report its center.
+  return { env: out, fps, offset: size / 2 / rate };
 }
 
 /** Tempo (beats per minute) from the autocorrelation of the onset envelope, preferring ~120 BPM. */
@@ -278,10 +279,10 @@ export async function markBeats(o: BeatOptions = { every: 1, color: '#ffd60a' })
   const rate = 11025;
   const pcm = await aiApi.pcm(c.media!, c.in, c.out, rate);
   if (pcm.length < rate) throw new Error('The clip is too short to find a beat');
-  const { env, fps } = onsetEnvelope(pcm, rate);
+  const { env, fps, offset } = onsetEnvelope(pcm, rate);
   const bpm = estimateTempo(env, fps);
   const frames = trackBeats(env, fps, bpm);
-  const beats = frames.filter((_, i) => i % o.every === 0).map((f) => c.in + f / fps);
+  const beats = frames.filter((_, i) => i % o.every === 0).map((f) => c.in + offset + f / fps);
   const times = beats.filter((t) => t >= c.in && t <= c.out).map((t) => c.start + localOf(c, t));
   const start = c.start, end = clipEnd(c);
   setProject((p) => {

@@ -75,7 +75,8 @@ function withoutFillers<T extends { text: string }>(words: T[], soft = false): T
       // Keep a sentence end that was attached to the filler.
       const end = w.text.match(/[.!?]$/);
       const last = out[out.length - 1];
-      if (last && end) out[out.length - 1] = { ...last, text: last.text.replace(/[,;:]?$/, end[0]) };
+      // "going to, uh, test" -> "going to test"; a sentence end on the filler moves to the word before.
+      if (last) out[out.length - 1] = { ...last, text: end ? last.text.replace(/[,;:]?$/, end[0]) : last.text.replace(/,$/, '') };
       if (last && (w as { end?: boolean }).end) out[out.length - 1] = { ...out[out.length - 1], end: true };
       return;
     }
