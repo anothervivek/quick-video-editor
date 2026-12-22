@@ -41,7 +41,7 @@ export function clipLabel(c: Clip): string {
   return c.media ?? '';
 }
 
-const fmtSpeed = (v: number) => (v >= 10 ? Math.round(v) : Math.round(v * 100) / 100).toString().replace(/^0\./, '.') + '×';
+const fmtSpeed = (v: number) => (v >= 10 ? Math.round(v) : Math.round(v * 100) / 100).toString() + '×';
 
 export const ClipBlock = memo(function ClipBlock({ clip, pps, selected, focus, item, height, h }: Props) {
   const stab = useEditor((s) => s.stab);

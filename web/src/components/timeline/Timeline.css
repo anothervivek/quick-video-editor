@@ -144,7 +144,9 @@
 .tlx-chip:hover { background: var(--panel-3); }
 .tlx-chip.on { background: var(--accent); color: var(--accent-ink); box-shadow: none; font-weight: 600; }
 .tlx-chip.sm { height: 22px; min-width: 0; padding: 0 6px; font-size: 10.5px; }
-.tlx-speed { width: 300px; }
+.tlx-speed { width: 340px; }
+.tlx-speed .tlx-chip { min-width: 0; flex: 1; padding: 0 4px; }
+.tlx-speed .tlx-chips { flex-wrap: nowrap; }
 
 .tlx-mk-pop { width: 260px; }
 .tlx-swatches { display: flex; gap: 6px; }
