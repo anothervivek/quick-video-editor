@@ -9,7 +9,7 @@ import {
   Box, Clip, ClipAdjust, DEFAULT_ADJUST, Project, clipDur, clipEnd, fadeAt, layerBox, prevAdjacent, visibleAt,
 } from './project';
 import { animOffset, applyKeyframes, sourceTimeAt } from './anim';
-import { clipBox, rawSourceSize, renderTextCanvas } from './layout';
+import { activeWordAt, clipBox, rawSourceSize, renderTextCanvas } from './layout';
 import { effectById } from './effects';
 import type { EffectPass, FrameBackground, FrameDesc, FrameItem, LayerDesc, Renderer } from './renderer';
 import { stickerCanvas } from './stickers';
@@ -85,6 +85,7 @@ export function resolveLayer(c: Clip, t: number, st: ComposeState, r: Renderer, 
   const dur = clipDur(c);
   const rc = applyKeyframes(c, local);
   const off = animOffset(rc, Math.max(0, Math.min(dur, local)));
+  const typing = off.reveal < 1 && (off.revealStyle ?? 'chars') === 'chars';
 
   let key: string | null = null;
   let box: Box;
@@ -102,11 +103,13 @@ export function resolveLayer(c: Clip, t: number, st: ComposeState, r: Renderer, 
     }
     box = clipBox(rc, p.canvas, st.media);
   } else if (c.kind === 'text' && rc.text) {
-    const style = off.reveal < 1 ? { ...rc.text, content: revealText(rc.text.content, off.reveal) } : rc.text;
+    // Typewriter cuts the text; other reveal styles draw the full block with letters/words faded in.
+    const style = typing ? { ...rc.text, content: revealText(rc.text.content, off.reveal) } : rc.text;
+    const opts = { activeWord: activeWordAt(rc.text, local), reveal: typing ? 1 : off.reveal, revealStyle: off.revealStyle };
     key = 'txt:' + c.id;
-    const hash = JSON.stringify([style, p.canvas.w, p.canvas.h, r.scale]);
+    const hash = JSON.stringify([style, p.canvas.w, p.canvas.h, r.scale, opts.activeWord, opts.reveal < 1 ? opts.reveal : 1, opts.revealStyle]);
     if (textHashes.get(key + r.canvas.width) !== hash || !r.hasTexture(key)) {
-      const cv = renderTextCanvas(style, p.canvas, r.scale);
+      const cv = renderTextCanvas(style, p.canvas, r.scale, opts);
       r.upload(key, cv, cv.width, cv.height);
       textHashes.set(key + r.canvas.width, hash);
     }
@@ -125,7 +128,7 @@ export function resolveLayer(c: Clip, t: number, st: ComposeState, r: Renderer, 
     rot: box.rot + off.rot,
   };
   // While typing, the texture is narrower than the full block: keep it left/center/right aligned like the text.
-  if (c.kind === 'text' && off.reveal < 1 && rc.text) {
+  if (c.kind === 'text' && typing && rc.text) {
     const full = rawSourceSize(rc, p.canvas, st.media);
     const ts = r.textureSize(key);
     if (ts && full.w > 0) {
