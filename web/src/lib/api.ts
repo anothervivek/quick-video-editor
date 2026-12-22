@@ -1,0 +1,87 @@
+export type MediaKind = 'video' | 'image' | 'audio';
+
+export interface MediaItem {
+  name: string;
+  kind: MediaKind;
+  duration: number;
+  width: number;
+  height: number;
+  fps: number;
+  codec: string;
+  hasAudio: boolean;
+  hdr: boolean;
+  needsProxy: boolean;
+  size: number;
+  error?: string;
+}
+
+export interface LutEntry {
+  id: string;
+  name: string;
+  category: string;
+  ext: string;
+  mtime: number;
+}
+
+export interface Preset {
+  name: string;
+  params: unknown;
+  mtime: number;
+}
+
+export interface ExportJob {
+  id: string;
+  status: 'running' | 'done' | 'error' | 'canceled';
+  progress: number;
+  fileName: string;
+  error: string | null;
+}
+
+async function json<T>(res: Response): Promise<T> {
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || `Request failed (${res.status})`);
+  return body as T;
+}
+
+const post = (url: string, body?: unknown) =>
+  fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+
+export const api = {
+  media: () => fetch('/api/media').then((r) => json<{ items: MediaItem[]; stripFrames: number }>(r)),
+  prepare: (name: string) => post(`/api/media/${encodeURIComponent(name)}/prepare`).then((r) => json<{ url: string }>(r)),
+  trashMedia: (name: string) => fetch(`/api/media/${encodeURIComponent(name)}`, { method: 'DELETE' }).then((r) => json(r)),
+  thumbUrl: (name: string) => `/api/media/${encodeURIComponent(name)}/thumb`,
+  filmstripUrl: (name: string) => `/api/media/${encodeURIComponent(name)}/filmstrip`,
+  waveform: (name: string) => fetch(`/api/media/${encodeURIComponent(name)}/waveform`).then((r) => json<{ rate: number; peaks: number[] }>(r)),
+
+  luts: () => fetch('/api/luts').then((r) => json<LutEntry[]>(r)),
+  lutFile: (id: string) => fetch('/luts/' + id.split('/').map(encodeURIComponent).join('/')),
+
+  presets: () => fetch('/api/presets').then((r) => json<Preset[]>(r)),
+  savePreset: (name: string, params: unknown) =>
+    fetch(`/api/presets/${encodeURIComponent(name)}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(params) }).then((r) => json(r)),
+  deletePreset: (name: string) => fetch(`/api/presets/${encodeURIComponent(name)}`, { method: 'DELETE' }).then((r) => json(r)),
+
+  startExport: (body: unknown) => post('/api/export', body).then((r) => json<ExportJob>(r)),
+  job: (id: string) => fetch(`/api/export/${id}`).then((r) => json<ExportJob>(r)),
+  cancel: (id: string) => post(`/api/export/${id}/cancel`).then((r) => json<ExportJob>(r)),
+  saveLut: (name: string, ext: 'cube' | 'png', body: Blob | string) =>
+    fetch(`/api/export-lut?name=${encodeURIComponent(name)}&ext=${ext}`, { method: 'POST', body }).then((r) => json<{ fileName: string }>(r)),
+
+  reveal: (folder: 'luts' | 'media' | 'exports' | 'presets', file?: string) => post('/api/reveal', { folder, file }),
+};
+
+/** Upload with progress (fetch has no upload progress). */
+export function uploadFile(url: string, file: File, onProgress: (p: number) => void): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url);
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+    xhr.onload = () => {
+      const body = JSON.parse(xhr.responseText || '{}');
+      xhr.status < 300 ? resolve(body) : reject(new Error(body.error || 'Upload failed'));
+    };
+    xhr.onerror = () => reject(new Error('Upload failed'));
+    xhr.send(file);
+  });
+}

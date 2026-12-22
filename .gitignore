@@ -1,0 +1,11 @@
+node_modules/
+.cache/
+media/
+exports/
+presets/*.json
+.DS_Store
+*.zip
+web/dist/
+release/
+build/icon.iconset/
+*.part.*

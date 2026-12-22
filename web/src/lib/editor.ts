@@ -1,0 +1,346 @@
+// App state + history. Components read slices with useEditor(selector).
+// Timeline edits live in ./actions, playback + compositing in ./engine.
+
+import { createStore, useStore } from './store';
+import { api, LutEntry, MediaItem, Preset } from './api';
+import { DEFAULT_PARAMS, GradeParams, normalizeParams } from './grade';
+import { Lut3D, decodeImage, lutFromImage, parseCube, sampleLut } from './lut';
+import { EMPTY_PROJECT, Project, newClip, newTrack, normalizeProject } from './project';
+
+export type LeftTab = 'media' | 'text' | 'luts' | 'presets';
+export type RightTab = 'adjust' | 'curves' | 'wheels' | 'effects' | 'layer' | 'canvas';
+
+export interface LutInfo { layout?: string; error?: string; thumb?: string }
+
+/** One undo step: the look and the edit together. */
+export interface Snapshot { params: GradeParams; project: Project }
+
+export interface EditorState {
+  media: MediaItem[];
+  project: Project;
+  selection: string[]; // clip ids
+  time: number;
+  playing: boolean;
+  loop: boolean;
+  preparing: number; // media files still being prepared for preview
+
+  params: GradeParams;
+  past: Snapshot[];
+  future: Snapshot[];
+
+  luts: LutEntry[];
+  lutInfo: Record<string, LutInfo>;
+  lutsVersion: number;
+  presets: Preset[];
+
+  leftTab: LeftTab;
+  rightTab: RightTab;
+  split: number | null;
+  bypass: boolean;
+  previewMuted: boolean;
+  exportOpen: boolean;
+  uploads: { name: string; progress: number }[];
+  toast: string | null;
+
+  snapping: boolean;
+  ripple: boolean;
+  pps: number | null; // timeline zoom, px per second (null = fit)
+  timelineHeight: number;
+}
+
+export const editor = createStore<EditorState>({
+  media: [],
+  project: EMPTY_PROJECT,
+  selection: [],
+  time: 0,
+  playing: false,
+  loop: false,
+  preparing: 0,
+  params: DEFAULT_PARAMS,
+  past: [],
+  future: [],
+  luts: [],
+  lutInfo: {},
+  lutsVersion: 0,
+  presets: [],
+  leftTab: 'media',
+  rightTab: 'adjust',
+  split: null,
+  bypass: false,
+  previewMuted: false,
+  exportOpen: false,
+  uploads: [],
+  toast: null,
+  snapping: true,
+  ripple: false,
+  pps: null,
+  timelineHeight: 280,
+});
+
+export const useEditor = <U>(selector: (s: EditorState) => U) => useStore(editor, selector);
+
+// ---------------------------------------------------------------- toast
+
+let toastTimer = 0;
+export function toast(msg: string) {
+  editor.set({ toast: msg });
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => editor.set({ toast: null }), 3200);
+}
+
+// ---------------------------------------------------------------- history
+
+let lastPush = 0;
+let lastKey = '';
+const snap = (s: EditorState): Snapshot => ({ params: s.params, project: s.project });
+
+/**
+ * Apply a change as an undo step. Changes with the same `key` in quick
+ * succession (a slider drag) collapse into one step.
+ */
+function commit(patch: Partial<Snapshot>, key?: string) {
+  const s = editor.get();
+  const now = performance.now();
+  const coalesce = !!key && key === lastKey && now - lastPush < 600;
+  lastPush = now;
+  lastKey = key ?? '';
+  editor.set({ ...patch, past: coalesce ? s.past : [...s.past.slice(-99), snap(s)], future: [] });
+}
+
+export function setParams(update: (p: GradeParams) => GradeParams, key = 'params') {
+  commit({ params: update(editor.get().params) }, key);
+}
+
+/** Replace all params as a single undo step (presets, reset all). */
+export function replaceParams(next: GradeParams) {
+  commit({ params: next });
+}
+
+export function setProject(update: (p: Project) => Project, key?: string) {
+  commit({ project: update(editor.get().project) }, key);
+}
+
+/** Start a gesture (drag): record one undo step, then update live with updateProject(). */
+export function pushHistory() {
+  const s = editor.get();
+  lastKey = '';
+  editor.set({ past: [...s.past.slice(-99), snap(s)], future: [] });
+}
+
+/** Forget the step pushHistory() recorded (the gesture changed nothing). */
+export function dropHistory() {
+  editor.set((s) => ({ past: s.past.slice(0, -1) }));
+}
+
+export function updateProject(update: (p: Project) => Project) {
+  editor.set((s) => ({ project: update(s.project) }));
+}
+
+const pruneSelection = (sel: string[], p: Project) => sel.filter((id) => p.clips.some((c) => c.id === id));
+
+export function undo() {
+  const s = editor.get();
+  if (!s.past.length) return;
+  lastKey = '';
+  const prev = s.past[s.past.length - 1];
+  editor.set({ ...prev, selection: pruneSelection(s.selection, prev.project), past: s.past.slice(0, -1), future: [snap(s), ...s.future] });
+}
+
+export function redo() {
+  const s = editor.get();
+  if (!s.future.length) return;
+  lastKey = '';
+  const next = s.future[0];
+  editor.set({ ...next, selection: pruneSelection(s.selection, next.project), future: s.future.slice(1), past: [...s.past, snap(s)] });
+}
+
+// ---------------------------------------------------------------- media library
+
+export async function refreshMedia() {
+  const { items } = await api.media();
+  editor.set({ media: items });
+  return items;
+}
+
+/** Is this image file a LUT (strip, grid, Hald) rather than a picture? */
+export async function looksLikeLut(file: File): Promise<boolean> {
+  try {
+    lutFromImage(await decodeImage(file));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------- LUT library
+
+const lutCache = new Map<string, { mtime: number; lut: Lut3D }>();
+
+export function getLut(id: string | null): Lut3D | null {
+  return (id && lutCache.get(id)?.lut) || null;
+}
+
+async function readLut(entry: LutEntry): Promise<{ lut: Lut3D; layout: string }> {
+  const res = await api.lutFile(entry.id);
+  if (!res.ok) throw new Error('Could not read file');
+  if (entry.ext === 'cube') {
+    const lut = parseCube(await res.text());
+    return { lut, layout: `.cube ${lut.size}³` };
+  }
+  return lutFromImage(await decodeImage(await res.blob()));
+}
+
+export async function refreshLuts() {
+  const list = await api.luts();
+  const info: Record<string, LutInfo> = {};
+  await Promise.all(list.map(async (entry) => {
+    const cached = lutCache.get(entry.id);
+    const prev = editor.get().lutInfo[entry.id];
+    if (cached && cached.mtime === entry.mtime && prev) { info[entry.id] = prev; return; }
+    try {
+      const { lut, layout } = await readLut(entry);
+      lutCache.set(entry.id, { mtime: entry.mtime, lut });
+      info[entry.id] = { layout };
+    } catch (err) {
+      lutCache.delete(entry.id);
+      info[entry.id] = { error: (err as Error).message };
+    }
+  }));
+  for (const id of [...lutCache.keys()]) if (!list.some((e) => e.id === id)) lutCache.delete(id);
+  editor.set((s) => ({ luts: list, lutInfo: info, lutsVersion: s.lutsVersion + 1 }));
+  renderLutThumbs();
+}
+
+// ---------------------------------------------------------------- LUT thumbnails
+
+let thumbSource: ImageData | null = null;
+
+/** Synthetic swatch used before any clip is loaded. */
+function sampleImage(w: number, h: number): ImageData {
+  const img = new ImageData(w, h);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const u = x / (w - 1), v = y / (h - 1);
+      const p = (y * w + x) * 4;
+      const hue = u * 6;
+      const rgb = [Math.abs(hue - 3) - 1, 2 - Math.abs(hue - 2), 2 - Math.abs(hue - 4)].map((c) => Math.min(1, Math.max(0, c)));
+      const sat = v < 0.65 ? 1 - v / 0.65 : 0;
+      const val = v < 0.65 ? 0.9 : u;
+      for (let c = 0; c < 3; c++) img.data[p + c] = Math.round((val * (1 - sat) + rgb[c] * sat * val) * 255);
+      img.data[p + 3] = 255;
+    }
+  return img;
+}
+
+/** Grab a video frame (small) as the thumbnail source. */
+export function captureThumbSource(v: HTMLVideoElement | null) {
+  if (!v || !v.videoWidth) return;
+  const w = 168;
+  const h = Math.max(1, Math.round((w * v.videoHeight) / v.videoWidth));
+  const c = new OffscreenCanvas(w, h);
+  const ctx = c.getContext('2d', { willReadFrequently: true })!;
+  ctx.drawImage(v, 0, 0, w, h);
+  thumbSource = ctx.getImageData(0, 0, w, h);
+  renderLutThumbs();
+}
+
+const thumbCanvas = document.createElement('canvas');
+let thumbRun = 0;
+
+export async function renderLutThumbs() {
+  const run = ++thumbRun;
+  const src = thumbSource ?? sampleImage(168, 96);
+  thumbCanvas.width = src.width;
+  thumbCanvas.height = src.height;
+  const ctx = thumbCanvas.getContext('2d')!;
+  const out = new ImageData(src.width, src.height);
+  const px = new Float32Array(3);
+  const thumbs: Record<string, string> = {};
+
+  ctx.putImageData(src, 0, 0);
+  thumbs[''] = thumbCanvas.toDataURL('image/jpeg', 0.85);
+
+  for (const [id, { lut }] of lutCache) {
+    for (let i = 0; i < src.data.length; i += 4) {
+      sampleLut(lut, src.data[i] / 255, src.data[i + 1] / 255, src.data[i + 2] / 255, px);
+      out.data[i] = px[0] * 255; out.data[i + 1] = px[1] * 255; out.data[i + 2] = px[2] * 255; out.data[i + 3] = 255;
+    }
+    ctx.putImageData(out, 0, 0);
+    thumbs[id] = thumbCanvas.toDataURL('image/jpeg', 0.85);
+    if (run !== thumbRun) return;
+    await new Promise((r) => setTimeout(r)); // keep the UI responsive
+  }
+  editor.set((s) => {
+    const lutInfo: Record<string, LutInfo> = { ...s.lutInfo, '': { thumb: thumbs[''] } };
+    for (const id of Object.keys(thumbs)) if (id) lutInfo[id] = { ...lutInfo[id], thumb: thumbs[id] };
+    return { lutInfo };
+  });
+}
+
+// ---------------------------------------------------------------- presets
+
+export async function refreshPresets() {
+  editor.set({ presets: await api.presets() });
+}
+
+export async function savePreset(name: string) {
+  await api.savePreset(name, editor.get().params);
+  await refreshPresets();
+  toast(`Saved preset "${name}"`);
+}
+
+export function applyPreset(p: Preset) {
+  replaceParams(normalizeParams(p.params as Partial<GradeParams>));
+  toast(`Applied "${p.name}"`);
+}
+
+export async function deletePreset(name: string) {
+  await api.deletePreset(name);
+  await refreshPresets();
+}
+
+
+// ---------------------------------------------------------------- session persistence
+
+const SESSION_KEY = 'qve.session.v2';
+const OLD_SESSION_KEY = 'qve.session.v1';
+
+export function saveSession() {
+  const s = editor.get();
+  try {
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ project: s.project, params: s.params, time: s.time }));
+  } catch { /* storage unavailable */ }
+}
+
+export function restoreSession(media: MediaItem[]) {
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    if (raw) {
+      const saved = JSON.parse(raw);
+      const project = normalizeProject(saved.project);
+      const known = new Set(media.map((m) => m.name));
+      const missing = project.clips.filter((c) => c.media && !known.has(c.media));
+      if (missing.length) toast(`${missing.length} clip${missing.length > 1 ? 's' : ''} removed: media file not found`);
+      editor.set({
+        project: { ...project, clips: project.clips.filter((c) => !c.media || known.has(c.media)) },
+        params: normalizeParams(saved.params),
+        time: Number(saved.time) || 0,
+      });
+      return;
+    }
+    // Sessions from the single-clip version: one clip, its trim and its grade.
+    const old = localStorage.getItem(OLD_SESSION_KEY);
+    if (!old) return;
+    const saved = JSON.parse(old);
+    const item = media.find((m) => m.name === saved.clip);
+    let project = EMPTY_PROJECT;
+    if (item && !item.error) {
+      const track = newTrack('media', project);
+      const start = Number(saved.trim?.start) || 0;
+      const end = Number(saved.trim?.end) || item.duration;
+      const clip = newClip('video', track.id, 0, end - start, { media: item.name, in: start, out: end });
+      project = { canvas: { ...project.canvas, w: item.width, h: item.height, fps: Math.round(item.fps) || 30 }, tracks: [track], clips: [clip] };
+    }
+    editor.set({ project, params: normalizeParams(saved.params) });
+  } catch { /* ignore corrupt session */ }
+}

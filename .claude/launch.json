@@ -1,0 +1,12 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "quick-video-editor",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["server/index.js"],
+      "port": 5317,
+      "env": { "NO_OPEN": "1" }
+    }
+  ]
+}
