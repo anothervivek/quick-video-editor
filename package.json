@@ -2,7 +2,7 @@
   "name": "quick-video-editor",
   "productName": "Quick Video Editor",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Desktop video editor: multi-track timeline, LUT color grading and stabilization",
   "type": "module",
   "main": "electron/main.mjs",
