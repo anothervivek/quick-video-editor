@@ -15,6 +15,8 @@ import { streamFrames } from './frames.js';
 import { startRenderExport, postFrames, finishRender, warmEncoders } from './render-export.js';
 import { listVoices, makeSpeech } from './tts.js';
 import { FFMPEG } from './bin.js';
+import { SFX_DIR, listSfx, useSfx } from './sfx.js';
+import { extractAudio, saveRecording } from './extract.js';
 
 /**
  * Start the editor's local server. `dev` serves the UI through Vite with hot
@@ -100,6 +102,13 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1' 
   // ---------- Reversed copies ----------
   app.get('/api/media/:name/reverse', h(async (req, res) => res.json(await reverseStatus(req.params.name))));
   app.post('/api/media/:name/reverse', h(async (req, res) => res.json(await startReverse(req.params.name))));
+
+  // ---------- Sound effects, extracted audio, voiceover ----------
+  app.get('/api/sfx', h(async (req, res) => res.json(await listSfx())));
+  app.use('/sfx', express.static(SFX_DIR, { maxAge: '1h' }));
+  app.post('/api/sfx/:id/use', h(async (req, res) => res.json(await useSfx(req.params.id))));
+  app.post('/api/media/:name/extract-audio', h(async (req, res) => res.json(await extractAudio(req.params.name))));
+  app.post('/api/voiceover', h(async (req, res) => res.json(await saveRecording(req, req.query.name))));
 
   // ---------- Text to speech ----------
   app.get('/api/tts/voices', h(async (req, res) => res.json(await listVoices())));
