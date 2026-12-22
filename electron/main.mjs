@@ -8,7 +8,9 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-if (!app.requestSingleInstanceLock()) app.quit();
+// Snapshot runs (development aid) get their own profile so they can run beside the real app.
+if (process.env.QVE_SNAPSHOT) app.setPath('userData', path.join(app.getPath('temp'), 'qve-snapshot-profile'));
+else if (!app.requestSingleInstanceLock()) app.quit();
 
 process.env.QVE_DATA ||= path.join(app.getPath('documents'), 'Quick Video Editor');
 process.env.QVE_SEED_LUTS ||= app.isPackaged ? path.join(process.resourcesPath, 'luts-examples') : path.join(ROOT, 'luts', 'Examples');
@@ -89,7 +91,10 @@ function createWindow() {
   if (process.env.QVE_SNAPSHOT) {
     win.webContents.once('did-finish-load', () => setTimeout(async () => {
       const { writeFile } = await import('node:fs/promises');
-      if (process.env.QVE_SNAPSHOT_JS) await win.webContents.executeJavaScript(process.env.QVE_SNAPSHOT_JS, true).catch((e) => console.error(e));
+      if (process.env.QVE_SNAPSHOT_JS) {
+        const r = await win.webContents.executeJavaScript(process.env.QVE_SNAPSHOT_JS, true).catch((e) => console.error(e));
+        if (r !== undefined) console.log('SNAPSHOT_JS', JSON.stringify(r));
+      }
       await new Promise((r) => setTimeout(r, Number(process.env.QVE_SNAPSHOT_WAIT) || 1500));
       await writeFile(process.env.QVE_SNAPSHOT, (await win.webContents.capturePage()).toPNG());
       app.quit();
