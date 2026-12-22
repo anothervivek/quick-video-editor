@@ -7,6 +7,7 @@ import { Section, Slider } from '../Controls';
 import { KfSlider, KeyframeStrip, setValuesNow, valueAt, localTime } from './keyframes';
 import { StabilizeSection } from './Stabilize';
 import { BackgroundSection } from './Background';
+import { startCrop } from '../viewer/CropOverlay';
 
 const pct = (v: number) => `${v.toFixed(1)}%`;
 const toPct: [(v: number) => number, (n: number) => number] = [(v) => Math.round(v * 1000) / 10, (n) => n / 100];
@@ -116,7 +117,10 @@ export function CropSection({ clip }: { clip: Clip }) {
           </button>
         ))}
       </div>
-      <CropPreview crop={c} aspect={sw / sh} />
+      <div className="row crop-row">
+        <CropPreview crop={c} aspect={sw / sh} />
+        <button className="btn sm" onClick={() => startCrop(clip.id)} title="Drag the crop edges right on the picture"><CropIcon size={13} /> Crop on the player</button>
+      </div>
       <div className="grid-2">
         {slider('l', 'Left')}
         {slider('r', 'Right')}

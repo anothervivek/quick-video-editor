@@ -3,6 +3,7 @@ import { AudioLines, Gauge, Move, Orbit, Scissors, Shapes, SlidersHorizontal, Sp
 import { useEditor } from '../../lib/editor';
 import { Clip, DEFAULT_ADJUST, clipDur, clipEnd } from '../../lib/project';
 import { fmtTime } from '../Controls';
+import { effectById } from '../../lib/effects';
 import { TextInspector } from './TextInspector';
 import { BasicTab } from './BasicTab';
 import { SpeedTab } from './SpeedTab';
@@ -68,7 +69,7 @@ export function ClipInspector({ clip }: { clip: Clip }) {
   const sub: SubTab | undefined = pick && tabs.includes(pick) ? pick : tabs[0];
   const choose = (t: SubTab) => { setPick(t); localStorage.setItem(SUB_KEY + clip.kind, t); };
   const dur = clipDur(clip);
-  const title = clip.kind === 'text' ? clip.text?.content.split('\n')[0] || 'Text' : clip.kind === 'sticker' ? 'Sticker' : clip.kind === 'effect' ? 'Effect' : clip.media;
+  const title = clip.kind === 'text' ? clip.text?.content.split('\n')[0] || 'Text' : clip.kind === 'sticker' ? 'Sticker' : clip.kind === 'effect' ? effectById(clip.effect?.id ?? '')?.name ?? 'Effect' : clip.media;
 
   return (
     <>

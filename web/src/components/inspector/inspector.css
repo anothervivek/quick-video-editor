@@ -211,3 +211,5 @@ body.eyedropper, body.eyedropper * { cursor: crosshair !important; }
 .tr-card.on { color: var(--accent); }
 .tr-card.on .tr-glyph { outline-color: var(--accent); }
 .panel.right .btn svg { flex: none; }
+.crop-row { justify-content: space-between; gap: 10px; }
+.crop-row .crop-preview { align-self: auto; }

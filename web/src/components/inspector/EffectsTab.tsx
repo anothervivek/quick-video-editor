@@ -123,7 +123,7 @@ export function EffectClipPanel({ clip }: { clip: Clip }) {
           />
         )}
         {def && e && <EffectParams def={def} params={e.params} onChange={(params) => updateClip(clip.id, { effect: { ...e, params } }, `fxclip:${clip.id}`)} />}
-        <Slider label="Intensity" value={clip.opacity} min={0} max={100} defaultValue={100} onChange={(opacity) => updateClip(clip.id, { opacity })} format={(v) => `${Math.round(v)}%`} />
+        <Slider label="Mix" value={clip.opacity} min={0} max={100} defaultValue={100} onChange={(opacity) => updateClip(clip.id, { opacity })} format={(v) => `${Math.round(v)}%`} />
         <p className="hint inline">Applies to every layer below this track while the effect clip plays.</p>
       </Section>
       <Section id="fxclip-time" title="Timing">
