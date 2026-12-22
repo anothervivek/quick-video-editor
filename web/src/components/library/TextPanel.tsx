@@ -120,7 +120,7 @@ export function TextPanel() {
           <div className="text-grid titles">
             {TITLES.map((t) => (
               <Card key={t.id} id={t.id} label={t.name} hint={t.clips.length > 1 ? `${t.name} · ${t.clips.length} clips in a row` : t.name} wide>
-                <TextThumb id={'title:' + t.id} style={titlePreview(t)} w={180} h={84} />
+                <TextThumb id={'title:' + t.id} style={titlePreview(t)} w={120} h={72} />
               </Card>
             ))}
           </div>

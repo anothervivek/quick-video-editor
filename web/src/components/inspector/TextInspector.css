@@ -1,0 +1,25 @@
+/* Text inspector: looks strip, formatting toolbar, text to speech. */
+.look-strip {
+  display: grid; grid-auto-flow: column; grid-template-rows: repeat(2, auto); grid-auto-columns: 84px; gap: 6px;
+  overflow-x: auto; padding-bottom: 6px; margin: 0 -2px; scroll-snap-type: x proximity;
+}
+.look-strip::-webkit-scrollbar { height: 6px; }
+.look-strip::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 3px; }
+.look-chip {
+  display: grid; place-items: center; width: 84px; height: 48px; border-radius: 6px; overflow: hidden; scroll-snap-align: start;
+  border: 1px solid var(--line-2);
+  background: linear-gradient(140deg, #34495c 0%, #3b3446 55%, #5a3f36 100%);
+}
+.look-chip:hover { border-color: var(--muted); }
+.look-chip.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+
+.text-tools { display: flex; gap: 6px; flex-wrap: wrap; }
+.text-toolgroup { display: flex; gap: 1px; padding: 2px; border: 1px solid var(--line-2); border-radius: 6px; }
+.text-toolgroup .icon-btn { width: 26px; height: 24px; border-radius: 4px; }
+
+.tts { display: flex; flex-direction: column; gap: 10px; }
+.tts-row { display: flex; align-items: center; gap: 6px; }
+.tts-label { width: 62px; flex: none; color: var(--muted); }
+.tts .btn.primary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.tts .spin, .hint .spin { animation: tts-spin 0.9s linear infinite; }
+@keyframes tts-spin { to { transform: rotate(360deg); } }

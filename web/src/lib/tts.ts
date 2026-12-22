@@ -16,7 +16,10 @@ export function ttsVoices(): Promise<Voice[]> {
       .then(async (r) => {
         const body = await r.json().catch(() => null);
         if (!r.ok || !Array.isArray(body)) throw new Error(body?.error || 'Voices are not available');
-        return (body as Voice[]).map((v) => ({ ...v, id: v.id ?? v.name, lang: (v.lang || '').replace('-', '_') }));
+        const seen = new Set<string>();
+        return (body as Voice[])
+          .map((v) => ({ ...v, id: v.id ?? v.name, lang: (v.lang || '').replace('-', '_') }))
+          .filter((v) => !seen.has(v.id) && !!seen.add(v.id));
       })
       .catch((e) => { voiceList = null; throw e; });
   }
@@ -29,6 +32,14 @@ export async function ttsGenerate(text: string, voice: string, rate: number): Pr
   if (!res.ok) throw new Error(body.error || `Speech failed (${res.status})`);
   return body as MediaItem;
 }
+
+// ---------------------------------------------------------------- names
+
+const CHARACTER = /^(Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Good News|Jester|Organ|Superstar|Trinoids|Whisper|Wobble|Zarvox|Fred|Junior|Kathy|Ralph)\b/;
+/** Novelty voices (singing, robots, whispers) are listed after the natural ones. */
+export const isCharacterVoice = (v: Voice) => CHARACTER.test(v.name);
+/** "Daniel (English (UK))" -> "Daniel". */
+export const voiceLabel = (v: Voice) => v.name.replace(/\s*\(.*\)\s*$/, '') || v.name;
 
 // ---------------------------------------------------------------- languages
 
@@ -70,7 +81,9 @@ export function savePrefs(p: TtsPrefs) {
 
 /** The voice to use for a language: the remembered one, else a natural-sounding default. */
 export function pickVoice(voices: Voice[], lang: string, wanted: string): Voice | undefined {
-  const inLang = voices.filter((v) => langBase(v.lang) === lang);
+  const region = (navigator.language || '').split('-')[1]?.toUpperCase();
+  const local = (v: Voice) => (region && v.lang.toUpperCase().endsWith('_' + region) ? 0 : 1);
+  const inLang = voices.filter((v) => langBase(v.lang) === lang).sort((a, b) => local(a) - local(b));
   return inLang.find((v) => v.id === wanted)
     ?? inLang.find((v) => /^(Samantha|Daniel|Karen|Moira|Thomas|Anna|Amélie|Alice|Mónica|Paulina|Kyoko|Tingting|Lekha|Rishi)\b/.test(v.name))
     ?? inLang[0];
@@ -78,27 +91,28 @@ export function pickVoice(voices: Voice[], lang: string, wanted: string): Voice 
 
 // ---------------------------------------------------------------- preview (no file)
 
-let previewing: SpeechSynthesisUtterance | null = null;
+let player: HTMLAudioElement | null = null;
+let playerUrl = '';
 
-/** Speak a short sample right away with the system speech engine. */
-export function previewVoice(v: Voice, rate: number, text?: string): boolean {
-  const synth = window.speechSynthesis;
-  if (!synth) return false;
-  synth.cancel();
-  const u = new SpeechSynthesisUtterance(text?.trim() ? text.slice(0, 200) : v.sample || 'Hello, this is my voice.');
-  const sys = synth.getVoices().find((x) => x.name === v.name || x.name.startsWith(v.name + ' ') || x.voiceURI.endsWith('.' + v.name));
-  if (sys) u.voice = sys;
-  u.lang = v.lang.replace('_', '-');
-  u.rate = Math.min(4, Math.max(0.3, rate / DEFAULT_RATE));
-  previewing = u;
-  u.onend = () => { if (previewing === u) previewing = null; };
-  synth.speak(u);
-  return true;
+/** Speak a short sample (the text, or the voice's own sample) without adding anything to the library. */
+export async function previewVoice(v: Voice, rate: number, text?: string): Promise<HTMLAudioElement> {
+  stopPreview();
+  const res = await fetch('/api/tts/preview', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: text?.trim() || v.sample || '', voice: v.id, rate }),
+  });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Preview failed');
+  playerUrl = URL.createObjectURL(await res.blob());
+  player = new Audio(playerUrl);
+  await player.play();
+  return player;
 }
 
 export function stopPreview() {
-  window.speechSynthesis?.cancel();
-  previewing = null;
+  player?.pause();
+  player = null;
+  if (playerUrl) URL.revokeObjectURL(playerUrl);
+  playerUrl = '';
 }
 
 // ---------------------------------------------------------------- generate

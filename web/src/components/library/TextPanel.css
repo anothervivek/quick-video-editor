@@ -15,7 +15,7 @@
 .text-groups { gap: 4px; }
 
 .text-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
-.text-grid.titles { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+.text-grid.titles { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); }
 
 .text-card {
   display: flex; flex-direction: column; gap: 5px; padding: 0; border-radius: var(--radius); cursor: grab;
@@ -29,7 +29,6 @@
     linear-gradient(140deg, #34495c 0%, #3b3446 55%, #5a3f36 100%);
   transition: border-color 0.12s, transform 0.12s;
 }
-.text-card.wide .text-card-art { aspect-ratio: 2 / 1; }
 .text-card:hover .text-card-art { border-color: var(--accent); }
 .text-card:active .text-card-art { transform: scale(0.97); }
 .text-card-label { font-size: 11px; color: var(--muted); padding: 0 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
