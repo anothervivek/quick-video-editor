@@ -1,6 +1,6 @@
 # Quick Video Editor
 
-A desktop video editor for macOS: a multi-track timeline (video, photo, text and audio layers), CapCut-style stabilization and a LUT-based color grade on top. Drop LUTs into a folder, edit, grade, export.
+A desktop video editor for macOS with the toolset of a modern short-form editor: multi-track timeline, keyframes, speed curves, transitions, effects, masks, green screen, stickers, animated text, auto captions, background removal and stabilization, plus a LUT-based color grade. Everything runs locally.
 
 ## Run it
 
@@ -16,11 +16,24 @@ ffmpeg and ffprobe are bundled (`ffmpeg-static`, `@ffprobe-installer/ffprobe`), 
 The desktop app keeps your files in **~/Documents/Quick Video Editor** (File › Show Files in Finder). `npm start` uses the folders inside this project.
 
 ## Layout
-- **Left:** Media, Text and Filters (LUTs and your saved looks).
-- **Center:** the player. The ratio button under it switches the canvas between 16:9, 9:16, 1:1 and more.
-- **Right:** the first tab follows the selection: the clip's settings (transform, stabilize, fade, volume, text), or the **Project** settings (size, frame rate, background) when nothing is selected. The **Color** tab is the look for the whole edit (filter strength, Basic, Curves, Wheels, Effects).
-- **Bottom:** the timeline, with Split, Delete, Duplicate and Stabilize in its toolbar.
-- Drag the side panels' inner edges to resize them (double-click resets; sizes are remembered). Click any slider's number to type an exact value, double-click a slider to reset it. Press **?** for every shortcut.
+- **Left rail:** Media, Audio, Text, Stickers, Effects, Transitions, Captions, Filters. Click a card to add it at the playhead, or drag it onto the timeline. Effect and transition cards preview live on hover.
+- **Center:** the player. Under it: aspect ratio, zoom and preview quality, grid / safe zones, save frame (camera), full screen (F).
+- **Right:** the first tab follows the selection. A clip shows sub-tabs: **Basic** (position, scale, rotation, opacity, blend mode, crop, background, stabilize, all with keyframes), **Speed** (constant or curve, reverse, freeze, keep pitch), **Animate** (in / out / loop), **Adjust** (this clip's color and filter), **Mask**, **Cutout** (green screen, remove background), **Effects**, **Audio** (volume keyframes, fades, noise reduction, loudness, voice effects). Text clips add a **Text** tab with 36 styles, outline, background, shadow, glow, curved text, word highlight and text-to-speech. With nothing selected it shows the **Project** settings. The **Color** tab is the look for the whole edit.
+- **Bottom:** the timeline. Toolbar: split, delete, duplicate, freeze frame, reverse, mirror, rotate, crop, speed, split all tracks, close gap, marker; on the right hover-preview, snapping, main-track magnet and linkage. Click the **+** on a cut to add a transition.
+- Drag the side panels' inner edges to resize them. Click any slider's number to type an exact value, double-click a slider to reset it. Press **?** for every shortcut.
+
+## Features at a glance
+| Area | What you get |
+| --- | --- |
+| Timeline | Multi-track layers, speed-aware trim/split, markers, multi-select + marquee, copy/paste, magnet, linkage, hover preview, keyframe diamonds |
+| Motion | Keyframes on position/scale/rotation/opacity/volume/mask with easing; 25 in/out/loop animations |
+| Time | Speed 0.1–10×, speed curves (7 presets + editable graph), reverse, freeze frame, keep pitch |
+| Look | Blend modes (15), masks (7 shapes, feather, invert), crop, chroma key with eyedropper, remove background (on-device AI), per-clip color + filter, global grade |
+| Library | 30 effects, 22 transitions, ~200 stickers, 36 text looks + titles, 18 sound effects, voiceover recording, extract audio |
+| AI (on your Mac) | Auto captions with word highlight (Whisper), remove background (MediaPipe), remove silences, cut filler words, split scenes, beat markers |
+| Export | MP4 H.264/HEVC, MOV ProRes, GIF, MP3/WAV; 480p–4K, 24–60 fps, bit-rate choice; captions as SRT; save frame as PNG; projects save/open |
+
+The AI models download once on first use into `.cache/models` (Whisper base ≈135 MB, MIT; selfie segmenter 250 KB, Apache-2.0). Your videos never leave the Mac.
 
 ## Stabilization
 Select a video and turn on **Stabilize** (right panel, or the timeline toolbar). Pick a strength:
@@ -51,7 +64,7 @@ It runs vid.stab in two passes: the camera shake is analyzed once per file (abou
 - **Project** settings (nothing selected): aspect ratio (16:9, 9:16, 1:1, 4:5, …), resolution, frame rate and background color. Until you change it, the canvas follows the first clip.
 
 ## How it works
-Every per-pixel adjustment (LUT + light, color, wheels, curves, fade) is baked into a single 3D LUT. The look applies to every video and photo layer that has *Use the look on this clip* on (text is never graded). The WebGL preview composites the layers with that LUT, and the ffmpeg export builds the same composite (overlays, rotation, opacity, fades, audio mix), so the export matches the preview. Vignette and grain cover the whole frame; sharpen applies per graded layer.
+The preview and the export use the same WebGL compositor (`web/src/lib/renderer.ts`) and the same frame description (`web/src/lib/compose.ts`). The export renders every frame at output resolution, reads it back and streams it to ffmpeg, which only encodes and mixes the audio; source video frames are decoded by ffmpeg (`/api/frames`), so they are frame-exact. A visual feature is written once and always exports exactly as previewed. Details: `docs/ARCHITECTURE.md`.
 
 ## Shortcuts
 | Key | Action |
@@ -62,7 +75,12 @@ Every per-pixel adjustment (LUT + light, color, wheels, curves, fade) is baked i
 | Q / W | Trim clip start / end to the playhead |
 | ⌫ | Delete selected (ripple button closes the gap) |
 | ⌘D | Duplicate · ⌘A select all · Esc deselect |
-| N | Snapping · L loop · M mute preview |
+| N | Snapping · ⇧L loop · ⇧M mute preview · M add marker |
+| J / K / L | Play backwards / pause / play (press again for faster) |
+| ⌘C / ⌘X / ⌘V | Copy / cut / paste clips at the playhead |
+| ⇧⌘B · ⇧⌘D | Split all tracks · delete and close the gap |
+| ⇧⌘C | Crop on the player · F full screen · G grid |
+| ⌘S / ⌘O | Save / open project |
 | C | Before / after split view · hold `\` for the original |
 | + / − / 0 | Zoom timeline in / out / fit (⌘ + scroll zooms too) |
 | ⌘Z / ⇧⌘Z | Undo / redo (grade and timeline) |
