@@ -1,0 +1,77 @@
+import { useEffect } from 'react';
+import { editor } from '../lib/editor';
+import { Close } from './Icons';
+
+const GROUPS: { title: string; keys: [string, string][] }[] = [
+  {
+    title: 'Playback',
+    keys: [
+      ['Space', 'Play / pause'],
+      ['← / →', 'Previous / next frame'],
+      ['⇧← / ⇧→', 'Back / forward 1 second'],
+      ['Home / End', 'Start / end of the edit'],
+      ['L', 'Loop'],
+      ['M', 'Mute the preview'],
+    ],
+  },
+  {
+    title: 'Editing',
+    keys: [
+      ['⌘B or S', 'Split at the playhead'],
+      ['Q / W', 'Trim the clip start / end to the playhead'],
+      ['⌫', 'Delete the selection'],
+      ['⌘D', 'Duplicate'],
+      ['⌘A', 'Select all clips'],
+      ['Esc', 'Deselect (shows Project settings)'],
+      ['⌘Z / ⇧⌘Z', 'Undo / redo'],
+    ],
+  },
+  {
+    title: 'Timeline',
+    keys: [
+      ['+ / −', 'Zoom in / out'],
+      ['0', 'Fit the whole edit'],
+      ['N', 'Snapping on / off'],
+    ],
+  },
+  {
+    title: 'Color and export',
+    keys: [
+      ['C', 'Before / after split view'],
+      ['Hold \\', 'Show the original'],
+      ['⌘E', 'Export'],
+      ['⌘I', 'Import media'],
+      ['?', 'This list'],
+    ],
+  },
+];
+
+export function ShortcutsSheet() {
+  const close = () => editor.set({ helpOpen: false });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' || e.key === '?') { e.stopPropagation(); close(); } };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
+  return (
+    <div className="modal-backdrop" onPointerDown={(e) => e.target === e.currentTarget && close()}>
+      <div className="modal shortcuts">
+        <header>
+          <h2>Keyboard shortcuts</h2>
+          <button className="icon-btn" onClick={close}><Close /></button>
+        </header>
+        <div className="shortcut-groups">
+          {GROUPS.map((g) => (
+            <section key={g.title}>
+              <h3>{g.title}</h3>
+              {g.keys.map(([k, what]) => (
+                <div key={k} className="shortcut"><span>{what}</span><kbd>{k}</kbd></div>
+              ))}
+            </section>
+          ))}
+        </div>
+        <p className="hint inline">Tips: double-click any slider to reset it, or click its number to type a value. Drag the edges of the side panels to resize them.</p>
+      </div>
+    </div>
+  );
+}

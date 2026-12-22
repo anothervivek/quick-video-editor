@@ -21,3 +21,13 @@ function resolve(envVar, pkg, pick, fallback) {
 
 export const FFMPEG = resolve('FFMPEG_PATH', 'ffmpeg-static', (m) => m, 'ffmpeg');
 export const FFPROBE = resolve('FFPROBE_PATH', '@ffprobe-installer/ffprobe', (m) => m.path, 'ffprobe');
+
+/** ffmpeg processes still running, stopped when the app quits so none are left behind. */
+const children = new Set();
+export function track(proc) {
+  children.add(proc);
+  proc.on('close', () => children.delete(proc));
+  return proc;
+}
+process.on('exit', () => { for (const p of children) p.kill('SIGKILL'); });
+for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, () => process.exit(130));

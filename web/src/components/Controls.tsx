@@ -10,18 +10,42 @@ interface SliderProps {
   step?: number;
   defaultValue?: number;
   format?: (v: number) => string;
+  /** The number shown when typing a value, and back (default: the value itself). */
+  display?: [(v: number) => number, (n: number) => number];
 }
 
-/** Minimal slider. Bipolar ranges fill from the center. Double-click resets. */
-export function Slider({ label, value, onChange, min = -100, max = 100, step = 1, defaultValue = 0, format }: SliderProps) {
+/**
+ * Minimal slider. Bipolar ranges fill from the center. Double-click resets;
+ * click the number to type an exact value.
+ */
+export function Slider({ label, value, onChange, min = -100, max = 100, step = 1, defaultValue = 0, format, display }: SliderProps) {
   const pct = ((value - min) / (max - min)) * 100;
   const origin = ((Math.min(Math.max(defaultValue, min), max) - min) / (max - min)) * 100;
   const changed = value !== defaultValue;
+  const [editing, setEditing] = useState<string | null>(null);
+  const [toShown, fromShown] = display ?? [(v: number) => v, (n: number) => n];
+  const commit = () => {
+    const n = parseFloat(String(editing).replace(',', '.'));
+    if (Number.isFinite(n)) onChange(Math.min(max, Math.max(min, fromShown(n))));
+    setEditing(null);
+  };
   return (
-    <div className={'slider' + (changed ? ' changed' : '')} onDoubleClick={() => onChange(defaultValue)} title="Double-click to reset">
+    <div className={'slider' + (changed ? ' changed' : '')} onDoubleClick={(e) => { if (!(e.target as HTMLElement).closest('.slider-num, .slider-input')) onChange(defaultValue); }} title="Double-click to reset">
       <div className="slider-head">
         <span>{label}</span>
-        <span className="num">{format ? format(value) : Math.round(value)}</span>
+        {editing === null ? (
+          <button className="num slider-num" onClick={() => setEditing(String(Math.round(toShown(value) * 100) / 100))} title="Click to type a value">{format ? format(value) : Math.round(value)}</button>
+        ) : (
+          <input
+            className="num slider-input"
+            autoFocus
+            value={editing}
+            onChange={(e) => setEditing(e.target.value)}
+            onFocus={(e) => e.target.select()}
+            onBlur={commit}
+            onKeyDown={(e) => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') setEditing(null); e.stopPropagation(); }}
+          />
+        )}
       </div>
       <input
         type="range"

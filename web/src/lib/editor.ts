@@ -46,10 +46,19 @@ export interface EditorState {
   uploads: { name: string; progress: number }[];
   toast: string | null;
 
+  helpOpen: boolean;
+  leftW: number; // panel widths, px (remembered)
+  rightW: number;
+
   snapping: boolean;
   ripple: boolean;
   pps: number | null; // timeline zoom, px per second (null = fit)
   timelineHeight: number;
+}
+
+function savedWidth(side: string, fallback: number) {
+  const v = Number(localStorage.getItem(`qve.panel.${side}`));
+  return Number.isFinite(v) && v >= 200 ? v : fallback;
 }
 
 export const editor = createStore<EditorState>({
@@ -77,6 +86,9 @@ export const editor = createStore<EditorState>({
   exportOpen: false,
   uploads: [],
   toast: null,
+  helpOpen: false,
+  leftW: savedWidth('left', 300),
+  rightW: savedWidth('right', 320),
   snapping: true,
   ripple: false,
   pps: null,

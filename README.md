@@ -20,6 +20,7 @@ The desktop app keeps your files in **~/Documents/Quick Video Editor** (File ›
 - **Center:** the player. The ratio button under it switches the canvas between 16:9, 9:16, 1:1 and more.
 - **Right:** the first tab follows the selection: the clip's settings (transform, stabilize, fade, volume, text), or the **Project** settings (size, frame rate, background) when nothing is selected. The **Color** tab is the look for the whole edit (filter strength, Basic, Curves, Wheels, Effects).
 - **Bottom:** the timeline, with Split, Delete, Duplicate and Stabilize in its toolbar.
+- Drag the side panels' inner edges to resize them (double-click resets; sizes are remembered). Click any slider's number to type an exact value, double-click a slider to reset it. Press **?** for every shortcut.
 
 ## Stabilization
 Select a video and turn on **Stabilize** (right panel, or the timeline toolbar). Pick a strength:
@@ -57,7 +58,7 @@ Every per-pixel adjustment (LUT + light, color, wheels, curves, fade) is baked i
 | --- | --- |
 | Space | Play / pause |
 | ← / → | Frame step (Shift = 1 s) · Home / End jump to start / end |
-| S | Split at playhead (selected clips, or everything under the playhead) |
+| ⌘B or S | Split at playhead (selected clips, or everything under the playhead) |
 | Q / W | Trim clip start / end to the playhead |
 | ⌫ | Delete selected (ripple button closes the gap) |
 | ⌘D | Duplicate · ⌘A select all · Esc deselect |
@@ -65,6 +66,7 @@ Every per-pixel adjustment (LUT + light, color, wheels, curves, fade) is baked i
 | C | Before / after split view · hold `\` for the original |
 | + / − / 0 | Zoom timeline in / out / fit (⌘ + scroll zooms too) |
 | ⌘Z / ⇧⌘Z | Undo / redo (grade and timeline) |
-| ⌘E | Export |
+| ⌘E | Export · ⌘I import media |
+| ? | Show all shortcuts |
 
 `npm run samples` regenerates the example LUTs in `luts/Examples`.

@@ -5,7 +5,7 @@ import { activeVideo } from '../lib/engine';
 import { api, MediaKind } from '../lib/api';
 import { DEFAULT_TEXT } from '../lib/project';
 import { dnd } from './Timeline';
-import { Slider, fmtTime } from './Controls';
+import { fmtTime } from './Controls';
 import { Film, Lut, Plus, Folder, Search, Trash, Music, TextIcon } from './Icons';
 
 const RAIL: { value: LeftTab; label: string; icon: ReactNode }[] = [
@@ -55,6 +55,7 @@ function MediaPanel() {
   const uploads = useEditor((s) => s.uploads);
   const input = useRef<HTMLInputElement>(null);
   const [filter, setFilter] = useState<'all' | MediaKind>('all');
+  const [picked, setPicked] = useState<string | null>(null);
   const usedNames = useMemo(() => new Set(used.map((c) => c.media)), [used]);
   const shown = media.filter((m) => filter === 'all' || m.kind === filter);
 
@@ -90,11 +91,12 @@ function MediaPanel() {
         {shown.map((m) => (
           <button
             key={m.name}
-            className={'media-card' + (usedNames.has(m.name) ? ' on' : '')}
+            className={'media-card' + (usedNames.has(m.name) ? ' on' : '') + (picked === m.name ? ' picked' : '')}
             draggable={!m.error}
             onDragStart={(e) => { dnd.item = { type: 'media', media: m }; e.dataTransfer.effectAllowed = 'copy'; e.dataTransfer.setData('text/plain', m.name); }}
             onDragEnd={() => { dnd.item = null; }}
-            onClick={() => addMedia(m)}
+            onClick={() => setPicked(m.name)}
+            onDoubleClick={() => !m.error && addMedia(m)}
             title={m.error || (m.kind === 'audio' ? `${fmtTime(m.duration)} · ${m.codec}` : `${m.width}×${m.height}${m.kind === 'video' ? ` · ${m.fps.toFixed(2)} fps · ${m.codec}` : ''}${m.hdr ? ' · HDR' : ''}`)}
           >
             <div className={'media-thumb ' + m.kind}>
@@ -109,12 +111,15 @@ function MediaPanel() {
                 title="Move to Trash"
                 onClick={(e) => { e.stopPropagation(); if (confirm(`Move "${m.name}" to the Trash?${usedNames.has(m.name) ? ' Its clips will be removed from the timeline.' : ''}`)) removeMedia(m); }}
               ><Trash width={13} height={13} /></span>
+              {!m.error && (
+                <span role="button" className="media-add" title="Add to the timeline" onClick={(e) => { e.stopPropagation(); addMedia(m); }}><Plus width={15} height={15} /></span>
+              )}
             </div>
             <span className="media-name">{m.name}</span>
           </button>
         ))}
       </div>
-      {media.length > 0 && <p className="hint inline">Click a file to add it to the end of the timeline, or drag it onto a track.</p>}
+      {media.length > 0 && <p className="hint inline">Press + or double-click to add a file to the end of the timeline, or drag it onto a track.</p>}
       </div>
     </>
   );
@@ -175,7 +180,6 @@ function FiltersPanel() {
   const categories = useMemo(() => [...new Set(luts.map((l) => l.category).filter(Boolean))], [luts]);
   const shown = luts.filter((l) => (category === null || l.category === category) && l.name.toLowerCase().includes(query.toLowerCase()));
   const pick = (id: string | null) => setParams((p) => ({ ...p, lut: { ...p.lut, id } }));
-  const current = luts.find((l) => l.id === lut.id);
 
   return (
     <>
@@ -191,15 +195,6 @@ function FiltersPanel() {
         <input placeholder="Search filters" value={query} onChange={(e) => setQuery(e.target.value)} />
       </div>
 
-      {current && (
-        <div className="lut-active">
-          <div className="lut-active-name">
-            <span>{current.name}</span>
-            <span className="dim small">{info[current.id]?.layout}</span>
-          </div>
-          <Slider label="Intensity" value={lut.intensity} min={0} max={100} defaultValue={100} onChange={(v) => setParams((p) => ({ ...p, lut: { ...p.lut, intensity: v } }))} format={(v) => `${Math.round(v)}%`} />
-        </div>
-      )}
 
       {categories.length > 0 && (
         <div className="chips">

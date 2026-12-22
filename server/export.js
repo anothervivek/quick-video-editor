@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { DIRS, uniquePath } from './paths.js';
 import { probe, mediaPath, inputColor } from './media.js';
 import { vignetteAt } from '../shared/vignette.js';
-import { FFMPEG } from './bin.js';
+import { FFMPEG, track } from './bin.js';
 import { stabilizedPath } from './stabilize.js';
 
 const jobs = new Map();
@@ -199,7 +199,7 @@ export async function startExport(body) {
         ...(format === 'prores' ? [] : ['-movflags', '+faststart']),
         outPath,
       ];
-      const proc = spawn(FFMPEG, args);
+      const proc = track(spawn(FFMPEG, args));
       job.proc = proc;
       let stderr = '';
       proc.stderr.on('data', (d) => { stderr = (stderr + d).slice(-8000); });

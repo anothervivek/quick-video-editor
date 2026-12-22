@@ -219,7 +219,7 @@ function AdjustTab() {
   return (
     <>
       <Section title="Light" dirty={light.dirty} onReset={light.reset}>
-        <Slider label="Exposure" value={L.exposure} onChange={light.set('exposure')} format={(v) => (v / 50).toFixed(2) + ' EV'} />
+        <Slider label="Exposure" value={L.exposure} onChange={light.set('exposure')} format={(v) => (v / 50).toFixed(2) + ' EV'} display={[(v) => v / 50, (n) => n * 50]} />
         <Slider label="Brightness" value={L.brightness} onChange={light.set('brightness')} />
         <Slider label="Contrast" value={L.contrast} onChange={light.set('contrast')} />
         <Slider label="Highlights" value={L.highlights} onChange={light.set('highlights')} />

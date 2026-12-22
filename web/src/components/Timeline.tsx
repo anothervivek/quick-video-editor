@@ -351,7 +351,7 @@ export function Timeline() {
       <div className="tl-resize" onPointerDown={startResize} title="Drag to resize" />
       <div className="timeline-head">
         <div className="row">
-          <button className="tool" onClick={splitAtPlayhead} disabled={!project.clips.length} title="Split at playhead (S)"><Scissors /><span>Split</span></button>
+          <button className="tool" onClick={splitAtPlayhead} disabled={!project.clips.length} title="Split at the playhead (⌘B or S)"><Scissors /><span>Split</span></button>
           <button className="tool" onClick={() => deleteClips()} disabled={!hasSel} title="Delete (⌫)"><Trash /><span>Delete</span></button>
           <button className="tool" onClick={() => duplicateClips()} disabled={!hasSel} title="Duplicate (⌘D)"><Copy /><span>Duplicate</span></button>
           {selectedVideo && (

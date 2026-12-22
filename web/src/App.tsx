@@ -9,8 +9,9 @@ import { Viewer } from './components/Viewer';
 import { Inspector } from './components/Inspector';
 import { Timeline, zoomTimeline } from './components/Timeline';
 import { ExportModal } from './components/ExportModal';
+import { ShortcutsSheet } from './components/Shortcuts';
 import { fmtTime } from './components/Controls';
-import { Undo, Redo, Export } from './components/Icons';
+import { Undo, Redo, Export, Keyboard } from './components/Icons';
 
 /** Running inside the desktop app (Electron) rather than a browser tab. */
 const DESKTOP = new URLSearchParams(location.search).has('desktop');
@@ -18,6 +19,9 @@ if (DESKTOP) document.documentElement.classList.add('desktop');
 
 export function App() {
   const exportOpen = useEditor((s) => s.exportOpen);
+  const helpOpen = useEditor((s) => s.helpOpen);
+  const leftW = useEditor((s) => s.leftW);
+  const rightW = useEditor((s) => s.rightW);
   const toastMsg = useEditor((s) => s.toast);
   const tlHeight = useEditor((s) => s.timelineHeight);
   const [dragging, setDragging] = useState(false);
@@ -64,12 +68,14 @@ export function App() {
     const down = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
       if ((el.tagName === 'INPUT' && (el as HTMLInputElement).type !== 'range' && (el as HTMLInputElement).type !== 'checkbox') || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return;
-      if (editor.get().exportOpen) return;
+      if (editor.get().exportOpen || editor.get().helpOpen) return;
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
       if (mod && key === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
       if (mod && key === 'e') { e.preventDefault(); editor.set({ exportOpen: true }); return; }
       if (mod && key === 'd') { e.preventDefault(); duplicateClips(); return; }
+      if (mod && key === 'b') { e.preventDefault(); splitAtPlayhead(); return; }
+      if (mod && key === 'i') { e.preventDefault(); importInput.current?.click(); return; }
       if (mod && key === 'a') { e.preventDefault(); select(editor.get().project.clips.map((c) => c.id)); return; }
       if (mod && (key === '=' || key === '+')) { e.preventDefault(); zoomTimeline(1.5); return; }
       if (mod && key === '-') { e.preventDefault(); zoomTimeline(1 / 1.5); return; }
@@ -93,6 +99,7 @@ export function App() {
         case '-': zoomTimeline(1 / 1.5); break;
         case '0': editor.set({ pps: null }); break;
         case '\\': editor.set({ bypass: true }); break;
+        case '?': editor.set({ helpOpen: true }); break;
       }
     };
     const up = (e: KeyboardEvent) => { if (e.key === '\\') editor.set({ bypass: false }); };
@@ -122,14 +129,22 @@ export function App() {
   };
 
   return (
-    <div className="app" style={{ ['--tl-h' as string]: `${tlHeight}px` }} onDragOver={onDragOver} onDrop={onDrop}>
+    <div
+      className="app"
+      style={{ ['--tl-h' as string]: `${tlHeight}px`, ['--left-w' as string]: `${leftW}px`, ['--right-w' as string]: `${rightW}px` }}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
+    >
       <TopBar />
       <Rail />
       <LeftPanel />
       <Viewer />
       <Inspector />
       <Timeline />
+      <Resizer side="left" />
+      <Resizer side="right" />
       {exportOpen && <ExportModal />}
+      {helpOpen && <ShortcutsSheet />}
       {toastMsg && <div className="toast">{toastMsg}</div>}
       {dragging && <div className="drop-overlay"><div>Drop videos, photos, music or LUTs</div></div>}
       <input ref={importInput} type="file" multiple accept="video/*,image/*,audio/*,.mov,.mkv,.cube" hidden onChange={(e) => { importFiles([...(e.target.files ?? [])]); e.target.value = ''; }} />
@@ -152,10 +167,43 @@ function TopBar() {
         )}
       </div>
       <div className="row">
+        <button className="icon-btn" onClick={() => editor.set({ helpOpen: true })} title="Keyboard shortcuts (?)"><Keyboard /></button>
+        <span className="tl-sep" />
         <button className="icon-btn" onClick={undo} disabled={!canUndo} title="Undo (⌘Z)"><Undo /></button>
         <button className="icon-btn" onClick={redo} disabled={!canRedo} title="Redo (⇧⌘Z)"><Redo /></button>
         <button className="btn primary" onClick={() => editor.set({ exportOpen: true })} disabled={!project.clips.length} title="Export (⌘E)"><Export width={14} height={14} /> Export</button>
       </div>
     </header>
+  );
+}
+
+const PANEL = { left: { min: 220, max: 480, def: 300 }, right: { min: 270, max: 480, def: 320 } };
+
+/** Drag handle on the inner edge of a side panel. Double-click resets; widths are remembered. */
+function Resizer({ side }: { side: 'left' | 'right' }) {
+  const width = useEditor((s) => (side === 'left' ? s.leftW : s.rightW));
+  const set = (w: number) => {
+    const { min, max } = PANEL[side];
+    const v = Math.round(Math.min(max, Math.max(min, w)));
+    editor.set(side === 'left' ? { leftW: v } : { rightW: v });
+    localStorage.setItem(`qve.panel.${side}`, String(v));
+  };
+  const down = (e: React.PointerEvent) => {
+    e.preventDefault();
+    const x0 = e.clientX, w0 = width;
+    const move = (ev: PointerEvent) => set(w0 + (side === 'left' ? ev.clientX - x0 : x0 - ev.clientX));
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); document.body.classList.remove('resizing'); };
+    document.body.classList.add('resizing');
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  return (
+    <div
+      className={'col-resize ' + side}
+      style={side === 'left' ? { left: 68 + width } : { right: width }}
+      onPointerDown={down}
+      onDoubleClick={() => set(PANEL[side].def)}
+      title="Drag to resize · double-click to reset"
+    />
   );
 }

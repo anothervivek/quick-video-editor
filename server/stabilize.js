@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { DIRS } from './paths.js';
-import { FFMPEG } from './bin.js';
+import { FFMPEG, track } from './bin.js';
 import { probe, mediaPath, inputColor } from './media.js';
 
 /** Strengths, as in CapCut: less smoothing crops less, more smoothing is steadier. */
@@ -45,7 +45,7 @@ export async function stabilizedPath(name, level) {
 function ffmpeg(args, duration, onProgress) {
   return new Promise((resolve, reject) => {
     // Run inside the cache folder so vid.stab's file names need no escaping.
-    const proc = spawn(FFMPEG, ['-hide_banner', '-nostats', '-progress', 'pipe:1', ...args], { cwd: stabDir() });
+    const proc = track(spawn(FFMPEG, ['-hide_banner', '-nostats', '-progress', 'pipe:1', ...args], { cwd: stabDir() }));
     let stderr = '';
     proc.stderr.on('data', (d) => { stderr = (stderr + d).slice(-4000); });
     proc.stdout.on('data', (d) => {

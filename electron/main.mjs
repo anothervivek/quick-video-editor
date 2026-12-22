@@ -100,7 +100,15 @@ function createWindow() {
 app.whenReady().then(async () => {
   try {
     const { startServer } = await import('../server/index.js');
-    ({ url: serverUrl } = await startServer({ port: Number(process.env.PORT) || 0, dev: !app.isPackaged && !!process.env.QVE_DEV }));
+    const dev = !app.isPackaged && !!process.env.QVE_DEV;
+    // A fixed port keeps the page's origin (and its saved panel sizes) the same
+    // between launches; fall back to any free port if it's taken.
+    try {
+      ({ url: serverUrl } = await startServer({ port: Number(process.env.PORT) || 5318, dev }));
+    } catch (err) {
+      if (err?.code !== 'EADDRINUSE') throw err;
+      ({ url: serverUrl } = await startServer({ port: 0, dev }));
+    }
   } catch (err) {
     dialog.showErrorBox('Quick Video Editor could not start', String(err?.stack || err));
     app.quit();
