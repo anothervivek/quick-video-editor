@@ -40,10 +40,10 @@ const OUR_ART: StickerDef[] = [
   callout('label-omg', 'OMG', `<rect x="8" y="28" width="84" height="44" rx="22" fill="#ff2d55" ${OUT}/><text x="50" y="60" font-size="26" ${F} fill="#fff">OMG</text>`),
   callout('label-lol', 'LOL', `<rect x="10" y="28" width="80" height="44" rx="10" fill="#20d0da" ${OUT} transform="rotate(-6 50 50)"/><text x="50" y="61" font-size="28" ${F} fill="#111" transform="rotate(-6 50 50)">LOL</text>`),
   callout('label-wait', 'Wait for it', `<rect x="4" y="34" width="92" height="32" rx="16" fill="#111"/><text x="50" y="56" font-size="14" ${F} fill="#fff">WAIT FOR IT…</text>`),
-  callout('label-link', 'Link in bio', `<rect x="6" y="32" width="88" height="36" rx="18" fill="#fff" ${OUT}/><text x="50" y="56" font-size="15" ${F} fill="#111">LINK IN BIO</text>`),
+  callout('label-link', 'Link in bio', `<rect x="6" y="32" width="88" height="36" rx="18" fill="#fff" ${OUT}/><text x="50" y="55" font-size="12.5" ${F} fill="#111">LINK IN BIO</text>`),
   callout('label-before', 'Before', `<rect x="14" y="32" width="72" height="36" rx="6" fill="#111" opacity=".85"/><text x="50" y="57" font-size="18" ${F} fill="#fff">BEFORE</text>`),
   callout('label-after', 'After', `<rect x="14" y="32" width="72" height="36" rx="6" fill="#20d0da"/><text x="50" y="57" font-size="18" ${F} fill="#00282b">AFTER</text>`),
-  callout('label-follow', 'Follow', `<rect x="8" y="30" width="84" height="40" rx="20" fill="#2f6bff"/><text x="50" y="56" font-size="17" ${F} fill="#fff">+ FOLLOW</text>`),
+  callout('label-follow', 'Follow', `<rect x="8" y="30" width="84" height="40" rx="20" fill="#2f6bff"/><text x="50" y="55.5" font-size="14" ${F} fill="#fff">+ FOLLOW</text>`),
 
   // ---- Badges
   badge('check', 'Check', `<circle cx="50" cy="50" r="40" fill="#30d158" ${OUT}/><path d="M30 52l13 13 27-29" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>`),
@@ -51,14 +51,14 @@ const OUR_ART: StickerDef[] = [
   badge('seal', 'Seal', `<path d="M50 4l9 9 12-4 3 12 12 3-4 12 9 9-9 9 4 12-12 3-3 12-12-4-9 9-9-9-12 4-3-12-12-3 4-12-9-9 9-9-4-12 12-3 3-12 12 4z" fill="#ffd60a" ${OUT}/><text x="50" y="47" font-size="13" ${F} fill="#111">TOP</text><text x="50" y="64" font-size="13" ${F} fill="#111">PICK</text>`),
   badge('live', 'Live', `<rect x="12" y="32" width="76" height="36" rx="8" fill="#ff2d55"/><circle cx="30" cy="50" r="6" fill="#fff"/><text x="60" y="58" font-size="20" ${F} fill="#fff">LIVE</text>`),
   badge('ribbon', 'Ribbon', `<path d="M30 56l-10 38 16-8 10 12 4-40zM70 56l10 38-16-8-10 12-4-40z" fill="#ff3b30" ${OUT}/><circle cx="50" cy="40" r="30" fill="#ffd60a" ${OUT}/><path d="M50 24l5 10 11 2-8 8 2 11-10-5-10 5 2-11-8-8 11-2z" fill="#fff"/>`),
-  badge('rating', 'Five stars', `${[10, 28, 46, 64, 82].map((x) => `<path transform="translate(${x - 8} 40) scale(.17)" d="M50 6l12.4 27.6 30 3.2-22.4 20.2 6.3 29.6L50 71.5 23.7 86.6 30 57 7.6 36.8l30-3.2z" fill="#ffd60a" stroke="#111" stroke-width="10" stroke-linejoin="round"/>`).join('')}`),
+  badge('rating', 'Five stars', `${[1, 20.5, 40, 59.5, 79].map((x) => `<path transform="translate(${x} 40) scale(.2)" d="M50 6l12.4 27.6 30 3.2-22.4 20.2 6.3 29.6L50 71.5 23.7 86.6 30 57 7.6 36.8l30-3.2z" fill="#ffd60a" stroke="#111" stroke-width="10" stroke-linejoin="round"/>`).join('')}`),
   badge('percent', '100%', `<circle cx="50" cy="50" r="42" fill="none" stroke="#ff3b30" stroke-width="6" stroke-dasharray="4 3"/><circle cx="50" cy="50" r="34" fill="none" stroke="#ff3b30" stroke-width="3"/><text x="50" y="59" font-size="25" ${F} fill="#ff3b30" transform="rotate(-12 50 50)">100%</text>`),
   badge('limited', 'Limited', `<path d="M6 36h88l-8 14 8 14H6l8-14z" fill="#111"/><text x="50" y="56" font-size="15" ${F} fill="#ffd60a">LIMITED</text>`),
 
   // ---- Doodles
   doodle('sparkle', 'Sparkle', '<path d="M50 6c4 26 18 40 44 44-26 4-40 18-44 44-4-26-18-40-44-44 26-4 40-18 44-44z" fill="#fff"/><path d="M82 10c1 7 5 11 12 12-7 1-11 5-12 12-1-7-5-11-12-12 7-1 11-5 12-12z" fill="#ffd60a"/>'),
   doodle('squiggle', 'Squiggle', '<path d="M6 54c8-16 16-16 22 0s14 16 22 0 14-16 22 0 14 16 22 0" fill="none" stroke="#ff2d55" stroke-width="7" stroke-linecap="round"/>'),
-  doodle('swirl', 'Swirl', '<path d="M52 50c0-4-6-4-6 0 0 8 12 8 12 0 0-12-18-12-18 0 0 16 24 16 24 0 0-20-30-20-30 0 0 24 36 24 36 0 0-28-42-28-42 0" fill="none" stroke="#20d0da" stroke-width="5" stroke-linecap="round"/>'),
+  doodle('swirl', 'Swirl', '<path d="M52 50c0-4-6-4-6 0 0 8 12 8 12 0 0-12-18-12-18 0 0 16 24 16 24 0 0-20-30-20-30 0 0 24 36 24 36 0 0-28-42-28-42 0" fill="none" stroke="#20d0da" stroke-width="3" stroke-linecap="round" transform="translate(50 50) scale(1.9) translate(-50 -50)"/>'),
   doodle('hearts', 'Little hearts', `${[[30, 60, 1], [62, 36, 0.8], [70, 70, 0.6]].map(([x, y, k]) => `<path transform="translate(${x} ${y}) scale(${(k as number) * 0.4}) translate(-50 -50)" d="M50 86S10 62 10 34c0-13 10-22 21-22 9 0 15 5 19 12 4-7 10-12 19-12 11 0 21 9 21 22 0 28-40 52-40 52z" fill="#ff2d55" stroke="#111" stroke-width="6"/>`).join('')}`),
   doodle('bolt', 'Lightning', `<path d="M58 4L18 56h26l-8 40 46-56H54z" fill="#ffd60a" ${OUT}/>`),
   doodle('crown', 'Crown', `<path d="M10 74l-2-46 22 20 20-30 20 30 22-20-2 46z" fill="#ffd60a" ${OUT}/><circle cx="50" cy="60" r="6" fill="#ff2d55"/>`),
