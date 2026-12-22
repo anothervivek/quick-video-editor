@@ -14,6 +14,7 @@ import { startReverse, reverseStatus } from './reverse.js';
 import { streamFrames } from './frames.js';
 import { startRenderExport, postFrames, finishRender, warmEncoders } from './render-export.js';
 import { listVoices, makeSpeech } from './tts.js';
+import { registerProjects } from './projects.js';
 import { FFMPEG } from './bin.js';
 
 /**
@@ -119,6 +120,9 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1' 
     fs.renameSync(SESSION_FILE + '.tmp', SESSION_FILE);
     res.json({ ok: true });
   }));
+
+  // ---------- Saved projects + frame stills (projects.js) ----------
+  registerProjects(app, h);
 
   // ---------- Presets ----------
   const presetFile = (name) => safeJoin(DIRS.presets, path.basename(name).replace(/\.json$/i, '') + '.json');
