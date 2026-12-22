@@ -91,8 +91,9 @@ export async function ensureSegmenter() {
 /** Folder with MediaPipe's wasm runtime (served at /ai/mediapipe/wasm, never from a CDN). */
 export function mediapipeWasmDir() {
   try {
-    const pkg = path.dirname(require.resolve('@mediapipe/tasks-vision/package.json'));
-    return path.join(pkg, 'wasm');
+    // The package's exports map hides package.json; its main entry sits next to wasm/.
+    const dir = path.join(path.dirname(require.resolve('@mediapipe/tasks-vision')), 'wasm');
+    return fs.existsSync(dir) ? dir : null;
   } catch {
     return null;
   }

@@ -118,7 +118,7 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1' 
   app.get('/api/ai/scenes', h(async (req, res) => res.json(await scenes(req, res))));
   app.get('/api/ai/pcm', h(pcm));
   const wasmDir = mediapipeWasmDir();
-  if (wasmDir) app.use('/ai/mediapipe/wasm', express.static(wasmDir, { maxAge: '1d' }));
+  if (wasmDir) app.use('/ai/mediapipe/wasm', express.static(wasmDir, { maxAge: '1d', fallthrough: false }));
 
   // ---------- Stabilization ----------
   app.get('/api/media/:name/stabilize', h(async (req, res) => res.json(await stabilizeStatus(req.params.name, String(req.query.level)))));
