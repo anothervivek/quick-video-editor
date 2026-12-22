@@ -60,8 +60,8 @@ export function Slider({ label, value, onChange, min = -100, max = 100, step = 1
   );
 }
 
-export function Section({ title, children, onReset, dirty, right }: { title: string; children: ReactNode; onReset?: () => void; dirty?: boolean; right?: ReactNode }) {
-  const [open, setOpen] = useState(true);
+export function Section({ title, children, onReset, dirty, right, defaultOpen = true }: { title: string; children: ReactNode; onReset?: () => void; dirty?: boolean; right?: ReactNode; defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(defaultOpen);
   return (
     <section className="section">
       <header>
