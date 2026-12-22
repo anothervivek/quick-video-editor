@@ -35,6 +35,8 @@ const FORMATS = {
 const IDLE_MS = 10 * 60 * 1000; // a job that gets no frames for this long is dropped
 const BT709 = ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv'];
 const TO_YUV = 'scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int';
+// Tag the frames too: ProRes (prores_ks) only writes color tags it finds on the frames.
+const TAG_709 = 'setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv';
 
 // ---------- Hardware encoder check ----------
 
@@ -167,7 +169,7 @@ export async function startRenderExport(body) {
     passes = [{
       stdin: true,
       args: [...videoIn, ...audio.inputs.flat(),
-        '-filter_complex', [`[0:v]${even},${TO_YUV},format=${pixFmt}[vout]`, ...audio.filters].join(';'),
+        '-filter_complex', [`[0:v]${even},${TO_YUV},format=${pixFmt},${TAG_709}[vout]`, ...audio.filters].join(';'),
         '-map', '[vout]', ...audioMap(aCodec),
         ...videoCodecArgs(format, output.quality, W - (W % 2), H - (H % 2), fps, software, output.bitrate),
         '-t', f4(duration), ...BT709,
@@ -250,15 +252,18 @@ function pump(job, req) {
       });
     });
     req.on('end', () => lastWrite.then(() => finish()));
-    req.on('close', () => {
-      if (req.complete || settled) return;
-      // A partial frame would shift every frame after it: the export can't continue.
+    const interrupted = () => {
+      if (settled) return;
+      // What arrived is already in ffmpeg. A partial frame would shift every
+      // frame after it, so then the export can't continue.
       job._bytes += bytes;
-      if (job._bytes % job.frame.bytes) abort(job, 'A frame upload was interrupted.');
       bytes = 0;
+      job.framesWritten = Math.floor(job._bytes / job.frame.bytes);
+      if (job._bytes % job.frame.bytes) abort(job, 'A frame upload was interrupted.');
       finish(fail(400, 'Upload interrupted'));
-    });
-    req.on('error', (err) => finish(err));
+    };
+    req.on('error', interrupted);
+    req.on('close', () => { if (!req.complete) interrupted(); });
   });
 }
 
