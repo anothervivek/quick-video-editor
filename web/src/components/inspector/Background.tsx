@@ -1,0 +1,54 @@
+import { useEditor, setProject } from '../../lib/editor';
+import { api } from '../../lib/api';
+import { Canvas } from '../../lib/project';
+import { ColorField, Section, Segmented, Slider } from '../Controls';
+import { ImageOff } from 'lucide-react';
+
+const MODES: { value: Canvas['bgMode']; label: string }[] = [
+  { value: 'color', label: 'Color' },
+  { value: 'blur', label: 'Blur' },
+  { value: 'image', label: 'Image' },
+];
+
+/** What fills the canvas where no layer covers it (for the whole project). */
+export function BackgroundControls() {
+  const canvas = useEditor((s) => s.project.canvas);
+  const media = useEditor((s) => s.media);
+  const photos = media.filter((m) => m.kind === 'image' && !m.error);
+  const set = (patch: Partial<Canvas>) => setProject((p) => ({ ...p, canvas: { ...p.canvas, ...patch } }), 'canvas-bg');
+  const mode = canvas.bgMode ?? 'color';
+  return (
+    <>
+      <Segmented value={mode} onChange={(bgMode) => set({ bgMode })} options={MODES} />
+      {mode === 'color' && <ColorField label="Shows wherever no layer covers the canvas" value={canvas.background} onChange={(background) => set({ background })} />}
+      {mode === 'blur' && (
+        <>
+          <Slider label="Blur" value={canvas.bgBlur} min={0} max={100} defaultValue={50} onChange={(bgBlur) => set({ bgBlur })} format={(v) => `${Math.round(v)}`} />
+          <p className="hint">A blurred, enlarged copy of the video under the playhead fills the empty space. Great for vertical clips on a wide canvas.</p>
+        </>
+      )}
+      {mode === 'image' && (
+        photos.length ? (
+          <div className="bg-images">
+            {photos.map((m) => (
+              <button key={m.name} className={'bg-image' + (canvas.bgImage === m.name ? ' on' : '')} onClick={() => set({ bgImage: m.name })} title={m.name}>
+                <img src={api.thumbUrl(m.name)} alt="" loading="lazy" draggable={false} />
+              </button>
+            ))}
+          </div>
+        ) : (
+          <p className="hint row"><ImageOff size={14} /> Import a photo to use it as the background.</p>
+        )
+      )}
+    </>
+  );
+}
+
+export function BackgroundSection({ id = 'canvas-bg', defaultOpen = true }: { id?: string; defaultOpen?: boolean }) {
+  const mode = useEditor((s) => s.project.canvas.bgMode);
+  return (
+    <Section id={id} defaultOpen={defaultOpen} title="Canvas background" right={<span className="dim small">Whole edit · {mode === 'blur' ? 'Blur' : mode === 'image' ? 'Image' : 'Color'}</span>}>
+      <BackgroundControls />
+    </Section>
+  );
+}
