@@ -55,6 +55,8 @@ export interface EditorState {
 
   snapping: boolean;
   ripple: boolean;
+  /** Overlays, text, stickers and effects starting inside a main-track clip move with it. */
+  linkage: boolean;
   pps: number | null; // timeline zoom, px per second (null = fit)
   timelineHeight: number;
   /** Clip whose crop is being edited on the canvas (crop mode), or null. */
@@ -98,6 +100,7 @@ export const editor = createStore<EditorState>({
   rightW: savedWidth('right', 320),
   snapping: true,
   ripple: false,
+  linkage: true,
   pps: null,
   timelineHeight: 280,
   cropping: null,

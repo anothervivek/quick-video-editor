@@ -9,8 +9,9 @@ import * as rendererMod from './lib/renderer';
 import * as effects from './lib/effects';
 import * as transitions from './lib/transitions';
 import * as exporter from './lib/exporter';
+import * as timeline from './lib/timeline-actions';
 
 // Handle for automated checks (Electron snapshot runs) and the console.
-(window as unknown as { __qveDebug: unknown }).__qveDebug = { editor, setProject, actions, engine, project, renderer: rendererMod, effects, transitions, exporter };
+(window as unknown as { __qveDebug: unknown }).__qveDebug = { editor, setProject, actions, engine, project, renderer: rendererMod, effects, transitions, exporter, timeline };
 
 createRoot(document.getElementById('root')!).render(<App />);

@@ -116,6 +116,14 @@ export function seeked(t: number) {
   dirty = true;
 }
 
+let hoverTime: number | null = null;
+/** Show time `t` in the preview without moving the playhead (hover scrub); null goes back to the playhead. */
+export function previewAt(t: number | null) {
+  if (t === hoverTime) return;
+  hoverTime = t;
+  dirty = true;
+}
+
 /** The first video element under the playhead (for LUT thumbnails). */
 export function activeVideo(): HTMLVideoElement | null {
   const s = editor.get();
@@ -222,6 +230,8 @@ function tick(now: number) {
       else { t = dur; pause(); }
     }
     editor.set({ time: t });
+  } else if (hoverTime !== null) {
+    t = hoverTime;
   }
 
   sync(t);
