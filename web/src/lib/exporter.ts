@@ -55,7 +55,9 @@ export function audioClips(): unknown[] {
       return c.kind === 'video' && !!s.media.find((m) => m.name === c.media)?.hasAudio;
     })
     .map((c) => ({
-      media: c.media, in: c.in, out: c.out, start: c.start, dur: clipDur(c),
+      // Reversed clips: `in` is on the reversed copy's timeline (duration - source end).
+      media: c.media, in: c.reverse ? Math.max(0, (s.media.find((m) => m.name === c.media)?.duration ?? c.out) - c.out) : c.in,
+      start: c.start, dur: clipDur(c),
       volume: c.volume, fadeIn: c.fadeIn, fadeOut: c.fadeOut,
       speed: avgSpeed(c), reverse: c.reverse, preservePitch: c.preservePitch,
       volumeKeys: c.kf?.volume?.length ? c.kf.volume.map((k) => ({ t: k.t, v: k.v })) : undefined,
