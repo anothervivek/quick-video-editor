@@ -12,13 +12,17 @@ interface SliderProps {
   format?: (v: number) => string;
   /** The number shown when typing a value, and back (default: the value itself). */
   display?: [(v: number) => number, (n: number) => number];
+  /** Extra controls in the header, between the label and the value (e.g. a keyframe button). */
+  extra?: ReactNode;
+  /** Mark the value as keyframed (accent-colored header). */
+  keyed?: boolean;
 }
 
 /**
  * Minimal slider. Bipolar ranges fill from the center. Double-click resets;
  * click the number to type an exact value.
  */
-export function Slider({ label, value, onChange, min = -100, max = 100, step = 1, defaultValue = 0, format, display }: SliderProps) {
+export function Slider({ label, value, onChange, min = -100, max = 100, step = 1, defaultValue = 0, format, display, extra, keyed }: SliderProps) {
   const pct = ((value - min) / (max - min)) * 100;
   const origin = ((Math.min(Math.max(defaultValue, min), max) - min) / (max - min)) * 100;
   const changed = value !== defaultValue;
@@ -30,9 +34,10 @@ export function Slider({ label, value, onChange, min = -100, max = 100, step = 1
     setEditing(null);
   };
   return (
-    <div className={'slider' + (changed ? ' changed' : '')} onDoubleClick={(e) => { if (!(e.target as HTMLElement).closest('.slider-num, .slider-input')) onChange(defaultValue); }} title="Double-click to reset">
+    <div className={'slider' + (changed ? ' changed' : '') + (keyed ? ' keyed' : '')} onDoubleClick={(e) => { if (!(e.target as HTMLElement).closest('.slider-num, .slider-input, .slider-extra')) onChange(defaultValue); }} title="Double-click to reset">
       <div className="slider-head">
-        <span>{label}</span>
+        <span className="slider-label">{label}</span>
+        {extra && <span className="slider-extra">{extra}</span>}
         {editing === null ? (
           <button className="num slider-num" onClick={() => setEditing(String(Math.round(toShown(value) * 100) / 100))} title="Click to type a value">{format ? format(value) : Math.round(value)}</button>
         ) : (
@@ -60,8 +65,16 @@ export function Slider({ label, value, onChange, min = -100, max = 100, step = 1
   );
 }
 
-export function Section({ title, children, onReset, dirty, right, defaultOpen = true }: { title: string; children: ReactNode; onReset?: () => void; dirty?: boolean; right?: ReactNode; defaultOpen?: boolean }) {
-  const [open, setOpen] = useState(defaultOpen);
+const SECTION_KEY = 'qve.section.';
+
+/** Collapsible card. With an `id`, its open/closed state is remembered across clips and sessions. */
+export function Section({ title, children, onReset, dirty, right, id, defaultOpen = true }: { title: ReactNode; children: ReactNode; onReset?: () => void; dirty?: boolean; right?: ReactNode; id?: string; defaultOpen?: boolean }) {
+  const key = id ? SECTION_KEY + id : null;
+  const [open, setOpenState] = useState(() => {
+    const v = key ? localStorage.getItem(key) : null;
+    return v === null ? defaultOpen : v === '1';
+  });
+  const setOpen = (v: boolean) => { setOpenState(v); if (key) try { localStorage.setItem(key, v ? '1' : '0'); } catch { /* full */ } };
   return (
     <section className="section">
       <header>

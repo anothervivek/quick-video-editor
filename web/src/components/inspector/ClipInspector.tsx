@@ -1,0 +1,105 @@
+import { ReactNode, useState } from 'react';
+import { AudioLines, Gauge, Move, Orbit, Scissors, Shapes, SlidersHorizontal, Sparkles, Type } from 'lucide-react';
+import { useEditor } from '../../lib/editor';
+import { Clip, DEFAULT_ADJUST, clipDur, clipEnd } from '../../lib/project';
+import { fmtTime } from '../Controls';
+import { effectById } from '../../lib/effects';
+import { TextInspector } from './TextInspector';
+import { BasicTab } from './BasicTab';
+import { SpeedTab } from './SpeedTab';
+import { AnimationTab } from './AnimationTab';
+import { AdjustTab } from './AdjustTab';
+import { MaskTab } from './MaskTab';
+import { CutoutTab } from './CutoutTab';
+import { EffectsTab, EffectClipPanel } from './EffectsTab';
+import { AudioTab } from './AudioTab';
+import './inspector.css';
+
+export type SubTab = 'text' | 'basic' | 'speed' | 'animation' | 'adjust' | 'mask' | 'cutout' | 'effects' | 'audio';
+
+const SUBTABS: Record<SubTab, { label: string; icon: ReactNode }> = {
+  text: { label: 'Text', icon: <Type size={15} /> },
+  basic: { label: 'Basic', icon: <Move size={15} /> },
+  speed: { label: 'Speed', icon: <Gauge size={15} /> },
+  animation: { label: 'Animate', icon: <Orbit size={15} /> },
+  adjust: { label: 'Adjust', icon: <SlidersHorizontal size={15} /> },
+  mask: { label: 'Mask', icon: <Shapes size={15} /> },
+  cutout: { label: 'Cutout', icon: <Scissors size={15} /> },
+  effects: { label: 'Effects', icon: <Sparkles size={15} /> },
+  audio: { label: 'Audio', icon: <AudioLines size={15} /> },
+};
+
+/** Which sub-tabs a clip gets. */
+export function subTabsFor(c: Clip, hasAudio: boolean): SubTab[] {
+  switch (c.kind) {
+    case 'video': return ['basic', 'speed', 'animation', 'adjust', 'mask', 'cutout', 'effects', ...(hasAudio ? ['audio' as const] : [])];
+    case 'image': return ['basic', 'animation', 'adjust', 'mask', 'cutout', 'effects'];
+    case 'sticker': return ['basic', 'animation', 'effects'];
+    case 'text': return ['text', 'basic', 'animation', 'effects'];
+    case 'audio': return ['audio', 'speed'];
+    default: return [];
+  }
+}
+
+/** Does a sub-tab hold any change (shown as a dot)? */
+function changed(c: Clip, t: SubTab): boolean {
+  const kf = (pred: (p: string) => boolean) => Object.keys(c.kf ?? {}).some(pred);
+  switch (t) {
+    case 'basic': return c.x !== 0.5 || c.y !== 0.5 || c.scale !== 100 || c.rotation !== 0 || c.opacity !== 100 || c.flipH || c.flipV || c.blend !== 'normal'
+      || (c.crop && c.crop.l + c.crop.t + c.crop.r + c.crop.b > 0) || c.stabilize !== 'off' || kf((p) => !p.includes('.') && p !== 'volume');
+    case 'speed': return c.speed !== 1 || !!c.curve || c.reverse || c.freeze;
+    case 'animation': return !!(c.anim?.in || c.anim?.out || c.anim?.loop) || c.fadeIn > 0 || c.fadeOut > 0;
+    case 'adjust': return !!c.adjust && JSON.stringify(c.adjust) !== JSON.stringify(DEFAULT_ADJUST);
+    case 'mask': return !!c.mask && c.mask.shape !== 'none';
+    case 'cutout': return !!c.chroma?.on || c.removeBg;
+    case 'effects': return (c.effects?.length ?? 0) > 0;
+    case 'audio': return c.volume !== 100 || !!c.audio?.denoise || !!c.audio?.normalize || (c.audio?.voice ?? 'none') !== 'none' || kf((p) => p === 'volume');
+    default: return false;
+  }
+}
+
+const SUB_KEY = 'qve.inspector.sub.';
+const KIND_LABEL: Record<Clip['kind'], string> = { video: 'Video', image: 'Photo', text: 'Text', audio: 'Audio', sticker: 'Sticker', effect: 'Effect' };
+
+/** Everything about one selected clip, split into sub-tabs. */
+export function ClipInspector({ clip }: { clip: Clip }) {
+  const hasAudio = useEditor((s) => !!s.media.find((m) => m.name === clip.media)?.hasAudio);
+  const tabs = subTabsFor(clip, hasAudio);
+  const [pick, setPick] = useState<SubTab | null>(() => localStorage.getItem(SUB_KEY + clip.kind) as SubTab | null);
+  const sub: SubTab | undefined = pick && tabs.includes(pick) ? pick : tabs[0];
+  const choose = (t: SubTab) => { setPick(t); localStorage.setItem(SUB_KEY + clip.kind, t); };
+  const dur = clipDur(clip);
+  const title = clip.kind === 'text' ? clip.text?.content.split('\n')[0] || 'Text' : clip.kind === 'sticker' ? 'Sticker' : clip.kind === 'effect' ? effectById(clip.effect?.id ?? '')?.name ?? 'Effect' : clip.media;
+
+  return (
+    <>
+      <div className="layer-title">
+        <b>{title}</b>
+        <span className="dim small num">{KIND_LABEL[clip.kind]} · {fmtTime(clip.start)} → {fmtTime(clipEnd(clip))} · {dur.toFixed(2)} s</span>
+      </div>
+      {tabs.length > 1 && (
+        <nav className={'subtabs n' + Math.min(tabs.length, 5)}>
+          {tabs.map((t) => (
+            <button key={t} className={sub === t ? 'on' : ''} onClick={() => choose(t)} title={SUBTABS[t].label}>
+              {SUBTABS[t].icon}
+              <span>{SUBTABS[t].label}</span>
+              {changed(clip, t) && <i className="subtab-dot" />}
+            </button>
+          ))}
+        </nav>
+      )}
+      <div className="subtab-body" key={sub}>
+        {clip.kind === 'effect' && <EffectClipPanel clip={clip} />}
+        {sub === 'text' && clip.text && <TextInspector clip={clip} />}
+        {sub === 'basic' && <BasicTab clip={clip} />}
+        {sub === 'speed' && <SpeedTab clip={clip} hasAudio={hasAudio} />}
+        {sub === 'animation' && <AnimationTab clip={clip} />}
+        {sub === 'adjust' && <AdjustTab clip={clip} />}
+        {sub === 'mask' && <MaskTab clip={clip} />}
+        {sub === 'cutout' && <CutoutTab clip={clip} />}
+        {sub === 'effects' && <EffectsTab clip={clip} />}
+        {sub === 'audio' && <AudioTab clip={clip} />}
+      </div>
+    </>
+  );
+}

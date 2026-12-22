@@ -3,11 +3,14 @@ import { editor, useEditor, setParams, setProject, replaceParams, ColorSection }
 import { updateClip } from '../lib/actions';
 import { DEFAULT_PARAMS, GradeParams, Wheel, isDefault } from '../lib/grade';
 import { Pt, curveFn, isIdentityCurve, IDENTITY_CURVE } from '../lib/curves';
-import { ASPECT_PRESETS, Canvas, Clip, STAB_LEVELS, aspectOf, canvasFor, clipDur, clipEnd } from '../lib/project';
-import { stabOf, retryStab } from '../lib/stabilize';
-import { Slider, Section, Segmented, Switch, ColorField, fmtTime } from './Controls';
-import { TextInspector } from './inspector/TextInspector';
-import { Crop as CropIcon, RotateCw, RotateCcw, FlipH, FlipV, Fit, Reset } from './Icons';
+import { ASPECT_PRESETS, Canvas, Clip, aspectOf, canvasFor } from '../lib/project';
+import { Slider, Section, Segmented, Switch } from './Controls';
+import { ClipInspector } from './inspector/ClipInspector';
+import { TransitionPanel } from './inspector/TransitionPanel';
+import { MultiPanel } from './inspector/MultiPanel';
+import { BackgroundControls } from './inspector/Background';
+import { ScopeSwitch } from './inspector/AdjustTab';
+import { Reset } from './Icons';
 
 type Group = 'light' | 'color' | 'finish';
 
@@ -22,16 +25,17 @@ function useGroup<G extends Group>(group: G) {
 const KIND_LABEL: Record<Clip['kind'], string> = { video: 'Video', image: 'Photo', text: 'Text', audio: 'Audio', sticker: 'Sticker', effect: 'Effect' };
 
 /**
- * Right panel. The first tab follows the selection (the clip's settings, or
- * the project's when nothing is selected); the second is the color look,
- * which applies to the whole edit.
+ * Right panel. The first tab follows the selection (a transition, the clip's
+ * settings, several clips, or the project when nothing is selected); the
+ * second is the color look, which applies to the whole edit.
  */
 export function Inspector() {
   const tab = useEditor((s) => s.rightTab);
   const clip = useEditor((s) => (s.selection.length === 1 ? s.project.clips.find((c) => c.id === s.selection[0]) : undefined));
+  const trClip = useEditor((s) => (s.selectedTransition ? s.project.clips.find((c) => c.id === s.selectedTransition) : undefined));
   const count = useEditor((s) => s.selection.length);
   const lookChanged = useEditor((s) => !isDefault(s.params));
-  const first = clip ? KIND_LABEL[clip.kind] : count > 1 ? `${count} clips` : 'Project';
+  const first = trClip ? 'Transition' : clip ? KIND_LABEL[clip.kind] : count > 1 ? `${count} clips` : 'Project';
   return (
     <aside className="panel right">
       <nav className="tabs">
@@ -41,106 +45,20 @@ export function Inspector() {
         </button>
       </nav>
       <div className="panel-body">
-        {tab === 'color' ? <ColorTab clip={clip} /> : clip ? <ClipTab key={clip.id} clip={clip} /> : count > 1 ? (
-          <p className="hint">{count} clips selected. Select a single clip to edit it, or press Esc for the project settings.</p>
-        ) : <ProjectTab />}
+        {tab === 'color' ? <ColorTab clip={clip} /> : <FirstTab clip={clip} trClip={trClip} count={count} />}
       </div>
     </aside>
   );
 }
 
-// ---------------------------------------------------------------- clip
-
-function ClipTab({ clip }: { clip: Clip }) {
-  const hasAudio = useEditor((s) => !!s.media.find((m) => m.name === clip.media)?.hasAudio);
-  const set = (patch: Partial<Clip>) => updateClip(clip.id, patch);
-  const visual = clip.kind !== 'audio';
-  const sound = clip.kind === 'audio' || (clip.kind === 'video' && hasAudio);
-  const dur = clipDur(clip);
-  const transformDirty = clip.x !== 0.5 || clip.y !== 0.5 || clip.scale !== 100 || clip.rotation !== 0 || clip.opacity !== 100 || clip.flipH || clip.flipV;
-  return (
-    <>
-      <div className="layer-title">
-        <b>{clip.kind === 'text' ? clip.text?.content.split('\n')[0] || 'Text' : clip.media}</b>
-        <span className="dim small num">{fmtTime(clip.start)} → {fmtTime(clipEnd(clip))} · {dur.toFixed(2)} s</span>
-      </div>
-      {clip.kind === 'text' && clip.text && <TextInspector clip={clip} />}
-      {clip.kind === 'video' && <StabilizeSection clip={clip} />}
-      {visual && (
-        <Section title="Transform" dirty={transformDirty} onReset={() => set({ x: 0.5, y: 0.5, scale: 100, rotation: 0, opacity: 100, flipH: false, flipV: false })}>
-          <Slider label="Position X" value={Math.round(clip.x * 1000) / 10} min={-50} max={150} step={0.1} defaultValue={50} onChange={(v) => set({ x: v / 100 })} format={(v) => `${v.toFixed(1)}%`} />
-          <Slider label="Position Y" value={Math.round(clip.y * 1000) / 10} min={-50} max={150} step={0.1} defaultValue={50} onChange={(v) => set({ y: v / 100 })} format={(v) => `${v.toFixed(1)}%`} />
-          <Slider label="Scale" value={clip.scale} min={5} max={400} defaultValue={100} onChange={(v) => set({ scale: v })} format={(v) => `${Math.round(v)}%`} />
-          <Slider label="Rotation" value={clip.rotation} min={-180} max={180} defaultValue={0} onChange={(v) => set({ rotation: v })} format={(v) => `${Math.round(v)}°`} />
-          <Slider label="Opacity" value={clip.opacity} min={0} max={100} defaultValue={100} onChange={(v) => set({ opacity: v })} format={(v) => `${Math.round(v)}%`} />
-          <div className="tool-row">
-            {clip.kind !== 'text' && (
-              <>
-                <button className={'tool-btn' + (clip.fit === 'contain' ? ' on' : '')} onClick={() => set({ fit: 'contain', scale: 100, x: 0.5, y: 0.5 })} title="Fit the whole picture inside the canvas"><Fit /><span>Fit</span></button>
-                <button className={'tool-btn' + (clip.fit === 'cover' ? ' on' : '')} onClick={() => set({ fit: 'cover', scale: 100, x: 0.5, y: 0.5 })} title="Fill the canvas, cropping the edges"><CropIcon /><span>Fill</span></button>
-              </>
-            )}
-            <button className={'tool-btn' + (clip.flipH ? ' on' : '')} onClick={() => set({ flipH: !clip.flipH })} title="Flip horizontal"><FlipH /><span>Flip H</span></button>
-            <button className={'tool-btn' + (clip.flipV ? ' on' : '')} onClick={() => set({ flipV: !clip.flipV })} title="Flip vertical"><FlipV /><span>Flip V</span></button>
-            {clip.kind === 'text' && (
-              <>
-                <button className="tool-btn" onClick={() => set({ rotation: ((clip.rotation - 90 + 540) % 360) - 180 })} title="Rotate left"><RotateCcw /><span>Left</span></button>
-                <button className="tool-btn" onClick={() => set({ rotation: ((clip.rotation + 90 + 540) % 360) - 180 })} title="Rotate right"><RotateCw /><span>Right</span></button>
-              </>
-            )}
-          </div>
-        </Section>
-      )}
-      <Section title="Fade" dirty={clip.fadeIn > 0 || clip.fadeOut > 0} onReset={() => set({ fadeIn: 0, fadeOut: 0 })}>
-        <Slider label="Fade in" value={clip.fadeIn} min={0} max={Math.min(5, dur)} step={0.05} defaultValue={0} onChange={(v) => set({ fadeIn: v })} format={(v) => `${v.toFixed(2)} s`} />
-        <Slider label="Fade out" value={clip.fadeOut} min={0} max={Math.min(5, dur)} step={0.05} defaultValue={0} onChange={(v) => set({ fadeOut: v })} format={(v) => `${v.toFixed(2)} s`} />
-        <p className="hint">{visual ? 'Fades the picture to whatever is below it (the background on the bottom track)' : 'Fades the sound'}{sound && visual ? ' and the sound together.' : '.'}</p>
-      </Section>
-      {sound && (
-        <Section title="Audio" dirty={clip.volume !== 100} onReset={() => set({ volume: 100 })}>
-          <Slider label="Volume" value={clip.volume} min={0} max={200} defaultValue={100} onChange={(v) => set({ volume: v })} format={(v) => `${Math.round(v)}%`} />
-        </Section>
-      )}
-    </>
-  );
-}
-
-function StabilizeSection({ clip }: { clip: Clip }) {
-  const stab = useEditor((s) => s.stab);
-  const st = stabOf(clip, stab);
-  const on = clip.stabilize !== 'off';
-  const pct = Math.round((st?.progress ?? 0) * 100);
-  return (
-    <Section title="Stabilize" right={<Switch checked={on} onChange={(v) => updateClip(clip.id, { stabilize: v ? 'recommended' : 'off' })} label="Stabilize" />}>
-      {!on && <p className="hint">Smooths out shaky handheld footage. The picture is zoomed in slightly to hide the moving edges.</p>}
-      {on && (
-        <>
-          <div className="stab-levels">
-            {STAB_LEVELS.map((l) => (
-              <button key={l.value} className={clip.stabilize === l.value ? 'on' : ''} onClick={() => updateClip(clip.id, { stabilize: l.value })} title={l.hint}>
-                <b>{l.label}</b>
-                <span>{l.hint}</span>
-              </button>
-            ))}
-          </div>
-          {st?.state === 'running' && (
-            <div className="stab-status">
-              <div className="row space"><span>{st.phase === 'render' ? 'Rendering the steady version…' : 'Analyzing camera shake…'}</span><span className="num">{pct}%</span></div>
-              <div className="bar"><div style={{ width: `${pct}%` }} /></div>
-              <span className="dim small">The player shows the original until it's done. You can keep editing.</span>
-            </div>
-          )}
-          {st?.state === 'done' && <div className="stab-status ok">✓ Stabilized. The player and the export use the steady version.</div>}
-          {st?.state === 'error' && (
-            <div className="stab-status">
-              <p className="error">{st.error || 'Stabilization failed'}</p>
-              <button className="btn sm" onClick={() => retryStab(clip)}>Try again</button>
-            </div>
-          )}
-        </>
-      )}
-    </Section>
-  );
+function FirstTab({ clip, trClip, count }: { clip?: Clip; trClip?: Clip; count: number }) {
+  const project = useEditor((s) => s.project);
+  const time = useEditor((s) => s.time);
+  const selection = useEditor((s) => s.selection);
+  if (trClip) return <TransitionPanel key={'tr' + trClip.id} clip={trClip} project={project} />;
+  if (clip) return <ClipInspector key={clip.id} clip={clip} />;
+  if (count > 1) return <MultiPanel clips={project.clips.filter((c) => selection.includes(c.id))} time={time} />;
+  return <ProjectTab />;
 }
 
 // ---------------------------------------------------------------- color
@@ -158,6 +76,7 @@ function ColorTab({ clip }: { clip?: Clip }) {
   const gradable = clip && (clip.kind === 'video' || clip.kind === 'image');
   return (
     <>
+      {gradable && <ScopeSwitch scope="edit" />}
       <div className="row space">
         <span className="hint">One look for the whole edit.</span>
         <button className="btn ghost sm" onClick={() => replaceParams(DEFAULT_PARAMS)} disabled={isDefault(params)} title="Reset every color setting"><Reset width={12} height={12} /> Reset all</button>
@@ -218,7 +137,7 @@ function AdjustTab() {
   const L = light.values, C = color.values;
   return (
     <>
-      <Section title="Light" dirty={light.dirty} onReset={light.reset}>
+      <Section id="look-light" title="Light" dirty={light.dirty} onReset={light.reset}>
         <Slider label="Exposure" value={L.exposure} onChange={light.set('exposure')} format={(v) => (v / 50).toFixed(2) + ' EV'} display={[(v) => v / 50, (n) => n * 50]} />
         <Slider label="Brightness" value={L.brightness} onChange={light.set('brightness')} />
         <Slider label="Contrast" value={L.contrast} onChange={light.set('contrast')} />
@@ -227,7 +146,7 @@ function AdjustTab() {
         <Slider label="Whites" value={L.whites} onChange={light.set('whites')} />
         <Slider label="Blacks" value={L.blacks} onChange={light.set('blacks')} />
       </Section>
-      <Section title="Color" dirty={color.dirty} onReset={color.reset}>
+      <Section id="look-color" title="Color" dirty={color.dirty} onReset={color.reset}>
         <Slider label="Temperature" value={C.temperature} onChange={color.set('temperature')} />
         <Slider label="Tint" value={C.tint} onChange={color.set('tint')} />
         <Slider label="Hue" value={C.hue} min={-180} max={180} onChange={color.set('hue')} format={(v) => `${Math.round(v)}°`} />
@@ -242,7 +161,7 @@ function EffectsTab() {
   const fx = useGroup('finish');
   const F = fx.values;
   return (
-    <Section title="Effects" dirty={fx.dirty} onReset={fx.reset}>
+    <Section id="look-finish" title="Effects" dirty={fx.dirty} onReset={fx.reset}>
       <Slider label="Fade" value={F.fade} min={0} max={100} onChange={fx.set('fade')} />
       <Slider label="Vignette" value={F.vignette} min={0} max={100} onChange={fx.set('vignette')} />
       <Slider label="Vignette size" value={F.vignetteSize} min={0} max={100} defaultValue={50} onChange={fx.set('vignetteSize')} />
@@ -269,7 +188,7 @@ export function ProjectTab() {
   const setShort = (n: number) => set(canvasFor(aspect ?? `${canvas.w}:${canvas.h}`, n));
   return (
     <>
-      <Section title="Canvas size">
+      <Section id="project-size" title="Canvas size">
         <div className="aspect-grid">
           {ASPECT_PRESETS.map((a) => (
             <button key={a.value} className={'aspect-btn' + (aspect === a.value ? ' on' : '')} onClick={() => setAspect(a.value)} title={a.hint}>
@@ -288,12 +207,12 @@ export function ProjectTab() {
         </div>
         <p className="summary">{canvas.w}×{canvas.h}{canvas.auto ? ' · following the first clip' : ''}</p>
       </Section>
-      <Section title="Frame rate">
+      <Section id="project-fps" title="Frame rate">
         <Segmented value={FPS.includes(canvas.fps) ? canvas.fps : 0} onChange={(fps) => set({ fps })} options={FPS.map((f) => ({ value: f, label: String(f) }))} />
         {!FPS.includes(canvas.fps) && <p className="summary">{canvas.fps} fps</p>}
       </Section>
-      <Section title="Background">
-        <ColorField label="Shows wherever no layer covers the canvas" value={canvas.background} onChange={(background) => set({ background })} />
+      <Section id="project-bg" title="Background">
+        <BackgroundControls />
       </Section>
     </>
   );
@@ -317,6 +236,7 @@ function CurvesTab() {
   const setCurve = (pts: Pt[]) => setParams((p) => ({ ...p, curves: { ...p.curves, [ch]: pts } }));
   return (
     <Section
+      id="look-curves"
       title="Curves"
       dirty={dirty}
       onReset={() => setParams((p) => ({ ...p, curves: DEFAULT_PARAMS.curves }))}
@@ -422,7 +342,7 @@ function WheelsTab() {
   const dirty = JSON.stringify(wheels) !== JSON.stringify(DEFAULT_PARAMS.wheels);
   const set = (k: WheelKey) => (w: Wheel) => setParams((p) => ({ ...p, wheels: { ...p.wheels, [k]: w } }));
   return (
-    <Section title="Color wheels" dirty={dirty} onReset={() => setParams((p) => ({ ...p, wheels: DEFAULT_PARAMS.wheels }))}>
+    <Section id="look-wheels" title="Color wheels" dirty={dirty} onReset={() => setParams((p) => ({ ...p, wheels: DEFAULT_PARAMS.wheels }))}>
       <div className="wheels">
         <ColorWheel label="Shadows" value={wheels.shadows} onChange={set('shadows')} />
         <ColorWheel label="Midtones" value={wheels.midtones} onChange={set('midtones')} />
