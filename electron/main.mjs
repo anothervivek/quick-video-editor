@@ -2,7 +2,7 @@
 // in a native window. Media, LUTs, presets and exports live in
 // ~/Documents/Quick Video Editor so they're easy to find in Finder.
 
-import { app, BrowserWindow, Menu, dialog, shell } from 'electron';
+import { app, BrowserWindow, Menu, dialog, shell, session, systemPreferences } from 'electron';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -102,6 +102,21 @@ function createWindow() {
   }
 }
 
+/**
+ * Voiceover recording: ask macOS for the microphone the first time the editor
+ * wants it. Other permissions keep Electron's default (granted).
+ */
+function allowMicrophone() {
+  session.defaultSession.setPermissionRequestHandler((wc, permission, callback, details) => {
+    if (permission !== 'media') return callback(true);
+    const ours = serverUrl && String(details?.requestingUrl || '').startsWith(serverUrl);
+    const types = details?.mediaTypes || [];
+    if (!ours || types.includes('video')) return callback(false);
+    if (process.platform !== 'darwin') return callback(true);
+    systemPreferences.askForMediaAccess('microphone').then((ok) => callback(ok), () => callback(false));
+  });
+}
+
 app.whenReady().then(async () => {
   try {
     const { startServer } = await import('../server/index.js');
@@ -119,6 +134,7 @@ app.whenReady().then(async () => {
     app.quit();
     return;
   }
+  allowMicrophone();
   buildMenu();
   createWindow();
   app.on('activate', () => { if (!win) createWindow(); });

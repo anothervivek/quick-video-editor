@@ -16,6 +16,8 @@ import {
   Film, TextIcon, Music, Gap, Stabilize,
 } from './Icons';
 import { stabOf } from '../lib/stabilize';
+import { addSticker, addEffectClip, STICKER_DURATION, EFFECT_DURATION } from '../lib/timeline-actions';
+import { applyTransitionNear } from '../lib/library-actions';
 
 const STRIP_FRAMES = 30; // matches server/media.js
 const HEAD = 176;
@@ -26,7 +28,13 @@ const MAX_PPS = 600;
 const SNAP_PX = 8;
 
 /** What is being dragged in from the left panel (dataTransfer can't be read during dragover). */
-export const dnd: { item: { type: 'media'; media: MediaItem } | { type: 'text'; preset: string } | null } = { item: null };
+export type DragItem =
+  | { type: 'media'; media: MediaItem }
+  | { type: 'text'; preset: string }
+  | { type: 'sticker'; id: string }
+  | { type: 'effect'; id: string }
+  | { type: 'transition'; id: string };
+export const dnd: { item: DragItem | null } = { item: null };
 
 let currentPps = 50;
 let applyZoom: ((pps: number, anchorClientX?: number) => void) | null = null;
@@ -289,6 +297,9 @@ export function Timeline() {
     const it = dnd.item;
     if (!it) return null;
     if (it.type === 'text') return { kind: 'text', dur: TEXT_DURATION };
+    if (it.type === 'sticker') return { kind: 'sticker', dur: STICKER_DURATION };
+    if (it.type === 'effect') return { kind: 'effect', dur: EFFECT_DURATION };
+    if (it.type === 'transition') return { kind: 'video', dur: 0 };
     const kind: ClipKind = it.media.kind === 'audio' ? 'audio' : it.media.kind === 'image' ? 'image' : 'video';
     return { kind, dur: kind === 'image' ? IMAGE_DURATION : it.media.duration };
   };
@@ -302,6 +313,7 @@ export function Timeline() {
     let start = Math.max(0, timeAt(e.clientX));
     const sn = snapTo(start, snapPoints(s.project, new Set(), s.time));
     if (sn !== null) start = sn;
+    if (dnd.item?.type === 'transition') { setGhost(null); setDropNew(false); return; }
     if (row === 'new') { setGhost(null); setDropNew(true); return; }
     setDropNew(false);
     const tr = s.project.tracks.find((t) => t.id === row);
@@ -323,6 +335,9 @@ export function Timeline() {
     const tr = s.project.tracks.find((t) => t.id === row);
     const track = row === 'new' ? 'new' : tr && trackAccepts(tr, info.kind) ? row : null;
     if (it.type === 'text') addText(it.preset, { track, start });
+    else if (it.type === 'sticker') addSticker(it.id, { track, start });
+    else if (it.type === 'effect') addEffectClip(it.id, { track, start });
+    else if (it.type === 'transition') applyTransitionNear(it.id, row === 'new' ? null : row, Math.max(0, timeAt(e.clientX)));
     else addMedia(it.media, { track, start });
     dnd.item = null;
   };
