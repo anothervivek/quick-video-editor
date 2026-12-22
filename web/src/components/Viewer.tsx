@@ -11,7 +11,12 @@ import { GuideOverlay } from './viewer/Overlays';
 import { Transport } from './viewer/Transport';
 import { useViewerKeys } from './viewer/keys';
 import { useView, view } from './viewer/viewState';
+import { renderFrame, saveFrame } from './viewer/snapshot';
+import { startCrop } from './viewer/CropOverlay';
 import './viewer/Viewer.css';
+
+// Player handles for automated checks (Electron snapshot runs) and the console.
+(window as unknown as { __qveViewer: unknown }).__qveViewer = { view, saveFrame, renderFrame, startCrop };
 
 export function Viewer() {
   const params = useEditor((s) => s.params);
