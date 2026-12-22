@@ -1,15 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { editor, useEditor, getLut, toast } from '../lib/editor';
 import { api, ExportJob } from '../lib/api';
 import { bakeGrade } from '../lib/grade';
 import { ImageLayout, lutToCube, lutToImage } from '../lib/lut';
 import { projectDuration } from '../lib/project';
-import { buildExport, outputSize } from '../lib/exporter';
+import { ExportRun, OutputOptions, outputSize, runExport } from '../lib/exporter';
 import { pendingStab } from '../lib/stabilize';
+import { pendingReverse } from '../lib/reverse';
 import { Segmented, fmtTime } from './Controls';
 import { Close } from './Icons';
 
-type Kind = 'video' | 'lut';
+type Kind = 'video' | 'audio' | 'lut';
+type VFormat = 'h264' | 'hevc' | 'prores' | 'gif';
 type LutFormat = 'cube33' | 'cube65' | 'strip16' | 'strip32' | 'grid64';
 
 const LUT_FORMATS: Record<LutFormat, { label: string; size: number; layout?: ImageLayout; desc: string }> = {
@@ -24,7 +26,8 @@ export function ExportModal() {
   const project = useEditor((s) => s.project);
   const media = useEditor((s) => s.media);
   const stab = useEditor((s) => s.stab);
-  const waiting = pendingStab(project.clips, stab);
+  const rev = useEditor((s) => s.rev);
+  const waiting = [...pendingStab(project.clips, stab), ...pendingReverse(project.clips, rev)];
   const stabPct = waiting.length ? Math.round((waiting.reduce((a, c) => a + (stab[`${c.media}|${c.stabilize}`]?.progress ?? 0), 0) / waiting.length) * 100) : 100;
   const duration = projectDuration(project);
   const hasEdit = duration > 0;
@@ -32,10 +35,14 @@ export function ExportModal() {
   const hasAudio = project.clips.some((c) => c.kind === 'audio' || (c.kind === 'video' && media.find((m) => m.name === c.media)?.hasAudio));
   const [kind, setKind] = useState<Kind>(hasEdit ? 'video' : 'lut');
   const [name, setName] = useState(hasEdit ? (firstName ? firstName.replace(/\.[^.]+$/, '') + ' edit' : 'My Edit') : 'My Grade');
-  const [format, setFormat] = useState<'h264' | 'hevc' | 'prores'>('h264');
+  const [format, setFormat] = useState<VFormat>('h264');
+  const [audioFormat, setAudioFormat] = useState<'mp3' | 'wav'>('mp3');
   const [resolution, setResolution] = useState<'source' | number>('source');
-  const [quality, setQuality] = useState<'high' | 'standard'>('high');
+  const [bitrate, setBitrate] = useState<'low' | 'recommended' | 'high'>('recommended');
+  const [fps, setFps] = useState<number>(0); // 0 = project
   const [audio, setAudio] = useState(true);
+  const [progress, setProgress] = useState<{ p: number; label: string }>({ p: 0, label: '' });
+  const run = useRef<ExportRun | null>(null);
   const [lutFormat, setLutFormat] = useState<LutFormat>('cube33');
   const [job, setJob] = useState<ExportJob | null>(null);
   const [savedLut, setSavedLut] = useState<string | null>(null);
@@ -52,25 +59,26 @@ export function ExportModal() {
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  // Poll the running job.
-  useEffect(() => {
-    if (job?.status !== 'running') return;
-    const t = setInterval(() => api.job(job.id).then(setJob).catch(() => {}), 400);
-    return () => clearInterval(t);
-  }, [job?.id, job?.status]);
-
-  const startVideo = async () => {
+  const start = async (opts: OutputOptions) => {
     if (!hasEdit) return;
     setBusy(true);
+    setProgress({ p: 0, label: 'Starting' });
     try {
-      const body = await buildExport({ name, format, resolution, quality, mute: !audio });
-      setJob(await api.startExport(body));
+      const r = await runExport(opts, (p, label) => setProgress({ p, label }));
+      run.current = r;
+      setJob(r.job);
+      const final = await r.done;
+      setJob(final);
     } catch (err) {
+      setJob((j) => (j ? { ...j, status: 'error', error: (err as Error).message } : j));
       toast((err as Error).message);
     } finally {
+      run.current = null;
       setBusy(false);
     }
   };
+  const startVideo = () => start({ name, format, resolution, quality: bitrate === 'low' ? 'standard' : 'high', bitrate, fps: fps || undefined, mute: !audio });
+  const startAudio = () => start({ name, format: audioFormat, resolution: 'source', quality: 'high', mute: false });
 
   const saveLut = async () => {
     setBusy(true);
@@ -104,7 +112,7 @@ export function ExportModal() {
     <div className="modal-backdrop" onPointerDown={(e) => e.target === e.currentTarget && close()}>
       <div className="modal">
         <header>
-          <Segmented value={kind} onChange={(k) => { setKind(k); setSavedLut(null); }} options={[{ value: 'video', label: 'Video' }, { value: 'lut', label: 'LUT' }]} />
+          <Segmented value={kind} onChange={(k) => { setKind(k); setSavedLut(null); }} options={[{ value: 'video', label: 'Video' }, { value: 'audio', label: 'Audio only' }, { value: 'lut', label: 'LUT' }]} />
           <button className="icon-btn" onClick={close} disabled={running}><Close /></button>
         </header>
 
@@ -113,20 +121,37 @@ export function ExportModal() {
           <input className="text-input" value={name} onChange={(e) => setName(e.target.value)} disabled={running} />
         </label>
 
-        {kind === 'video' && !hasEdit && <p className="hint">Add clips to the timeline first.</p>}
+        {kind !== 'lut' && !hasEdit && <p className="hint">Add clips to the timeline first.</p>}
+
+        {kind === 'audio' && hasEdit && !job && (
+          <>
+            <div className="field"><span>Format</span>
+              <Segmented value={audioFormat} onChange={setAudioFormat} options={[{ value: 'mp3', label: 'MP3' }, { value: 'wav', label: 'WAV' }]} />
+            </div>
+            <p className="summary">{fmtTime(duration, project.canvas.fps)} · every audible clip mixed, with its volume, fades, speed and effects</p>
+            <button className="btn primary full lg" onClick={startAudio} disabled={busy || !hasAudio}>{hasAudio ? 'Export audio' : 'No audio in this edit'}</button>
+          </>
+        )}
 
         {kind === 'video' && hasEdit && !job && (
           <>
             <div className="field"><span>Format</span>
-              <Segmented value={format} onChange={setFormat} options={[{ value: 'h264', label: 'MP4 · H.264' }, { value: 'hevc', label: 'MP4 · HEVC' }, { value: 'prores', label: 'MOV · ProRes' }]} />
+              <Segmented value={format} onChange={setFormat} options={[{ value: 'h264', label: 'MP4 · H.264' }, { value: 'hevc', label: 'MP4 · HEVC' }, { value: 'prores', label: 'MOV · ProRes' }, { value: 'gif', label: 'GIF' }]} />
             </div>
             <div className="field"><span>Resolution</span>
-              <Segmented value={resolution} onChange={setResolution} options={[{ value: 'source', label: 'Source' }, { value: 2160, label: '4K' }, { value: 1080, label: '1080p' }, { value: 720, label: '720p' }]} />
+              <Segmented value={resolution} onChange={setResolution} options={format === 'gif'
+                ? [{ value: 720, label: '720p' }, { value: 480, label: '480p' }, { value: 360, label: '360p' }]
+                : [{ value: 'source', label: 'Project' }, { value: 2160, label: '4K' }, { value: 1440, label: '2K' }, { value: 1080, label: '1080p' }, { value: 720, label: '720p' }, { value: 480, label: '480p' }]} />
             </div>
-            <div className="field"><span>Quality</span>
-              <Segmented value={quality} onChange={setQuality} options={[{ value: 'high', label: 'High' }, { value: 'standard', label: 'Standard' }]} />
+            <div className="field"><span>Frame rate</span>
+              <Segmented value={fps} onChange={setFps} options={[{ value: 0, label: `Project (${project.canvas.fps})` }, ...[24, 25, 30, 50, 60].filter((f) => f !== project.canvas.fps && (format !== 'gif' || f <= 30)).map((f) => ({ value: f, label: String(f) }))]} />
             </div>
-            {hasAudio && (
+            {format !== 'gif' && format !== 'prores' && (
+              <div className="field"><span>Bit rate</span>
+                <Segmented value={bitrate} onChange={setBitrate} options={[{ value: 'low', label: 'Smaller file' }, { value: 'recommended', label: 'Recommended' }, { value: 'high', label: 'Best quality' }]} />
+              </div>
+            )}
+            {hasAudio && format !== 'gif' && (
               <div className="field"><span>Audio</span>
                 <Segmented value={audio ? 'on' : 'off'} onChange={(v) => setAudio(v === 'on')} options={[{ value: 'on', label: 'Keep' }, { value: 'off', label: 'Remove' }]} />
               </div>
@@ -142,16 +167,16 @@ export function ExportModal() {
           </>
         )}
 
-        {kind === 'video' && job && (
+        {kind !== 'lut' && job && (
           <div className="progress-block">
-            <div className="bar big"><div style={{ width: `${Math.round(job.progress * 100)}%` }} /></div>
+            <div className="bar big"><div style={{ width: `${Math.round((job.status === 'done' ? 1 : progress.p) * 100)}%` }} /></div>
             <div className="row space">
-              <span>{job.status === 'running' ? `Exporting… ${Math.round(job.progress * 100)}%` : job.status === 'done' ? 'Done' : job.status === 'canceled' ? 'Canceled' : 'Failed'}</span>
+              <span>{job.status === 'running' ? `${progress.label || 'Exporting'}… ${Math.round(progress.p * 100)}%` : job.status === 'done' ? 'Done' : job.status === 'canceled' ? 'Canceled' : 'Failed'}</span>
               <span className="dim">{job.fileName}</span>
             </div>
             {job.error && <pre className="error">{job.error}</pre>}
             <div className="row end">
-              {running && <button className="btn ghost" onClick={() => api.cancel(job.id).then(setJob)}>Cancel</button>}
+              {running && <button className="btn ghost" onClick={() => run.current?.cancel()}>Cancel</button>}
               {job.status === 'done' && <button className="btn ghost" onClick={() => api.reveal('exports', job.fileName)}>Show in Finder</button>}
               {!running && <button className="btn primary" onClick={() => setJob(null)}>{job.status === 'done' ? 'Export again' : 'Back'}</button>}
             </div>
