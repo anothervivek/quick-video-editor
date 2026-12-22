@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { editor, useEditor, undo, redo, refreshMedia, refreshLuts, refreshPresets, restoreSession, saveSession } from './lib/editor';
 import {
-  togglePlay, stepFrames, seek, importFiles, splitAtPlayhead, deleteClips, duplicateClips, trimToPlayhead, select,
+  togglePlay, stepFrames, seek, importFiles, splitAtPlayhead, duplicateClips, trimToPlayhead,
 } from './lib/actions';
+import {
+  addMarker, copyClips, cutClips, jumpCut, nudge, pasteClips, removeClips, removeTransition, selectAll, splitAll,
+} from './lib/timeline-actions';
 import { projectDuration } from './lib/project';
 import { LeftPanel, Rail } from './components/LeftPanel';
 import { Viewer } from './components/Viewer';
 import { Inspector } from './components/Inspector';
-import { Timeline, zoomTimeline } from './components/Timeline';
+import { Timeline, zoomTimeline, zoomFit } from './components/Timeline';
 import { ExportModal } from './components/ExportModal';
 import { ShortcutsSheet } from './components/Shortcuts';
 import { fmtTime } from './components/Controls';
@@ -33,7 +36,7 @@ export function App() {
       importMedia: () => importInput.current?.click(),
       openExport: () => editor.set({ exportOpen: true }),
       undo, redo,
-      selectAll: () => select(editor.get().project.clips.map((c) => c.id)),
+      selectAll,
     };
   }, []);
 
@@ -65,47 +68,86 @@ export function App() {
 
   // Keyboard shortcuts.
   useEffect(() => {
+    // Copy / cut / paste arrive as keys in a browser and as clipboard events from the
+    // desktop app's Edit menu; whichever comes first wins.
+    let clipAt = 0;
+    const clipKey = (fn: () => void) => { clipAt = performance.now(); fn(); };
+    const typing = (el: EventTarget | null) => {
+      const t = el as HTMLElement | null;
+      if (!t?.tagName) return false;
+      return (t.tagName === 'INPUT' && (t as HTMLInputElement).type !== 'range' && (t as HTMLInputElement).type !== 'checkbox') || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable;
+    };
     const down = (e: KeyboardEvent) => {
-      const el = e.target as HTMLElement;
-      if ((el.tagName === 'INPUT' && (el as HTMLInputElement).type !== 'range' && (el as HTMLInputElement).type !== 'checkbox') || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return;
+      if (typing(e.target)) return;
       if (editor.get().exportOpen || editor.get().helpOpen) return;
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
       if (mod && key === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
       if (mod && key === 'e') { e.preventDefault(); editor.set({ exportOpen: true }); return; }
-      if (mod && key === 'd') { e.preventDefault(); duplicateClips(); return; }
-      if (mod && key === 'b') { e.preventDefault(); splitAtPlayhead(); return; }
+      if (mod && key === 'd') { e.preventDefault(); e.shiftKey ? removeClips(undefined, true) : duplicateClips(); return; }
+      if (mod && key === 'b') { e.preventDefault(); e.shiftKey ? splitAll() : splitAtPlayhead(); return; }
       if (mod && key === 'i') { e.preventDefault(); importInput.current?.click(); return; }
-      if (mod && key === 'a') { e.preventDefault(); select(editor.get().project.clips.map((c) => c.id)); return; }
+      if (mod && key === 'a') { e.preventDefault(); selectAll(); return; }
+      if (mod && key === 'c' && !window.getSelection()?.toString()) { e.preventDefault(); clipKey(() => copyClips()); return; }
+      if (mod && key === 'x' && !window.getSelection()?.toString()) { e.preventDefault(); clipKey(cutClips); return; }
+      if (mod && key === 'v') { e.preventDefault(); clipKey(() => pasteClips()); return; }
       if (mod && (key === '=' || key === '+')) { e.preventDefault(); zoomTimeline(1.5); return; }
       if (mod && key === '-') { e.preventDefault(); zoomTimeline(1 / 1.5); return; }
       if (mod) return;
+      if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); nudge(e.key === 'ArrowLeft' ? -1 : 1); return; }
       switch (e.key) {
         case ' ': e.preventDefault(); togglePlay(); break;
         case 'ArrowLeft': e.preventDefault(); e.shiftKey ? seek(editor.get().time - 1) : stepFrames(-1); break;
         case 'ArrowRight': e.preventDefault(); e.shiftKey ? seek(editor.get().time + 1) : stepFrames(1); break;
+        case 'ArrowUp': e.preventDefault(); jumpCut(-1); break;
+        case 'ArrowDown': e.preventDefault(); jumpCut(1); break;
         case 'Home': e.preventDefault(); seek(0); break;
         case 'End': e.preventDefault(); seek(projectDuration(editor.get().project)); break;
-        case 'Backspace': case 'Delete': e.preventDefault(); deleteClips(); break;
-        case 'Escape': editor.set({ selection: [] }); break;
+        case 'Backspace': case 'Delete': {
+          e.preventDefault();
+          const tr = editor.get().selectedTransition;
+          if (tr && !editor.get().selection.length) removeTransition(tr);
+          else removeClips();
+          break;
+        }
+        case 'Escape': editor.set({ selection: [], selectedTransition: null }); break;
         case 's': case 'S': splitAtPlayhead(); break;
         case 'q': case 'Q': trimToPlayhead('start'); break;
         case 'w': case 'W': trimToPlayhead('end'); break;
         case 'n': case 'N': editor.set((s) => ({ snapping: !s.snapping })); break;
         case 'l': case 'L': editor.set((s) => ({ loop: !s.loop })); break;
-        case 'm': case 'M': editor.set((s) => ({ previewMuted: !s.previewMuted })); break;
+        case 'm': case 'M': if (e.shiftKey) editor.set((s) => ({ previewMuted: !s.previewMuted })); else addMarker(); break;
+        case 'z': case 'Z': if (e.shiftKey) zoomFit(); break;
         case 'c': case 'C': editor.set((s) => ({ split: s.split === null ? 0.5 : null })); break;
         case '=': case '+': zoomTimeline(1.5); break;
         case '-': zoomTimeline(1 / 1.5); break;
-        case '0': editor.set({ pps: null }); break;
+        case '0': zoomFit(); break;
         case '\\': editor.set({ bypass: true }); break;
         case '?': editor.set({ helpOpen: true }); break;
       }
     };
     const up = (e: KeyboardEvent) => { if (e.key === '\\') editor.set({ bypass: false }); };
+    const clip = (fn: () => void) => (e: ClipboardEvent) => {
+      if (typing(e.target) || window.getSelection()?.toString() || editor.get().exportOpen) return;
+      if (performance.now() - clipAt < 300) return;
+      e.preventDefault();
+      fn();
+    };
+    const onCopy = clip(() => copyClips());
+    const onCut = clip(cutClips);
+    const onPaste = clip(() => pasteClips());
     window.addEventListener('keydown', down);
     window.addEventListener('keyup', up);
-    return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); };
+    document.addEventListener('copy', onCopy);
+    document.addEventListener('cut', onCut);
+    document.addEventListener('paste', onPaste);
+    return () => {
+      window.removeEventListener('keydown', down);
+      window.removeEventListener('keyup', up);
+      document.removeEventListener('copy', onCopy);
+      document.removeEventListener('cut', onCut);
+      document.removeEventListener('paste', onPaste);
+    };
   }, []);
 
   // Drop files anywhere. Count enter/leave pairs so the overlay doesn't flicker

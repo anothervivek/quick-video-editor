@@ -1,32 +1,43 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { editor, useEditor, pushHistory, dropHistory, updateProject, setProject } from '../lib/editor';
-import {
-  seek, select, splitAtPlayhead, deleteClips, duplicateClips, addMedia, addText, updateTrack, updateClip,
-  deleteTrack, moveTrack, closeGaps, IMAGE_DURATION, TEXT_DURATION,
-} from '../lib/actions';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { editor, useEditor, pushHistory, dropHistory, updateProject } from '../lib/editor';
+import { seek, select, addMedia, addText, IMAGE_DURATION, TEXT_DURATION } from '../lib/actions';
 import * as engine from '../lib/engine';
-import { api, MediaItem } from '../lib/api';
+import { MediaItem } from '../lib/api';
 import {
-  Clip, Project, Track, ClipKind, clipDur, clipEnd, clipsOn, collides, freeStart, hasSource, insertTrack,
-  newTrack, projectDuration, trackAccepts, trackFor,
+  Clip, Project, Track, ClipKind, clipDur, clipEnd, collides, freeStart, insertTrack, newTrack, prevAdjacent, projectDuration,
+  trackAccepts, trackFor,
 } from '../lib/project';
-import { fmtTime } from './Controls';
 import {
-  Scissors, Copy, Trash, Magnet, Ripple, Eye, EyeOff, Volume, Mute, ChevUp, ChevDown, ZoomIn, ZoomOut, Fit,
-  Film, TextIcon, Music, Gap, Stabilize,
-} from './Icons';
-import { stabOf } from '../lib/stabilize';
+  EFFECT_DURATION, STICKER_DURATION, addEffectClip, addSticker, applyLinkage, clampTransitions, cutsOn, mainTrack, rippleTrim,
+  setTransition, trimClip, trimRange,
+} from '../lib/timeline-actions';
+import { fmtTime } from './Controls';
+import { ClipBlock, ClipHandlers } from './timeline/ClipBlock';
+import { TrackHead } from './timeline/TrackHead';
+import { Toolbar } from './timeline/Toolbar';
+import { CutLayer, TransitionPicker } from './timeline/Transitions';
+import { MarkerEditor, MarkerFlags, MarkerLines } from './timeline/Markers';
+import { ContextMenu, MenuState } from './timeline/ContextMenu';
+import { Anchor } from './timeline/Popover';
+import './timeline/Timeline.css';
 
-const STRIP_FRAMES = 30; // matches server/media.js
 const HEAD = 176;
-const TRACK_H: Record<Track['type'], number> = { media: 58, text: 34, audio: 46, effect: 30 };
+const TRACK_H: Record<Track['type'], number> = { media: 58, text: 34, audio: 46, effect: 32 };
 const NEW_ROW_H = 40;
 const MIN_PPS = 2;
 const MAX_PPS = 600;
 const SNAP_PX = 8;
+const CUT_PX = 36; // how close to a cut a dragged transition lands on it
+const HOVER_KEY = 'qve.timeline.hoverPreview';
 
 /** What is being dragged in from the left panel (dataTransfer can't be read during dragover). */
-export const dnd: { item: { type: 'media'; media: MediaItem } | { type: 'text'; preset: string } | null } = { item: null };
+export type DndItem =
+  | { type: 'media'; media: MediaItem }
+  | { type: 'text'; preset: string }
+  | { type: 'transition'; id: string }
+  | { type: 'sticker'; id: string }
+  | { type: 'effect'; id: string };
+export const dnd: { item: DndItem | null } = { item: null };
 
 let currentPps = 50;
 let applyZoom: ((pps: number, anchorClientX?: number) => void) | null = null;
@@ -34,28 +45,79 @@ let applyZoom: ((pps: number, anchorClientX?: number) => void) | null = null;
 export function zoomTimeline(factor: number) {
   applyZoom?.(currentPps * factor);
 }
+/** Fit the whole edit in view. */
+export function zoomFit() {
+  editor.set({ pps: null });
+}
 
 const clampPps = (v: number) => Math.min(MAX_PPS, Math.max(MIN_PPS, v));
 
+/**
+ * In "fit" zoom the scale follows the edit's length, which changes while a
+ * clip is dragged. Hold the current scale for the gesture, then fit again.
+ */
+function holdZoom(): () => void {
+  if (editor.get().pps !== null) return () => {};
+  editor.set({ pps: currentPps });
+  return () => editor.set({ pps: null });
+}
+
 interface Ghost { track: string; start: number; dur: number; ok: boolean }
+interface Rect { x: number; y: number; w: number; h: number }
 
 function snapPoints(p: Project, ignore: Set<string>, playhead: number) {
   const pts = [0, playhead];
+  for (const m of p.markers) pts.push(m.t);
   for (const c of p.clips) if (!ignore.has(c.id)) pts.push(c.start, clipEnd(c));
   return pts;
+}
+
+/** Drop transitions that lost their neighbour and keep the rest within limits. */
+function tidyTransitions(p: Project): Project {
+  const clips = p.clips.map((c) => (c.transition && !prevAdjacent(p, c) ? { ...c, transition: null } : c));
+  return clampTransitions(clips.some((c, i) => c !== p.clips[i]) ? { ...p, clips } : p);
+}
+
+/**
+ * Main track with the magnet on: the moved clip slots in between the others
+ * (by where it was dropped) and the track closes up from 0.
+ */
+function packMain(p0: Project, p: Project, id: string, mainId: string): Project {
+  const moved = p.clips.find((c) => c.id === id)!;
+  const others = p0.clips.filter((c) => c.track === mainId && c.id !== id).sort((a, b) => a.start - b.start);
+  const seq = [...others];
+  if (moved.track === mainId) {
+    const idx = others.filter((o) => o.start + clipDur(o) / 2 <= moved.start).length;
+    seq.splice(idx, 0, moved);
+  }
+  const starts = new Map<string, number>();
+  let t = 0;
+  for (const c of seq) { starts.set(c.id, t); t += clipDur(c); }
+  return { ...p, clips: p.clips.map((c) => (starts.has(c.id) ? { ...c, start: starts.get(c.id)! } : c)) };
+}
+
+function useHoverPreview(): [boolean, (v: boolean) => void] {
+  const [on, setOn] = useState(() => localStorage.getItem(HOVER_KEY) === '1');
+  const set = useCallback((v: boolean) => {
+    setOn(v);
+    localStorage.setItem(HOVER_KEY, v ? '1' : '0');
+    if (!v) engine.previewAt(null);
+  }, []);
+  return [on, set];
 }
 
 export function Timeline() {
   const project = useEditor((s) => s.project);
   const selection = useEditor((s) => s.selection);
-  const snapping = useEditor((s) => s.snapping);
-  const ripple = useEditor((s) => s.ripple);
+  const selectedTransition = useEditor((s) => s.selectedTransition);
   const ppsSetting = useEditor((s) => s.pps);
   const media = useEditor((s) => s.media);
   const height = useEditor((s) => s.timelineHeight);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const rulerRef = useRef<HTMLDivElement>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
+  const hoverRef = useRef<HTMLDivElement>(null);
   const laneRefs = useRef(new Map<string, HTMLDivElement>());
   const newRowRef = useRef<HTMLDivElement>(null);
   const anchor = useRef<{ t: number; x: number } | null>(null);
@@ -63,12 +125,19 @@ export function Timeline() {
   const [snapLine, setSnapLine] = useState<number | null>(null);
   const [ghost, setGhost] = useState<Ghost | null>(null);
   const [dropNew, setDropNew] = useState(false);
+  const [dropCut, setDropCut] = useState<string | null>(null);
+  const [marquee, setMarquee] = useState<Rect | null>(null);
+  const [picker, setPicker] = useState<{ clip: string; anchor: Anchor } | null>(null);
+  const [markerEdit, setMarkerEdit] = useState<{ id: string; anchor: Anchor } | null>(null);
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  const [hoverPreview, setHoverPreview] = useHoverPreview();
 
   const duration = projectDuration(project);
   const fitPps = clampPps((viewW - HEAD - 48) / Math.max(duration, 10));
   const pps = ppsSetting ?? fitPps;
   currentPps = pps;
   const contentW = Math.max(viewW - HEAD, (duration + Math.max(10, duration * 0.25)) * pps);
+  const main = mainTrack(project);
 
   useLayoutEffect(() => {
     const el = scrollRef.current!;
@@ -127,15 +196,73 @@ export function Timeline() {
     return best;
   };
 
+  // ---------------------------------------------------------------- hover preview
+
+  const hideHover = () => {
+    if (hoverRef.current) hoverRef.current.style.display = 'none';
+    engine.previewAt(null);
+  };
+  const onHover = (e: React.PointerEvent) => {
+    if (!hoverPreview || e.buttons || editor.get().playing || !rulerRef.current) { hideHover(); return; }
+    const t = timeAt(e.clientX);
+    const dur = projectDuration(editor.get().project);
+    if (t < 0 || t > dur) { hideHover(); return; }
+    if (hoverRef.current) { hoverRef.current.style.display = 'block'; hoverRef.current.style.left = `${HEAD + t * pps}px`; }
+    engine.previewAt(Math.min(t, Math.max(0, dur - 1e-3)));
+  };
+  useEffect(() => { if (!hoverPreview) hideHover(); }, [hoverPreview]);
+  useEffect(() => () => engine.previewAt(null), []);
+
   // ---------------------------------------------------------------- scrubbing
 
-  const scrub = (e: React.PointerEvent, deselect: boolean) => {
+  const scrub = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
-    if (deselect) editor.set({ selection: [] });
+    hideHover();
     engine.pause();
     seek(timeAt(e.clientX));
     const move = (ev: PointerEvent) => seek(timeAt(ev.clientX));
     const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
+  // ---------------------------------------------------------------- empty track area: click to seek, drag to select
+
+  const lanePointerDown = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    hideHover();
+    const x0 = e.clientX, y0 = e.clientY;
+    const base = e.shiftKey || e.metaKey ? editor.get().selection : [];
+    let drag = false;
+    const move = (ev: PointerEvent) => {
+      if (!drag && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 4) return;
+      drag = true;
+      const g = gridRef.current!.getBoundingClientRect();
+      const xa = Math.min(x0, ev.clientX), xb = Math.max(x0, ev.clientX);
+      const ya = Math.min(y0, ev.clientY), yb = Math.max(y0, ev.clientY);
+      setMarquee({ x: xa - g.left, y: ya - g.top, w: xb - xa, h: yb - ya });
+      const ta = timeAt(xa), tb = timeAt(xb);
+      const p = editor.get().project;
+      const hits = new Set(base);
+      for (const tr of p.tracks) {
+        const r = laneRefs.current.get(tr.id)?.getBoundingClientRect();
+        if (!r || r.bottom < ya || r.top > yb) continue;
+        for (const c of p.clips) if (c.track === tr.id && c.start < tb && clipEnd(c) > ta) hits.add(c.id);
+      }
+      const next = [...hits];
+      const cur = editor.get().selection;
+      if (next.length !== cur.length || next.some((id) => !cur.includes(id))) editor.set({ selection: next, selectedTransition: null });
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      setMarquee(null);
+      if (!drag) {
+        editor.set({ selection: base, selectedTransition: null });
+        engine.pause();
+        seek(timeAt(x0));
+      }
+    };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
   };
@@ -145,31 +272,42 @@ export function Timeline() {
   const startMove = (e: React.PointerEvent, clip: Clip) => {
     if (e.button !== 0) return;
     e.stopPropagation();
+    hideHover();
     const s = editor.get();
+    if (s.selectedTransition) editor.set({ selectedTransition: null });
     if (e.shiftKey || e.metaKey) {
       select(s.selection.includes(clip.id) ? s.selection.filter((id) => id !== clip.id) : [...s.selection, clip.id]);
       return;
     }
     let sel = s.selection;
     if (!sel.includes(clip.id)) { sel = [clip.id]; select(sel); }
-    const moving = s.project.clips.filter((c) => sel.includes(c.id));
-    const orig = new Map(moving.map((c) => [c.id, { start: c.start, track: c.track }]));
+    const p0 = s.project;
+    const moving = p0.clips.filter((c) => sel.includes(c.id));
     const ignore = new Set(sel);
-    const pts = snapPoints(s.project, ignore, s.time);
+    const pts = snapPoints(p0, ignore, s.time);
     const minStart = Math.min(...moving.map((c) => c.start));
     const x0 = e.clientX, y0 = e.clientY;
     const single = moving.length === 1;
     let started = false;
     let toNew = false;
+    let dt = 0;
+    let track: string | null = null;
+    let release = () => {};
+
+    const leaders = (d: number, tr: string | null): Project => ({
+      ...p0,
+      clips: p0.clips.map((c) => (ignore.has(c.id) ? { ...c, start: c.start + d, track: tr ?? c.track } : c)),
+    });
 
     const move = (ev: PointerEvent) => {
       if (!started) {
         if (Math.abs(ev.clientX - x0) < 3 && Math.abs(ev.clientY - y0) < 3) return;
         started = true;
+        release = holdZoom();
         pushHistory();
       }
-      let dt = Math.max((ev.clientX - x0) / pps, -minStart);
-      const cs = orig.get(clip.id)!.start + dt;
+      dt = Math.max((ev.clientX - x0) / pps, -minStart);
+      const cs = clip.start + dt;
       const ce = cs + clipDur(clip);
       const a = snapTo(cs, pts), b = snapTo(ce, pts);
       let line: number | null = null;
@@ -178,7 +316,7 @@ export function Timeline() {
       dt = Math.max(dt, -minStart);
       setSnapLine(line);
 
-      let track: string | null = null;
+      track = null;
       toNew = false;
       if (single) {
         const row = rowAt(ev.clientY);
@@ -189,13 +327,7 @@ export function Timeline() {
         }
       }
       setDropNew(toNew);
-      updateProject((p) => ({
-        ...p,
-        clips: p.clips.map((c) => {
-          const o = orig.get(c.id);
-          return o ? { ...c, start: o.start + dt, track: track ?? (toNew ? o.track : c.track) } : c;
-        }),
-      }));
+      updateProject(() => applyLinkage(p0, leaders(dt, track), ignore));
     };
 
     const up = () => {
@@ -204,83 +336,120 @@ export function Timeline() {
       setSnapLine(null);
       setDropNew(false);
       if (!started) return;
-      let p = editor.get().project;
+      release();
+      let p = leaders(dt, single ? track : null);
       if (toNew) {
         const t = newTrack(trackFor(clip.kind), p);
         p = insertTrack(p, t);
         p = { ...p, clips: p.clips.map((c) => (c.id === clip.id ? { ...c, track: t.id } : c)) };
       }
+      const mainId = mainTrack(p0)?.id;
+      const magnet = editor.get().ripple && single && !!mainId
+        && (clip.track === mainId || p.clips.find((c) => c.id === clip.id)!.track === mainId);
+      if (magnet) p = packMain(p0, p, clip.id, mainId!);
       const bad = p.clips.some((c) => ignore.has(c.id) && collides(p, c.track, c.start, clipEnd(c), ignore));
       if (bad && single) {
         const c = p.clips.find((x) => x.id === clip.id)!;
         const fit = freeStart(p, c.track, c.start, clipDur(c), ignore);
         p = fit === null
-          ? { ...p, clips: p.clips.map((x) => (x.id === clip.id ? { ...x, ...orig.get(x.id)! } : x)) }
+          ? { ...p, clips: p.clips.map((x) => (x.id === clip.id ? { ...x, start: clip.start, track: clip.track } : x)) }
           : { ...p, clips: p.clips.map((x) => (x.id === clip.id ? { ...x, start: fit } : x)) };
       } else if (bad) {
-        p = { ...p, clips: p.clips.map((x) => (orig.has(x.id) ? { ...x, ...orig.get(x.id)! } : x)) };
+        p = p0;
       }
+      p = tidyTransitions(applyLinkage(p0, p, ignore));
       updateProject(() => p);
-      const changed = p.clips.some((c) => { const o = orig.get(c.id); return o && (o.start !== c.start || o.track !== c.track); });
+      const changed = p.clips.some((c) => { const o = p0.clips.find((x) => x.id === c.id); return !o || o.start !== c.start || o.track !== c.track; })
+        || p.tracks.length !== p0.tracks.length;
       if (!changed) dropHistory();
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
   };
 
-  // ---------------------------------------------------------------- trimming
+  // ---------------------------------------------------------------- trimming (time-map aware)
 
   const startTrim = (e: React.PointerEvent, clip: Clip, side: 'l' | 'r') => {
     if (e.button !== 0) return;
     e.stopPropagation();
+    hideHover();
     select([clip.id]);
+    editor.set({ selectedTransition: null });
     const s = editor.get();
-    const p = s.project;
-    const item = s.media.find((m) => m.name === clip.media);
-    const srcDur = hasSource(clip) ? item?.duration ?? clip.out : Infinity;
-    const others = clipsOn(p, clip.track).filter((c) => c.id !== clip.id);
-    const end = clipEnd(clip);
-    const prevEnd = others.filter((c) => clipEnd(c) <= clip.start + 1e-3).reduce((m, c) => Math.max(m, clipEnd(c)), 0);
-    const nextStart = others.filter((c) => c.start >= end - 1e-3).reduce((m, c) => Math.min(m, c.start), Infinity);
-    const minDur = 1 / (p.canvas.fps || 30);
-    const pts = snapPoints(p, new Set([clip.id]), s.time);
+    const p0 = s.project;
+    const magnet = s.ripple && mainTrack(p0)?.id === clip.track;
+    const { lo, hi } = trimRange(p0, clip, side, magnet);
+    const pts = snapPoints(p0, new Set([clip.id]), s.time);
+    const edge0 = side === 'l' ? clip.start : clipEnd(clip);
     const x0 = e.clientX;
+    const release = holdZoom();
     pushHistory();
     let changed = false;
 
     const move = (ev: PointerEvent) => {
-      const dt = (ev.clientX - x0) / pps;
-      let patch: Partial<Clip>;
+      let edge = edge0 + (ev.clientX - x0) / pps;
       let line: number | null = null;
-      if (side === 'l') {
-        let ns = clip.start + dt;
-        const sn = snapTo(ns, pts);
-        if (sn !== null) { ns = sn; line = sn; }
-        const lo = Math.max(prevEnd, hasSource(clip) ? clip.start - clip.in : 0);
-        ns = Math.min(Math.max(ns, lo), end - minDur);
-        patch = hasSource(clip)
-          ? { start: ns, in: clip.in + (ns - clip.start) }
-          : { start: ns, out: clip.out - (ns - clip.start) };
-      } else {
-        let ne = end + dt;
-        const sn = snapTo(ne, pts);
-        if (sn !== null) { ne = sn; line = sn; }
-        const hi = Math.min(nextStart, clip.start + (srcDur - clip.in));
-        ne = Math.max(Math.min(ne, hi), clip.start + minDur);
-        patch = { out: clip.in + (ne - clip.start) };
-      }
-      changed = true;
+      const sn = snapTo(edge, pts);
+      if (sn !== null) { edge = sn; line = sn; }
+      edge = Math.min(Math.max(edge, lo), hi);
+      if (line !== null && Math.abs(edge - line) > 1e-6) line = null;
+      const p = magnet
+        ? applyLinkage(p0, rippleTrim(p0, clip, side, edge))
+        : { ...p0, clips: p0.clips.map((c) => (c.id === clip.id ? trimClip(clip, side, edge) : c)) };
+      changed = Math.abs(edge - edge0) > 1e-6;
       setSnapLine(line);
-      updateProject((q) => ({ ...q, clips: q.clips.map((c) => (c.id === clip.id ? { ...c, ...patch } : c)) }));
+      updateProject(() => p);
     };
     const up = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       setSnapLine(null);
+      release();
+      if (changed) updateProject(tidyTransitions);
+      else { updateProject(() => p0); dropHistory(); }
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
+  // ---------------------------------------------------------------- fade handles
+
+  const startFade = (e: React.PointerEvent, clip: Clip, side: 'in' | 'out') => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    const f0 = side === 'in' ? clip.fadeIn : clip.fadeOut;
+    const max = clipDur(clip);
+    const x0 = e.clientX;
+    pushHistory();
+    let changed = false;
+    const move = (ev: PointerEvent) => {
+      const dx = (ev.clientX - x0) / pps;
+      const v = Math.round(Math.min(max, Math.max(0, f0 + (side === 'in' ? dx : -dx))) * 100) / 100;
+      changed = v !== f0;
+      updateProject((p) => ({ ...p, clips: p.clips.map((c) => (c.id === clip.id ? { ...c, [side === 'in' ? 'fadeIn' : 'fadeOut']: v } : c)) }));
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
       if (!changed) dropHistory();
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
+  };
+
+  const handlers = useRef<ClipHandlers>(null!);
+  handlers.current = {
+    move: startMove,
+    trim: startTrim,
+    fade: startFade,
+    menu: (e, c) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!editor.get().selection.includes(c.id)) select([c.id]);
+      editor.set({ selectedTransition: null });
+      setMenu({ x: e.clientX, y: e.clientY, t: timeAt(e.clientX), clip: c.id });
+    },
+    open: (c) => { editor.set({ selectedTransition: null }); select([c.id], true); },
   };
 
   // ---------------------------------------------------------------- drops from the left panel
@@ -289,42 +458,81 @@ export function Timeline() {
     const it = dnd.item;
     if (!it) return null;
     if (it.type === 'text') return { kind: 'text', dur: TEXT_DURATION };
+    if (it.type === 'sticker') return { kind: 'sticker', dur: STICKER_DURATION };
+    if (it.type === 'effect') return { kind: 'effect', dur: EFFECT_DURATION };
+    if (it.type !== 'media') return null;
     const kind: ClipKind = it.media.kind === 'audio' ? 'audio' : it.media.kind === 'image' ? 'image' : 'video';
     return { kind, dur: kind === 'image' ? IMAGE_DURATION : it.media.duration };
   };
 
+  /** The cut on a track nearest to the pointer (for dropping a transition), as the id of its incoming clip. */
+  const cutNear = (row: string, clientX: number): string | null => {
+    const p = editor.get().project;
+    const tr = p.tracks.find((t) => t.id === row);
+    if (!tr || tr.type !== 'media') return null;
+    const t = timeAt(clientX);
+    let best: string | null = null;
+    let bd = CUT_PX / pps;
+    for (const cut of cutsOn(p, row)) {
+      const d = Math.abs(cut.t - t);
+      if (d < bd) { bd = d; best = cut.to.id; }
+    }
+    return best;
+  };
+
+  const dropStart = (clientX: number) => {
+    const s = editor.get();
+    let start = Math.max(0, timeAt(clientX));
+    const sn = snapTo(start, snapPoints(s.project, new Set(), s.time));
+    if (sn !== null) start = sn;
+    return start;
+  };
+
   const onDragOver = (e: React.DragEvent, row: string | 'new') => {
+    const it = dnd.item;
+    if (!it) return;
+    if (it.type === 'transition') {
+      const cut = row === 'new' ? null : cutNear(row, e.clientX);
+      setDropCut(cut);
+      if (cut) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; }
+      return;
+    }
     const info = dragInfo();
     if (!info) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
     const s = editor.get();
-    let start = Math.max(0, timeAt(e.clientX));
-    const sn = snapTo(start, snapPoints(s.project, new Set(), s.time));
-    if (sn !== null) start = sn;
+    const start = dropStart(e.clientX);
     if (row === 'new') { setGhost(null); setDropNew(true); return; }
     setDropNew(false);
     const tr = s.project.tracks.find((t) => t.id === row);
-    const ok = !!tr && trackAccepts(tr, info.kind) && !collides(s.project, row, start, start + info.dur, new Set());
+    const onMain = info.kind === 'sticker' && row === mainTrack(s.project)?.id;
+    const ok = !!tr && trackAccepts(tr, info.kind) && !onMain && !collides(s.project, row, start, start + info.dur, new Set());
     setGhost({ track: row, start, dur: info.dur, ok });
   };
 
   const onDrop = (e: React.DragEvent, row: string | 'new') => {
-    const info = dragInfo();
     const it = dnd.item;
     setGhost(null);
     setDropNew(false);
-    if (!info || !it) return;
+    setDropCut(null);
+    if (!it) return;
     e.preventDefault();
-    const s = editor.get();
-    let start = Math.max(0, timeAt(e.clientX));
-    const sn = snapTo(start, snapPoints(s.project, new Set(), s.time));
-    if (sn !== null) start = sn;
-    const tr = s.project.tracks.find((t) => t.id === row);
-    const track = row === 'new' ? 'new' : tr && trackAccepts(tr, info.kind) ? row : null;
-    if (it.type === 'text') addText(it.preset, { track, start });
-    else addMedia(it.media, { track, start });
+    const kind: ClipKind | undefined = dragInfo()?.kind;
     dnd.item = null;
+    if (it.type === 'transition') {
+      const cut = row === 'new' ? null : cutNear(row, e.clientX);
+      if (cut) setTransition(cut, it.id);
+      return;
+    }
+    if (!kind) return;
+    const start = dropStart(e.clientX);
+    const tr = editor.get().project.tracks.find((t) => t.id === row);
+    const track = row === 'new' ? 'new' : tr && trackAccepts(tr, kind) ? row : null;
+    if (it.type === 'text') addText(it.preset, { track, start });
+    else if (it.type === 'sticker') addSticker(it.id, { track, start });
+    else if (it.type === 'effect') addEffectClip(it.id, { track, start });
+    else addMedia(it.media, { track, start });
   };
 
   // ---------------------------------------------------------------- ruler
@@ -333,7 +541,6 @@ export function Timeline() {
   const step = steps.find((v) => v * pps >= 72) ?? 600;
   const ticks: number[] = [];
   for (let t = 0; t <= contentW / pps; t += step) ticks.push(Math.round(t * 1000) / 1000);
-  const fps = project.canvas.fps;
 
   const startResize = (e: React.PointerEvent) => {
     const y0 = e.clientY, h0 = height;
@@ -343,69 +550,53 @@ export function Timeline() {
     window.addEventListener('pointerup', up);
   };
 
-  const hasSel = selection.length > 0;
-  const selectedVideo = selection.length === 1 ? project.clips.find((c) => c.id === selection[0] && c.kind === 'video') : undefined;
+  const openPicker = useCallback((clip: string, a: Anchor) => {
+    editor.set({ selectedTransition: clip, selection: [] });
+    setPicker({ clip, anchor: a });
+  }, []);
+  const closePicker = useCallback(() => setPicker(null), []);
+  const closeMarker = useCallback(() => setMarkerEdit(null), []);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  const editMarker = useCallback((id: string, a: Anchor) => setMarkerEdit({ id, anchor: a }), []);
+  const focusId = selection.length === 1 ? selection[0] : null;
 
   return (
     <div className="timeline">
       <div className="tl-resize" onPointerDown={startResize} title="Drag to resize" />
-      <div className="timeline-head">
-        <div className="row">
-          <button className="tool" onClick={splitAtPlayhead} disabled={!project.clips.length} title="Split at the playhead (⌘B or S)"><Scissors /><span>Split</span></button>
-          <button className="tool" onClick={() => deleteClips()} disabled={!hasSel} title="Delete (⌫)"><Trash /><span>Delete</span></button>
-          <button className="tool" onClick={() => duplicateClips()} disabled={!hasSel} title="Duplicate (⌘D)"><Copy /><span>Duplicate</span></button>
-          {selectedVideo && (
-            <button
-              className={'tool' + (selectedVideo.stabilize !== 'off' ? ' on' : '')}
-              onClick={() => { updateClip(selectedVideo.id, { stabilize: selectedVideo.stabilize === 'off' ? 'recommended' : 'off' }); editor.set({ rightTab: 'clip' }); }}
-              title="Stabilize the selected video"
-            ><Stabilize /><span>Stabilize</span></button>
-          )}
-          <span className="tl-sep" />
-          <button className={'icon-btn' + (snapping ? ' on' : '')} onClick={() => editor.set({ snapping: !snapping })} title="Snapping (N)"><Magnet /></button>
-          <button className={'icon-btn' + (ripple ? ' on' : '')} onClick={() => editor.set({ ripple: !ripple })} title="Ripple delete: close the gap when deleting"><Ripple /></button>
-        </div>
-        <div className="row">
-          <PlayTime fps={fps} duration={duration} />
-          <span className="tl-sep" />
-          <button className="icon-btn sm" onClick={() => applyZoom?.(pps / 1.5)} title="Zoom out (−)"><ZoomOut /></button>
-          <input
-            type="range"
-            className="tl-zoom"
-            min={Math.log(MIN_PPS)}
-            max={Math.log(MAX_PPS)}
-            step={0.01}
-            value={Math.log(pps)}
-            onChange={(e) => applyZoom?.(Math.exp(Number(e.target.value)))}
-            style={{ ['--from' as string]: '0%', ['--to' as string]: `${((Math.log(pps) - Math.log(MIN_PPS)) / (Math.log(MAX_PPS) - Math.log(MIN_PPS))) * 100}%` }}
-          />
-          <button className="icon-btn sm" onClick={() => applyZoom?.(pps * 1.5)} title="Zoom in (+)"><ZoomIn /></button>
-          <button className={'icon-btn sm' + (ppsSetting === null ? ' on' : '')} onClick={() => editor.set({ pps: null })} title="Fit timeline (0)"><Fit /></button>
-        </div>
-      </div>
+      <Toolbar
+        pps={pps}
+        fitted={ppsSetting === null}
+        onZoom={(v) => applyZoom?.(v)}
+        onFit={zoomFit}
+        hoverScrub={hoverPreview}
+        setHoverScrub={setHoverPreview}
+        duration={duration}
+      />
 
-      <div className="tl-scroll" ref={scrollRef} onWheel={onWheel}>
-        <div className="tl-grid" style={{ width: HEAD + contentW }}>
+      <div className="tl-scroll" ref={scrollRef} onWheel={onWheel} onPointerMove={onHover} onPointerLeave={hideHover}>
+        <div className="tl-grid" ref={gridRef} style={{ width: HEAD + contentW }}>
           <div className="tl-row tl-ruler-row">
             <div className="tl-corner">
               <span className="dim small">{project.tracks.length} track{project.tracks.length === 1 ? '' : 's'}</span>
             </div>
-            <div className="tl-ruler" ref={rulerRef} style={{ width: contentW }} onPointerDown={(e) => scrub(e, false)}>
+            <div className="tl-ruler" ref={rulerRef} style={{ width: contentW }} onPointerDown={scrub} onDoubleClick={(e) => e.preventDefault()}>
               {ticks.map((t) => (
                 <span key={t} style={{ left: t * pps }}>{fmtTime(t)}{step < 1 && t % 1 ? `.${Math.round((t % 1) * 10)}` : ''}</span>
               ))}
+              <MarkerFlags markers={project.markers} pps={pps} onEdit={editMarker} />
             </div>
           </div>
 
           {project.tracks.map((track, i) => (
-            <div key={track.id} className={'tl-row ' + track.type} style={{ height: TRACK_H[track.type] }}>
-              <TrackHead track={track} first={i === 0} last={i === project.tracks.length - 1} />
+            <div key={track.id} className={'tl-row ' + track.type + (track.id === main?.id ? ' main' : '')} style={{ height: TRACK_H[track.type] }}>
+              <TrackHead track={track} first={i === 0} last={i === project.tracks.length - 1} main={track.id === main?.id} />
               <div
                 className={'tl-lane' + (track.hidden ? ' hidden' : '') + (ghost?.track === track.id ? ' drag-over' : '')}
                 ref={(el) => { if (el) laneRefs.current.set(track.id, el); else laneRefs.current.delete(track.id); }}
-                onPointerDown={(e) => scrub(e, true)}
+                onPointerDown={lanePointerDown}
+                onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, t: Math.max(0, timeAt(e.clientX)), clip: null }); }}
                 onDragOver={(e) => onDragOver(e, track.id)}
-                onDragLeave={() => setGhost((g) => (g?.track === track.id ? null : g))}
+                onDragLeave={() => { setGhost((g) => (g?.track === track.id ? null : g)); setDropCut(null); }}
                 onDrop={(e) => onDrop(e, track.id)}
               >
                 {project.clips.filter((c) => c.track === track.id).map((c) => (
@@ -414,12 +605,15 @@ export function Timeline() {
                     clip={c}
                     pps={pps}
                     selected={selection.includes(c.id)}
-                    item={media.find((m) => m.name === c.media)}
+                    focus={focusId === c.id}
+                    item={c.media ? media.find((m) => m.name === c.media) : undefined}
                     height={TRACK_H[track.type]}
-                    onMove={startMove}
-                    onTrim={startTrim}
+                    h={handlers}
                   />
                 ))}
+                {track.type === 'media' && (
+                  <CutLayer project={project} track={track.id} pps={pps} selectedTransition={selectedTransition} dropCut={dropCut} onOpen={openPicker} />
+                )}
                 {ghost?.track === track.id && (
                   <div className={'tl-ghost' + (ghost.ok ? '' : ' bad')} style={{ left: ghost.start * pps, width: ghost.dur * pps }} />
                 )}
@@ -432,7 +626,7 @@ export function Timeline() {
             <div
               ref={newRowRef}
               className={'tl-lane tl-new' + (dropNew ? ' drag-over' : '')}
-              onPointerDown={(e) => scrub(e, true)}
+              onPointerDown={lanePointerDown}
               onDragOver={(e) => onDragOver(e, 'new')}
               onDragLeave={() => setDropNew(false)}
               onDrop={(e) => onDrop(e, 'new')}
@@ -441,20 +635,17 @@ export function Timeline() {
             </div>
           </div>
 
+          <MarkerLines markers={project.markers} pps={pps} head={HEAD} />
           <Playhead pps={pps} scrollRef={scrollRef} />
+          <div className="tlx-hover" ref={hoverRef} />
           {snapLine !== null && <div className="tl-snap" style={{ left: HEAD + snapLine * pps }} />}
+          {marquee && <div className="tlx-marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }} />}
         </div>
       </div>
+      {picker && <TransitionPicker clipId={picker.clip} anchor={picker.anchor} onClose={closePicker} />}
+      {markerEdit && <MarkerEditor id={markerEdit.id} anchor={markerEdit.anchor} onClose={closeMarker} />}
+      {menu && <ContextMenu menu={menu} onClose={closeMenu} />}
     </div>
-  );
-}
-
-function PlayTime({ fps, duration }: { fps: number; duration: number }) {
-  const time = useEditor((s) => s.time);
-  return (
-    <span className="timecode">
-      {fmtTime(time, fps)} <span className="dim">/ {fmtTime(duration, fps)}</span>
-    </span>
   );
 }
 
@@ -469,130 +660,4 @@ function Playhead({ pps, scrollRef }: { pps: number; scrollRef: React.RefObject<
     if (x > el.scrollLeft + el.clientWidth - 40 || x < el.scrollLeft + HEAD) el.scrollLeft = x - HEAD - 40;
   }, [x, playing]);
   return <div className="tl-playhead" style={{ left: x }} />;
-}
-
-function TrackHead({ track, first, last }: { track: Track; first: boolean; last: boolean }) {
-  const Icon = track.type === 'media' ? Film : track.type === 'text' ? TextIcon : Music;
-  return (
-    <div className="tl-head">
-      <Icon width={13} height={13} className="tl-head-icon" />
-      <input
-        className="tl-name"
-        value={track.name}
-        onChange={(e) => setProject((p) => ({ ...p, tracks: p.tracks.map((t) => (t.id === track.id ? { ...t, name: e.target.value } : t)) }), `track:${track.id}`)}
-        onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
-      />
-      <div className="tl-head-actions">
-        {track.type !== 'audio' && (
-          <button className={'icon-btn xs' + (track.hidden ? ' warn' : '')} onClick={() => updateTrack(track.id, { hidden: !track.hidden })} title={track.hidden ? 'Show track' : 'Hide track'}>
-            {track.hidden ? <EyeOff width={13} height={13} /> : <Eye width={13} height={13} />}
-          </button>
-        )}
-        {track.type !== 'text' && (
-          <button className={'icon-btn xs' + (track.muted ? ' warn' : '')} onClick={() => updateTrack(track.id, { muted: !track.muted })} title={track.muted ? 'Unmute track' : 'Mute track'}>
-            {track.muted ? <Mute width={13} height={13} /> : <Volume width={13} height={13} />}
-          </button>
-        )}
-        <span className="tl-head-more">
-          <button className="icon-btn xs" onClick={() => closeGaps(track.id)} title="Close gaps"><Gap width={13} height={13} /></button>
-          <button className="icon-btn xs" onClick={() => moveTrack(track.id, -1)} disabled={first} title="Move layer up"><ChevUp width={13} height={13} /></button>
-          <button className="icon-btn xs" onClick={() => moveTrack(track.id, 1)} disabled={last} title="Move layer down"><ChevDown width={13} height={13} /></button>
-          <button className="icon-btn xs" onClick={() => deleteTrack(track.id)} title="Delete track"><Trash width={13} height={13} /></button>
-        </span>
-      </div>
-    </div>
-  );
-}
-
-interface ClipProps {
-  clip: Clip;
-  pps: number;
-  selected: boolean;
-  item?: MediaItem;
-  height: number;
-  onMove: (e: React.PointerEvent, c: Clip) => void;
-  onTrim: (e: React.PointerEvent, c: Clip, side: 'l' | 'r') => void;
-}
-
-function ClipBlock({ clip, pps, selected, item, height, onMove, onTrim }: ClipProps) {
-  const stab = useEditor((s) => s.stab);
-  const st = stabOf(clip, stab);
-  const w = Math.max(2, clipDur(clip) * pps);
-  const label = clip.kind === 'text' ? clip.text?.content.split('\n')[0] || 'Text' : clip.media ?? '';
-  const inner = height - 4;
-  return (
-    <div
-      className={`tl-clip ${clip.kind}` + (selected ? ' on' : '') + (item?.error ? ' bad' : '')}
-      style={{ left: clip.start * pps, width: w }}
-      onPointerDown={(e) => onMove(e, clip)}
-      onDoubleClick={(e) => { e.stopPropagation(); select([clip.id], true); }}
-      title={`${label} · ${fmtTime(clipDur(clip))}`}
-    >
-      {clip.kind === 'video' && item && <Filmstrip clip={clip} item={item} pps={pps} width={w} h={inner} />}
-      {clip.kind === 'image' && item && <div className="tl-image" style={{ backgroundImage: `url(${api.thumbUrl(item.name)})` }} />}
-      {clip.kind === 'audio' && item && <Waveform clip={clip} pps={pps} width={w} />}
-      {clip.fadeIn > 0 && <i className="tl-fade in" style={{ width: clip.fadeIn * pps }} />}
-      {clip.fadeOut > 0 && <i className="tl-fade out" style={{ width: clip.fadeOut * pps }} />}
-      <span className="tl-label">{clip.kind === 'text' && <TextIcon width={11} height={11} />}{label}</span>
-      {st && (
-        <span className={'tl-badge' + (st.state === 'error' ? ' bad' : '')} title={st.state === 'done' ? 'Stabilized' : st.state === 'error' ? 'Stabilization failed' : 'Stabilizing…'}>
-          <Stabilize width={11} height={11} />
-          {st.state === 'running' && <span className="num">{Math.round(st.progress * 100)}%</span>}
-        </span>
-      )}
-      <div className="tl-trim l" onPointerDown={(e) => onTrim(e, clip, 'l')} />
-      <div className="tl-trim r" onPointerDown={(e) => onTrim(e, clip, 'r')} />
-    </div>
-  );
-}
-
-/** Filmstrip tiles at the clip's aspect ratio, each showing the frame under it. */
-function Filmstrip({ clip, item, pps, width, h }: { clip: Clip; item: MediaItem; pps: number; width: number; h: number }) {
-  const tileW = Math.max(24, h * ((item.width || 16) / (item.height || 9)));
-  const count = Math.min(300, Math.ceil(width / tileW));
-  const url = api.filmstripUrl(item.name);
-  const tiles = [];
-  for (let i = 0; i < count; i++) {
-    const src = clip.in + ((i + 0.5) * tileW) / pps;
-    const frame = Math.min(STRIP_FRAMES - 1, Math.max(0, Math.floor((src / Math.max(item.duration, 0.01)) * STRIP_FRAMES)));
-    tiles.push(
-      <i key={i} style={{ left: i * tileW, width: tileW, backgroundImage: `url(${url})`, backgroundSize: `${STRIP_FRAMES * tileW}px 100%`, backgroundPosition: `${-frame * tileW}px 0` }} />,
-    );
-  }
-  return <div className="tl-strip">{tiles}</div>;
-}
-
-const peaksCache = new Map<string, Promise<{ rate: number; peaks: number[] }>>();
-
-function Waveform({ clip, pps, width }: { clip: Clip; pps: number; width: number }) {
-  const ref = useRef<HTMLCanvasElement>(null);
-  const [data, setData] = useState<{ rate: number; peaks: number[] } | null>(null);
-  useEffect(() => {
-    if (!clip.media) return;
-    let p = peaksCache.get(clip.media);
-    if (!p) { p = api.waveform(clip.media); peaksCache.set(clip.media, p); }
-    let live = true;
-    p.then((d) => live && setData(d)).catch(() => {});
-    return () => { live = false; };
-  }, [clip.media]);
-  useEffect(() => {
-    const c = ref.current;
-    if (!c || !data) return;
-    const W = Math.min(4096, Math.ceil(width));
-    const H = 40;
-    c.width = W;
-    c.height = H;
-    const ctx = c.getContext('2d')!;
-    ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = 'rgba(255,255,255,0.55)';
-    const secPerPx = clipDur(clip) / W;
-    for (let x = 0; x < W; x++) {
-      const t0 = clip.in + x * secPerPx, t1 = t0 + secPerPx;
-      let m = 0;
-      for (let i = Math.floor(t0 * data.rate); i <= Math.floor(t1 * data.rate) && i < data.peaks.length; i++) m = Math.max(m, data.peaks[i] ?? 0);
-      const bh = Math.max(1, m * H * clip.volume / 100);
-      ctx.fillRect(x, (H - Math.min(H, bh)) / 2, 1, Math.min(H, bh));
-    }
-  }, [data, width, clip.in, clip.out, clip.volume, pps]);
-  return <canvas ref={ref} className="tl-wave" />;
 }
