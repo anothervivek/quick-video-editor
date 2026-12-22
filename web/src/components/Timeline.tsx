@@ -37,6 +37,8 @@ export type DndItem =
   | { type: 'transition'; id: string }
   | { type: 'sticker'; id: string }
   | { type: 'effect'; id: string };
+/** Same type, the name the library panels use. */
+export type DragItem = DndItem;
 export const dnd: { item: DndItem | null } = { item: null };
 
 let currentPps = 50;

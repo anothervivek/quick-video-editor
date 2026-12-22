@@ -13,8 +13,7 @@ import { Inspector } from './components/Inspector';
 import { Timeline, zoomTimeline, zoomFit } from './components/Timeline';
 import { ExportModal } from './components/ExportModal';
 import { ShortcutsSheet } from './components/Shortcuts';
-import { fmtTime } from './components/Controls';
-import { Undo, Redo, Export, Keyboard } from './components/Icons';
+import { TopBar } from './components/topbar/TopBar';
 
 /** Running inside the desktop app (Electron) rather than a browser tab. */
 const DESKTOP = new URLSearchParams(location.search).has('desktop');
@@ -191,31 +190,6 @@ export function App() {
       {dragging && <div className="drop-overlay"><div>Drop videos, photos, music or LUTs</div></div>}
       <input ref={importInput} type="file" multiple accept="video/*,image/*,audio/*,.mov,.mkv,.cube" hidden onChange={(e) => { importFiles([...(e.target.files ?? [])]); e.target.value = ''; }} />
     </div>
-  );
-}
-
-function TopBar() {
-  const canUndo = useEditor((s) => s.past.length > 0);
-  const canRedo = useEditor((s) => s.future.length > 0);
-  const project = useEditor((s) => s.project);
-  const duration = projectDuration(project);
-  return (
-    <header className="topbar">
-      <div className="brand">
-        <span className="logo" />
-        <span>Quick Video Editor</span>
-        {project.clips.length > 0 && (
-          <span className="dim clip-name">{project.canvas.w}×{project.canvas.h} · {project.canvas.fps} fps · {fmtTime(duration)}</span>
-        )}
-      </div>
-      <div className="row">
-        <button className="icon-btn" onClick={() => editor.set({ helpOpen: true })} title="Keyboard shortcuts (?)"><Keyboard /></button>
-        <span className="tl-sep" />
-        <button className="icon-btn" onClick={undo} disabled={!canUndo} title="Undo (⌘Z)"><Undo /></button>
-        <button className="icon-btn" onClick={redo} disabled={!canRedo} title="Redo (⇧⌘Z)"><Redo /></button>
-        <button className="btn primary" onClick={() => editor.set({ exportOpen: true })} disabled={!project.clips.length} title="Export (⌘E)"><Export width={14} height={14} /> Export</button>
-      </div>
-    </header>
   );
 }
 

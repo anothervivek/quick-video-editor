@@ -13,12 +13,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { DIRS } from './paths.js';
-import { FFMPEG, track } from './bin.js';
-import { probe, mediaPath, inputColor } from './media.js';
+import { FFMPEG, FFPROBE, track } from './bin.js';
+import { probe, mediaPath, inputColor, run } from './media.js';
 
 const jobs = new Map(); // key -> { state, progress, error }
 const revDir = () => path.join(DIRS.cache, 'rev');
-const f4 = (v) => Number(v).toFixed(4);
+const f6 = (v) => Number(v).toFixed(6);
 
 /** Bytes of decoded frames one segment may hold while it is reversed. */
 const SEGMENT_BUDGET = 640 * 1024 * 1024;
@@ -28,6 +28,32 @@ export async function reversedPath(name) {
   const info = await probe(mediaPath(name));
   const out = path.join(revDir(), `${info.key}.mp4`);
   return fs.existsSync(out) ? out : null;
+}
+
+/**
+ * Where to cut the clip: just before a frame, every `perSegment` frames.
+ * The reverse filter re-stamps frames starting from the first frame's offset
+ * after the cut, so cutting exactly at frames keeps every join frame-accurate.
+ */
+async function cutPoints(file, perSegment, duration) {
+  const { stdout } = await run(FFPROBE, ['-v', 'error', '-select_streams', 'v:0',
+    '-show_entries', 'packet=pts_time:format=start_time', '-of', 'compact', file]);
+  let start = 0;
+  const times = [];
+  for (const line of stdout.split('\n')) {
+    const m = line.match(/pts_time=([\d.]+)/);
+    if (m) times.push(Number(m[1]));
+    const f = line.match(/^format\|start_time=([\d.-]+)/);
+    if (f) start = Number(f[1]) || 0;
+  }
+  times.sort((a, b) => a - b);
+  const cuts = [0];
+  for (let i = perSegment; i < times.length; i += perSegment) {
+    const t = times[i] - start - 1e-4;
+    if (t > cuts[cuts.length - 1] + 0.05 && t < duration - 0.05) cuts.push(t);
+  }
+  cuts.push(duration);
+  return cuts;
 }
 
 function ffmpeg(args, onTime) {
@@ -56,7 +82,8 @@ async function render(name, job) {
   const fps = Math.min(info.fps || 30, 120);
   const frameBytes = info.width * info.height * 1.5;
   const segLen = Math.min(5, Math.max(1, SEGMENT_BUDGET / (frameBytes * fps)));
-  const count = Math.max(1, Math.ceil(info.duration / segLen - 1e-6));
+  const cuts = await cutPoints(file, Math.max(1, Math.round(segLen * fps)), info.duration);
+  const count = cuts.length - 1;
   const { matrix, range } = inputColor(info);
   const vf = `scale=in_color_matrix=${matrix}:in_range=${range}:flags=accurate_rnd+full_chroma_int,format=gbrp16le,` +
     'scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv420p,reverse';
@@ -66,16 +93,16 @@ async function render(name, job) {
   try {
     const list = [];
     for (let i = 0; i < count; i++) {
-      const start = i * segLen;
-      const len = Math.min(segLen, info.duration - start);
+      const start = cuts[i];
+      const len = cuts[i + 1] - start;
       const seg = path.join(parts, `seg${String(i).padStart(5, '0')}.mov`);
       await ffmpeg([
-        '-y', '-ss', f4(start), '-t', f4(len), '-i', file, '-map', '0:v:0', '-map', '0:a:0?',
+        '-y', '-ss', f6(start), ...(i < count - 1 ? ['-t', f6(len)] : []), '-i', file, '-map', '0:v:0', '-map', '0:a:0?',
         '-vf', vf, '-af', 'areverse',
         '-c:v', 'h264_videotoolbox', '-profile:v', 'high', '-b:v', String(rate), '-allow_sw', '1', ...color,
-        '-c:a', 'pcm_s16le', seg,
+        '-fps_mode', 'passthrough', '-c:a', 'pcm_s16le', seg,
       ], (t) => { job.progress = Math.min(1, (start + Math.min(t, len)) / info.duration) * 0.97; });
-      list.unshift(`file '${seg.replace(/'/g, "'\\''")}'`);
+      list.unshift(`file '${seg.replace(/'/g, "'\\''")}'\nduration ${f6(len)}`);
       job.progress = ((i + 1) / count) * 0.97;
     }
     const listFile = path.join(parts, 'list.txt');
@@ -83,7 +110,7 @@ async function render(name, job) {
     const tmp = out.replace(/\.mp4$/, '.part.mp4');
     await ffmpeg([
       '-y', '-f', 'concat', '-safe', '0', '-i', listFile, '-map', '0:v:0', '-map', '0:a:0?',
-      '-c:v', 'copy', '-c:a', 'aac', '-b:a', '256k', ...color, '-movflags', '+faststart', tmp,
+      '-c:v', 'copy', '-c:a', 'aac', '-b:a', '256k', ...color, '-fps_mode', 'passthrough', '-movflags', '+faststart', tmp,
     ]);
     fs.renameSync(tmp, out);
   } finally {

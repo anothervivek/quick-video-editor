@@ -8,14 +8,30 @@
 
 import { api } from './api';
 import { editor, toast, captureThumbSource, getLut } from './editor';
-import { Clip, clipEnd, fadeAt, hasSource, projectDuration, transitionPads, visibleAt } from './project';
+import { Clip, Project, clipEnd, fadeAt, hasSource, projectDuration, transitionPads, visibleAt } from './project';
 import type { Renderer } from './renderer';
 import { stabUrl } from './stabilize';
 import { revUrl } from './reverse';
 import { applyKeyframes, sourceTimeAt, speedAt } from './anim';
 import { SourceProvider, composeFrame } from './compose';
 
-const PREVIEW_MAX = 1920; // longest preview side, device px
+let PREVIEW_MAX = 1920; // longest preview side, device px
+
+/** Preview quality: the longest side of the preview render, device px. */
+export function setPreviewMax(px: number) {
+  PREVIEW_MAX = Math.max(160, Math.round(px));
+  dirty = true;
+}
+export function previewMax() {
+  return PREVIEW_MAX;
+}
+
+/** Optional view-only change to the project before it is drawn (e.g. crop mode shows the uncropped clip). */
+let previewOverride: ((p: Project) => Project) | null = null;
+export function setPreviewOverride(fn: ((p: Project) => Project) | null) {
+  previewOverride = fn;
+  dirty = true;
+}
 
 interface Slot {
   clip: string;
@@ -30,6 +46,9 @@ let matteProvider: SourceProvider['matte'] | undefined;
 export function setMatteProvider(fn: SourceProvider['matte']) {
   matteProvider = fn;
   dirty = true;
+}
+export function getMatteProvider() {
+  return matteProvider;
 }
 
 let renderer: Renderer | null = null;
@@ -316,7 +335,7 @@ export function elementFor(clipId: string): HTMLMediaElement | null {
 function render(t: number) {
   const r = renderer!;
   const s = editor.get();
-  const p = s.project;
+  const p = previewOverride ? previewOverride(s.project) : s.project;
   r.setCanvas(p.canvas.w, p.canvas.h, PREVIEW_MAX, p.canvas.background);
   const frame = composeFrame(t, { project: p, media: s.media, getLut }, r, preview);
   // Free textures of clips that no longer exist.
