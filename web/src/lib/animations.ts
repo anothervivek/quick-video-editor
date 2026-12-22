@@ -7,7 +7,11 @@
 // opacity multiplies, blur is in canvas px at 1080p, reveal (0..1) reveals text
 // characters, wipe (0..1) reveals the layer left to right.
 
-export interface AnimOffset { dx: number; dy: number; scale: number; rot: number; opacity: number; blur: number; reveal: number; wipe: number | null }
+export interface AnimOffset {
+  dx: number; dy: number; scale: number; rot: number; opacity: number; blur: number; reveal: number; wipe: number | null;
+  /** How text is revealed (default 'chars' = typewriter, the text is cut). See layout.ts drawText. */
+  revealStyle?: 'chars' | 'words' | 'rise' | 'fade';
+}
 export const NO_OFFSET: AnimOffset = { dx: 0, dy: 0, scale: 1, rot: 0, opacity: 1, blur: 0, reveal: 1, wipe: null };
 
 export type AnimKind = 'in' | 'out' | 'loop';
@@ -40,6 +44,9 @@ export const ANIMATIONS: AnimationDef[] = [
   { id: 'drop', name: 'Drop', kinds: ['in'], at: (p) => ({ dy: -0.5 * (1 - outElastic(p)), opacity: Math.min(1, p * 4) }) },
   { id: 'rise', name: 'Rise', kinds: ['in', 'out'], at: (p) => ({ dy: 0.08 * (1 - outCubic(p)), opacity: outCubic(p) }) },
   { id: 'typewriter', name: 'Typewriter', kinds: ['in', 'out'], textOnly: true, at: (p) => ({ reveal: p }) },
+  { id: 'word-reveal', name: 'Word by word', kinds: ['in', 'out'], textOnly: true, at: (p) => ({ reveal: p, revealStyle: 'words' }) },
+  { id: 'letters-rise', name: 'Letters rise', kinds: ['in', 'out'], textOnly: true, at: (p) => ({ reveal: p, revealStyle: 'rise' }) },
+  { id: 'letters-fade', name: 'Letters fade', kinds: ['in', 'out'], textOnly: true, at: (p) => ({ reveal: p, revealStyle: 'fade' }) },
   // Loops
   { id: 'pulse', name: 'Pulse', kinds: ['loop'], at: (p) => ({ scale: 1 + 0.06 * Math.sin(p * TAU) }) },
   { id: 'float', name: 'Float', kinds: ['loop'], at: (p) => ({ dy: 0.015 * Math.sin(p * TAU) }) },

@@ -67,14 +67,14 @@ export function Slider({ label, value, onChange, min = -100, max = 100, step = 1
 
 const SECTION_KEY = 'qve.section.';
 
-/** Collapsible card. Its open/closed state is remembered (per `id`, or per title). */
+/** Collapsible card. With an `id`, its open/closed state is remembered across clips and sessions. */
 export function Section({ title, children, onReset, dirty, right, id, defaultOpen = true }: { title: ReactNode; children: ReactNode; onReset?: () => void; dirty?: boolean; right?: ReactNode; id?: string; defaultOpen?: boolean }) {
-  const key = SECTION_KEY + (id ?? (typeof title === 'string' ? title : ''));
+  const key = id ? SECTION_KEY + id : null;
   const [open, setOpenState] = useState(() => {
-    const v = localStorage.getItem(key);
+    const v = key ? localStorage.getItem(key) : null;
     return v === null ? defaultOpen : v === '1';
   });
-  const setOpen = (v: boolean) => { setOpenState(v); try { localStorage.setItem(key, v ? '1' : '0'); } catch { /* full */ } };
+  const setOpen = (v: boolean) => { setOpenState(v); if (key) try { localStorage.setItem(key, v ? '1' : '0'); } catch { /* full */ } };
   return (
     <section className="section">
       <header>

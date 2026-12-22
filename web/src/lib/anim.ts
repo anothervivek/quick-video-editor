@@ -201,7 +201,7 @@ export function animOffset(c: Clip, local: number): AnimOffset {
       dx: o.dx + (p.dx ?? 0), dy: o.dy + (p.dy ?? 0),
       scale: o.scale * (p.scale ?? 1), rot: o.rot + (p.rot ?? 0),
       opacity: o.opacity * (p.opacity ?? 1), blur: o.blur + (p.blur ?? 0),
-      reveal: Math.min(o.reveal, p.reveal ?? 1), wipe: p.wipe ?? o.wipe,
+      reveal: Math.min(o.reveal, p.reveal ?? 1), wipe: p.wipe ?? o.wipe, revealStyle: p.revealStyle ?? o.revealStyle,
     };
   };
   if (a.in) {

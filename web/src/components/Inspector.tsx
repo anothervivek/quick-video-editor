@@ -137,7 +137,7 @@ function AdjustTab() {
   const L = light.values, C = color.values;
   return (
     <>
-      <Section title="Light" dirty={light.dirty} onReset={light.reset}>
+      <Section id="look-light" title="Light" dirty={light.dirty} onReset={light.reset}>
         <Slider label="Exposure" value={L.exposure} onChange={light.set('exposure')} format={(v) => (v / 50).toFixed(2) + ' EV'} display={[(v) => v / 50, (n) => n * 50]} />
         <Slider label="Brightness" value={L.brightness} onChange={light.set('brightness')} />
         <Slider label="Contrast" value={L.contrast} onChange={light.set('contrast')} />
@@ -146,7 +146,7 @@ function AdjustTab() {
         <Slider label="Whites" value={L.whites} onChange={light.set('whites')} />
         <Slider label="Blacks" value={L.blacks} onChange={light.set('blacks')} />
       </Section>
-      <Section title="Color" dirty={color.dirty} onReset={color.reset}>
+      <Section id="look-color" title="Color" dirty={color.dirty} onReset={color.reset}>
         <Slider label="Temperature" value={C.temperature} onChange={color.set('temperature')} />
         <Slider label="Tint" value={C.tint} onChange={color.set('tint')} />
         <Slider label="Hue" value={C.hue} min={-180} max={180} onChange={color.set('hue')} format={(v) => `${Math.round(v)}°`} />
@@ -161,7 +161,7 @@ function EffectsTab() {
   const fx = useGroup('finish');
   const F = fx.values;
   return (
-    <Section title="Effects" dirty={fx.dirty} onReset={fx.reset}>
+    <Section id="look-finish" title="Effects" dirty={fx.dirty} onReset={fx.reset}>
       <Slider label="Fade" value={F.fade} min={0} max={100} onChange={fx.set('fade')} />
       <Slider label="Vignette" value={F.vignette} min={0} max={100} onChange={fx.set('vignette')} />
       <Slider label="Vignette size" value={F.vignetteSize} min={0} max={100} defaultValue={50} onChange={fx.set('vignetteSize')} />
@@ -188,7 +188,7 @@ export function ProjectTab() {
   const setShort = (n: number) => set(canvasFor(aspect ?? `${canvas.w}:${canvas.h}`, n));
   return (
     <>
-      <Section title="Canvas size">
+      <Section id="project-size" title="Canvas size">
         <div className="aspect-grid">
           {ASPECT_PRESETS.map((a) => (
             <button key={a.value} className={'aspect-btn' + (aspect === a.value ? ' on' : '')} onClick={() => setAspect(a.value)} title={a.hint}>
@@ -207,7 +207,7 @@ export function ProjectTab() {
         </div>
         <p className="summary">{canvas.w}×{canvas.h}{canvas.auto ? ' · following the first clip' : ''}</p>
       </Section>
-      <Section title="Frame rate">
+      <Section id="project-fps" title="Frame rate">
         <Segmented value={FPS.includes(canvas.fps) ? canvas.fps : 0} onChange={(fps) => set({ fps })} options={FPS.map((f) => ({ value: f, label: String(f) }))} />
         {!FPS.includes(canvas.fps) && <p className="summary">{canvas.fps} fps</p>}
       </Section>
@@ -236,6 +236,7 @@ function CurvesTab() {
   const setCurve = (pts: Pt[]) => setParams((p) => ({ ...p, curves: { ...p.curves, [ch]: pts } }));
   return (
     <Section
+      id="look-curves"
       title="Curves"
       dirty={dirty}
       onReset={() => setParams((p) => ({ ...p, curves: DEFAULT_PARAMS.curves }))}
@@ -341,7 +342,7 @@ function WheelsTab() {
   const dirty = JSON.stringify(wheels) !== JSON.stringify(DEFAULT_PARAMS.wheels);
   const set = (k: WheelKey) => (w: Wheel) => setParams((p) => ({ ...p, wheels: { ...p.wheels, [k]: w } }));
   return (
-    <Section title="Color wheels" dirty={dirty} onReset={() => setParams((p) => ({ ...p, wheels: DEFAULT_PARAMS.wheels }))}>
+    <Section id="look-wheels" title="Color wheels" dirty={dirty} onReset={() => setParams((p) => ({ ...p, wheels: DEFAULT_PARAMS.wheels }))}>
       <div className="wheels">
         <ColorWheel label="Shadows" value={wheels.shadows} onChange={set('shadows')} />
         <ColorWheel label="Midtones" value={wheels.midtones} onChange={set('midtones')} />
