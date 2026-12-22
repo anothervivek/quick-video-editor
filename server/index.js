@@ -16,6 +16,9 @@ import { startRenderExport, postFrames, finishRender, warmEncoders } from './ren
 import { listVoices, makeSpeech, previewSpeech } from './tts.js';
 import { registerProjects } from './projects.js';
 import { FFMPEG } from './bin.js';
+import { startCaptions, captionsStatus, cancelCaptions } from './captions.js';
+import { silences, scenes, pcm } from './smart.js';
+import { modelStatus, ensureSegmenter, mediapipeWasmDir } from './models.js';
 import { SFX_DIR, listSfx, useSfx } from './sfx.js';
 import { extractAudio, saveRecording } from './extract.js';
 
@@ -115,6 +118,18 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1' 
   app.get('/api/tts/voices', h(async (req, res) => res.json(await listVoices())));
   app.post('/api/tts', express.json({ limit: '1mb' }), h(async (req, res) => res.json(await makeSpeech(req.body))));
   app.post('/api/tts/preview', express.json({ limit: '64kb' }), h(async (req, res) => res.type('audio/wav').send(await previewSpeech(req.body))));
+
+  // ---------- AI (on-device models, smart tools) ----------
+  app.post('/api/captions', express.json({ limit: '1mb' }), h(async (req, res) => res.json(startCaptions(req.body))));
+  app.get('/api/captions/:id', h(async (req, res) => res.json(captionsStatus(req.params.id))));
+  app.post('/api/captions/:id/cancel', h(async (req, res) => res.json(cancelCaptions(req.params.id))));
+  app.get('/api/ai/models', h(async (req, res) => res.json(modelStatus())));
+  app.get('/api/ai/segmenter.tflite', h(async (req, res) => res.sendFile(await ensureSegmenter(), { maxAge: '1y' })));
+  app.get('/api/ai/silences', h(async (req, res) => res.json(await silences(req, res))));
+  app.get('/api/ai/scenes', h(async (req, res) => res.json(await scenes(req, res))));
+  app.get('/api/ai/pcm', h(pcm));
+  const wasmDir = mediapipeWasmDir();
+  if (wasmDir) app.use('/ai/mediapipe/wasm', express.static(wasmDir, { maxAge: '1d', fallthrough: false }));
 
   // ---------- Stabilization ----------
   app.get('/api/media/:name/stabilize', h(async (req, res) => res.json(await stabilizeStatus(req.params.name, String(req.query.level)))));
