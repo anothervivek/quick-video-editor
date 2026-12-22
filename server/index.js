@@ -13,7 +13,7 @@ import { startStabilize, stabilizeStatus } from './stabilize.js';
 import { startReverse, reverseStatus } from './reverse.js';
 import { streamFrames } from './frames.js';
 import { startRenderExport, postFrames, finishRender, warmEncoders } from './render-export.js';
-import { listVoices, makeSpeech } from './tts.js';
+import { listVoices, makeSpeech, previewSpeech } from './tts.js';
 import { FFMPEG } from './bin.js';
 
 /**
@@ -104,6 +104,7 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1' 
   // ---------- Text to speech ----------
   app.get('/api/tts/voices', h(async (req, res) => res.json(await listVoices())));
   app.post('/api/tts', express.json({ limit: '1mb' }), h(async (req, res) => res.json(await makeSpeech(req.body))));
+  app.post('/api/tts/preview', express.json({ limit: '64kb' }), h(async (req, res) => res.type('audio/wav').send(await previewSpeech(req.body))));
 
   // ---------- Stabilization ----------
   app.get('/api/media/:name/stabilize', h(async (req, res) => res.json(await stabilizeStatus(req.params.name, String(req.query.level)))));

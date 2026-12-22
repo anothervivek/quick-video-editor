@@ -55,3 +55,22 @@ export async function makeSpeech({ text, voice, rate } = {}) {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 }
+
+/** A short spoken sample as WAV bytes, for auditioning a voice. Nothing is saved. */
+export async function previewSpeech({ text, voice, rate } = {}) {
+  text = String(text || '').trim().slice(0, 300) || 'Hello, this is my voice.';
+  const voices = await listVoices();
+  const chosen = voice ? voices.find((v) => v.id === voice || v.name.toLowerCase() === String(voice).toLowerCase()) : null;
+  if (voice && !chosen) throw fail(400, `Unknown voice "${voice}"`);
+  const wpm = Math.round(Math.min(500, Math.max(60, Number(rate) || 175)));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qve-tts-'));
+  try {
+    const textFile = path.join(tmp, 'text.txt');
+    const wav = path.join(tmp, 'preview.wav');
+    fs.writeFileSync(textFile, text);
+    await run('say', [...(chosen ? ['-v', chosen.id] : []), '-r', String(wpm), '--file-format=WAVE', '--data-format=LEI16@22050', '-o', wav, '-f', textFile]);
+    return fs.readFileSync(wav);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
