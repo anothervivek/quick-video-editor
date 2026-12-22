@@ -4,6 +4,7 @@ import { api, uploadFile, MediaItem } from './api';
 import { editor, toast, setProject, refreshMedia, looksLikeLut } from './editor';
 import * as engine from './engine';
 import { splitClip } from './anim';
+import { TextClipSpec, textClipsFor } from './text-styles';
 import {
   Clip, ClipKind, Project, TextStyle, Track, TrackType, DEFAULT_TEXT,
   clipDur, clipEnd, collides, freeStart, insertTrack, newClip, newTrack, projectDuration, trackAccepts, trackFor, uid,
@@ -188,22 +189,31 @@ export const TEXT_PRESETS: { id: string; label: string; style: Partial<TextStyle
   { id: 'serif', label: 'Serif', style: { content: 'A quiet moment', size: 84, bold: false, italic: true, font: 'Georgia, serif' }, y: 0.5 },
 ];
 
+/**
+ * Add text at the playhead (or a drop point). `presetId` is a TEXT_PRESETS id,
+ * a look id or a title id from text-styles.ts; titles may add several clips
+ * (a countdown adds one clip per number, back to back).
+ */
 export function addText(presetId = 'title', at?: { track: string | null; start: number }) {
-  const preset = TEXT_PRESETS.find((t) => t.id === presetId) ?? TEXT_PRESETS[0];
+  const preset = TEXT_PRESETS.find((t) => t.id === presetId);
+  const specs: TextClipSpec[] = preset
+    ? [{ text: { ...DEFAULT_TEXT, ...preset.style }, x: preset.x ?? 0.5, y: preset.y, at: 0, dur: TEXT_DURATION, anim: {} }]
+    : textClipsFor(presetId, TEXT_DURATION) ?? [{ text: { ...DEFAULT_TEXT, ...TEXT_PRESETS[0].style }, x: 0.5, y: TEXT_PRESETS[0].y, at: 0, dur: TEXT_DURATION, anim: {} }];
   const start = Math.max(0, at?.start ?? editor.get().time);
-  let id = '';
+  const span = Math.max(...specs.map((c) => c.at + c.dur));
+  const ids: string[] = [];
   setProject((p0) => {
     let p = p0;
     let track: string;
     const target = at?.track ? p.tracks.find((t) => t.id === at.track && t.type === 'text') : undefined;
     if (at?.track === 'new') { const t = newTrack('text', p); p = insertTrack(p, t); track = t.id; }
-    else if (target && !collides(p, target.id, start, start + TEXT_DURATION, new Set())) track = target.id;
-    else ({ p, track } = placeOnFreeTrack(p, 'text', start, TEXT_DURATION));
-    const clip = newClip('text', track, start, TEXT_DURATION, { text: { ...DEFAULT_TEXT, ...preset.style }, y: preset.y, x: preset.x ?? 0.5 });
-    id = clip.id;
-    return { ...p, clips: [...p.clips, clip] };
+    else if (target && !collides(p, target.id, start, start + span, new Set())) track = target.id;
+    else ({ p, track } = placeOnFreeTrack(p, 'text', start, span));
+    const clips = specs.map((c) => newClip('text', track, start + c.at, c.dur, { text: c.text, x: c.x, y: c.y, anim: c.anim }));
+    ids.push(...clips.map((c) => c.id));
+    return { ...p, clips: [...p.clips, ...clips] };
   });
-  select([id], true);
+  select(ids.slice(0, 1), true);
 }
 
 // ---------------------------------------------------------------- clip edits
