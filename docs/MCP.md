@@ -85,13 +85,15 @@ Long tasks report progress (`notifications/progress`) when the client sends a pr
 
 **Versions and missing media**: `list_versions`, `save_version`, `restore_version`, `list_missing_media`, `relink_media`. Before any destructive assistant edit the app keeps a safety version (reason `assistant`). Screen and camera recording has no tool on purpose: it captures the person's screen, so they start it themselves.
 
+**Review**: `list_comments`, `add_comment`, `resolve_comment` (timestamped review notes; mark one addressed with a short reply), `check_edit` (offline media, black gaps, flash frames, reused footage, black frames, and with `listen` cuts mid-word or repeated words at cuts), `fix_edit_issue`, `get_brief`, `set_brief` (the brief or script saved with the project), `rough_cut_from_script` (finds each script line in the footage and lays out the takes in order), `send_to_editing_app` (FCPXML for Final Cut Pro / DaVinci Resolve, XML for Premiere Pro / Resolve), `fit_text_to_safe_area` (TikTok, Reels or Shorts)
+
 **Projects and export**: `list_projects`, `save_project`, `open_project`, `new_project`, `export` (any preset such as `tiktok`, `reels`, `shorts`, `youtube`, or custom settings; ProRes 4444, WebM and PNG sequences with alpha on a transparent canvas; MP3/WAV, audio stems per track, a range, YouTube chapters; goes through the export queue), `get_export_status`, `cancel_export`
 
 Each tool call appears in the History panel as one named step ("Claude: Ripple trim"). Every tool carries MCP annotations (`readOnlyHint`, `destructiveHint`). Bad arguments come back as a clear error that lists the known fields; unknown clip ids suggest how to find the right ones.
 
 **Resources**: `qve://project` (project settings), `qve://timeline` (the timeline as text), `qve://media` (the media library).
 
-**Prompts**: `make_short` (turn a video into a vertical short), `clean_up_interview` (silences, filler words, loudness, captions), `captions_and_title`, `beat_edit` (cut footage to music), `youtube_ready` (16:9 export with chapters).
+**Prompts**: `address_review_comments` (work through open review notes and resolve each), `rough_cut_from_script`, `make_short` (turn a video into a vertical short), `clean_up_interview` (silences, filler words, loudness, captions), `captions_and_title`, `beat_edit` (cut footage to music), `youtube_ready` (16:9 export with chapters).
 
 ## Security
 
