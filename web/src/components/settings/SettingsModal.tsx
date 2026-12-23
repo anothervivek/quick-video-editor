@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Info, Keyboard, MonitorPlay, Plus, RotateCcw, Settings2, Share, X } from 'lucide-react';
+import { Info, Keyboard, MonitorPlay, Plus, RotateCcw, Settings2, Share, Sparkles, X } from 'lucide-react';
 import { toast } from '../../lib/editor';
 import { api } from '../../lib/api';
 import { app, SettingsTab, useApp } from '../../lib/appState';
@@ -11,6 +11,7 @@ import { useProxies, runningProxies, PROXY_SIZE } from '../../lib/proxy';
 import { QUALITY, setQuality, useView } from '../viewer/viewState';
 import { Segmented } from '../Controls';
 import { SITE_URL, FEEDBACK_EMAIL, feedbackHref, useAppVersion } from '../about/MadeBy';
+import { McpSettings } from './McpSettings';
 import './SettingsModal.css';
 
 const TABS: { value: SettingsTab; label: string; icon: React.ReactNode }[] = [
@@ -18,6 +19,7 @@ const TABS: { value: SettingsTab; label: string; icon: React.ReactNode }[] = [
   { value: 'preview', label: 'Preview', icon: <MonitorPlay size={14} /> },
   { value: 'export', label: 'Export', icon: <Share size={14} /> },
   { value: 'shortcuts', label: 'Shortcuts', icon: <Keyboard size={14} /> },
+  { value: 'assistants', label: 'AI assistants', icon: <Sparkles size={14} /> },
   { value: 'about', label: 'About', icon: <Info size={14} /> },
 ];
 
@@ -45,6 +47,7 @@ export function SettingsModal() {
           {tab === 'preview' && <Preview />}
           {tab === 'export' && <ExportSettings />}
           {tab === 'shortcuts' && <Shortcuts />}
+          {tab === 'assistants' && <McpSettings />}
           {tab === 'about' && <About />}
         </div>
       </div>

@@ -11,6 +11,12 @@ import {
 import { Popover } from './Popover';
 import { AudioSubmenu, GainPopover } from './AudioMenu';
 import { hasSound } from '../../lib/audio/mix';
+import { Eye, EyeOff, FolderOpen, Group, Layers, Link2Off, Ungroup } from 'lucide-react';
+import { groupClips, ungroupClips } from '../../lib/groups';
+import { breakCompound, makeCompound, openCompound } from '../../lib/compound';
+import { CLIP_COLORS, setClipColor, setClipsEnabled } from '../../lib/track-tools';
+import { shortcutLabel } from '../../lib/keymap';
+import './editing.css';
 import './Timeline.css';
 
 export interface MenuState { x: number; y: number; t: number; clip: string | null }
@@ -52,6 +58,30 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
       <Item icon={<Copy size={14} />} label="Copy" keys="⌘C" onClick={run(() => copyClips())} />
       <Item icon={<ClipboardPaste size={14} />} label="Paste at the playhead" keys="⌘V" onClick={run(() => pasteClips())} disabled={!canPaste()} />
       <Item icon={<CopyPlus size={14} />} label="Duplicate" keys="⌘D" onClick={run(() => duplicateClips())} />
+      <hr />
+      {sel.length > 1 && !(sel.every((c) => c.group && c.group === sel[0].group)) && <Item icon={<Group size={14} />} label="Group" keys={shortcutLabel('group')} onClick={run(() => groupClips())} />}
+      {sel.some((c) => c.group) && <Item icon={<Ungroup size={14} />} label="Ungroup" keys={shortcutLabel('ungroup')} onClick={run(() => ungroupClips())} />}
+      {sel.length === 1 && sel[0].kind === 'compound' ? (
+        <>
+          <Item icon={<FolderOpen size={14} />} label="Open compound clip" keys={shortcutLabel('openCompound')} onClick={run(() => openCompound(sel[0].id))} />
+          <Item icon={<Link2Off size={14} />} label="Break apart" onClick={run(() => breakCompound(sel[0].id))} />
+        </>
+      ) : (
+        <Item icon={<Layers size={14} />} label="Make compound clip" keys={shortcutLabel('compound')} onClick={run(() => makeCompound())} />
+      )}
+      <Item
+        icon={sel.every((c) => c.disabled) ? <Eye size={14} /> : <EyeOff size={14} />}
+        label={sel.every((c) => c.disabled) ? 'Enable' : 'Disable (skip in preview and export)'}
+        keys={shortcutLabel('toggleEnabled')}
+        onClick={run(() => setClipsEnabled())}
+      />
+      <div className="tlx-menu-speed ed-colors">
+        <span>Label</span>
+        <button className={'ed-swatch none' + (sel.every((c) => !c.color) ? ' on' : '')} title="No label" onClick={run(() => setClipColor(selection, null))} />
+        {CLIP_COLORS.map((col) => (
+          <button key={col.id} className={'ed-swatch' + (sel.every((c) => c.color === col.id) ? ' on' : '')} style={{ background: col.hex }} title={col.name} onClick={run(() => setClipColor(selection, col.id))} />
+        ))}
+      </div>
       <hr />
       <AudioSubmenu sel={sel} run={run} onGain={() => setGain(true)} />
       <hr />

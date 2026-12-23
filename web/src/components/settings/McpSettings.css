@@ -1,0 +1,28 @@
+.mcp-settings { display: flex; flex-direction: column; gap: 10px; }
+.mcp-hero { display: flex; gap: 12px; align-items: flex-start; padding-right: 28px; }
+.mcp-hero p { margin: 4px 0 0; font-size: 11.5px; line-height: 1.5; }
+.mcp-badge { width: 32px; height: 32px; flex: none; border-radius: 9px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); }
+.mcp-status { display: flex; align-items: center; gap: 7px; padding: 9px 12px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--line); font-size: 11.5px; min-width: 0; }
+.mcp-status .dim:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.mcp-spacer { flex: 1; }
+.mcp-dot { width: 8px; height: 8px; border-radius: 50%; background: #6f6f78; flex: none; }
+.mcp-dot.on { background: #32d74b; box-shadow: 0 0 0 3px rgba(50, 215, 75, 0.18); }
+.mcp-sub { margin: 8px 0 0; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--dim); }
+.mcp-copy { display: flex; flex-direction: column; gap: 5px; }
+.mcp-copy-head { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; color: var(--muted); }
+.mcp-copy-head .btn { display: inline-flex; align-items: center; gap: 5px; }
+.mcp-copy pre {
+  margin: 0; padding: 9px 11px; border-radius: 7px; background: var(--bg); border: 1px solid var(--line);
+  font: 10.5px/1.5 var(--mono); color: var(--text); white-space: pre-wrap; word-break: break-all; max-height: 150px; overflow: auto; user-select: text;
+}
+.mcp-hint { margin: 0; color: var(--dim); font-size: 10.5px; word-break: break-all; }
+.mcp-token-row { gap: 6px; }
+.mcp-token-row .btn { display: inline-flex; align-items: center; gap: 5px; }
+.mcp-log { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.mcp-log-row { display: grid; grid-template-columns: 64px 128px minmax(0, 1fr) 52px; gap: 8px; padding: 5px 10px; font-size: 11px; border-bottom: 1px solid var(--line); }
+.mcp-log-row:last-child { border-bottom: 0; }
+.mcp-log-row.bad .mcp-log-tool { color: #ff8a80; }
+.mcp-log-time, .mcp-log-ms { color: var(--dim); font-family: var(--mono); font-size: 10.5px; }
+.mcp-log-ms { text-align: right; }
+.mcp-log-tool { color: var(--accent); font-family: var(--mono); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; }
+.mcp-log-sum { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

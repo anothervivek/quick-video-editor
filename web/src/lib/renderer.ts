@@ -214,7 +214,7 @@ uniform sampler2D uBack;
 uniform sampler2D uLayer;
 uniform float uOpacity;
 uniform int uMode;
-uniform bool uOpaque; // the composite is opaque (the usual case): exactly the classic math
+uniform bool uAlpha; // the composite has alpha (premultiplied): a compound clip's nested picture
 vec3 overlay(vec3 b, vec3 s) { return mix(2.0 * b * s, 1.0 - 2.0 * (1.0 - b) * (1.0 - s), step(0.5, b)); }
 vec3 softLight(vec3 b, vec3 s) {
   vec3 d = mix(sqrt(b), ((16.0 * b - 12.0) * b + 4.0) * b, step(b, vec3(0.25)));
@@ -242,16 +242,16 @@ void main() {
   vec4 l = texture(uLayer, vUv);
   float a = l.a * uOpacity;
   vec3 s = l.a > 1e-5 ? l.rgb / l.a : vec3(0.0);
-  if (uOpaque) {
-    vec3 c = uMode == 0 ? s : blendFn(back.rgb, s);
-    outColor = vec4(mix(back.rgb, c, a), 1.0);
+  if (uAlpha) {
+    // Source-over onto a see-through composite; a blend mode only applies where there is something below.
+    float ab = back.a;
+    vec3 b = ab > 1e-5 ? back.rgb / ab : vec3(0.0);
+    vec3 c = uMode == 0 ? s : mix(s, blendFn(b, s), ab);
+    outColor = vec4(c * a + back.rgb * (1.0 - a), a + ab * (1.0 - a));
     return;
   }
-  // Transparent canvas: the composite is premultiplied. Blend modes act where the
-  // backdrop is (W3C compositing), then source-over.
-  vec3 b = back.a > 1e-5 ? back.rgb / back.a : vec3(0.0);
-  vec3 c = uMode == 0 ? s : mix(s, blendFn(b, s), back.a);
-  outColor = vec4(mix(back.rgb, c, a), a + back.a * (1.0 - a));
+  vec3 c = uMode == 0 ? s : blendFn(back.rgb, s);
+  outColor = vec4(mix(back.rgb, c, a), 1.0);
 }`;
 
 const FINAL_FRAG = `#version 300 es
@@ -331,6 +331,8 @@ export interface LayerDesc {
   matte?: string | null; // texture key of a segmentation matte (red = keep)
   wipe?: number | null;
   effects?: EffectPass[];
+  /** The source texture is premultiplied (a nested composite from drawToTexture). */
+  premul?: boolean;
 }
 
 export type FrameItem =
@@ -656,8 +658,44 @@ export class Renderer {
   }
 
   dropTexture(key: string) {
+    const nested = this.nested.get(key);
+    if (nested) {
+      this.gl.deleteTexture(nested.tex); this.gl.deleteFramebuffer(nested.fbo);
+      this.nested.delete(key); this.textures.delete(key);
+      return;
+    }
     const t = this.textures.get(key);
     if (t) { this.gl.deleteTexture(t.tex); this.textures.delete(key); }
+  }
+
+  /** Render targets that hold nested composites (compound clips), by texture key. */
+  private nested = new Map<string, Target>();
+  /** True while drawToTexture composites: blends keep the composite's alpha. */
+  private keepAlpha = false;
+
+  /**
+   * Composite `frame` into texture `key` (render size, premultiplied, transparent
+   * where nothing is drawn): the picture of a compound clip. Call it while
+   * building the outer frame, before draw().
+   */
+  drawToTexture(key: string, frame: FrameDesc) {
+    const W = this.canvas.width, H = this.canvas.height;
+    let t = this.nested.get(key);
+    if (!t) {
+      this.textures.get(key) && this.dropTexture(key);
+      t = this.newTarget(W, H);
+      this.nested.set(key, t);
+    } else this.sizeTarget(t, W, H);
+    const splitPx = this.bypass ? 1e9 : this.split >= 0 ? this.split * W : -1;
+    this.keepAlpha = true;
+    let comp: Target;
+    try {
+      comp = this.composite(frame, splitPx, [0, 0, 0, 0]);
+    } finally {
+      this.keepAlpha = false;
+    }
+    this.copy(comp, t);
+    this.textures.set(key, { tex: t.tex, w: W, h: H });
   }
 
   textureKeys() {
@@ -733,7 +771,7 @@ export class Renderer {
     gl.useProgram(P.p);
     const { w, h } = l.box;
     const src = stage !== 'shape', shape = stage !== 'source';
-    gl.uniform1i(u.uPremulIn, src ? 0 : 1);
+    gl.uniform1i(u.uPremulIn, src && !l.premul ? 0 : 1);
     gl.uniformMatrix3fv(u.uM, false, quadM);
     gl.uniformMatrix3fv(u.uMC, false, canvasM);
     gl.uniform1f(u.uCanvasW, this.canvas.width);
@@ -950,7 +988,7 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE0);
     gl.uniform1f(this.blendP.u.uOpacity, opacity);
     gl.uniform1i(this.blendP.u.uMode, BLEND_INDEX[mode] ?? 0);
-    gl.uniform1i(this.blendP.u.uOpaque, this.transparent ? 0 : 1);
+    gl.uniform1i(this.blendP.u.uAlpha, this.keepAlpha || this.transparent ? 1 : 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     return out;
   }
@@ -990,9 +1028,33 @@ export class Renderer {
     const splitPx = this.bypass ? 1e9 : this.split >= 0 ? this.split * W : -1;
     const T = this.targets;
 
+    const comp = this.composite(frame, splitPx, this.transparent ? [0, 0, 0, 0] : [this.bg[0], this.bg[1], this.bg[2], 1]);
+    this.trimPool();
+
+    // Finish: vignette + grain, to the screen or the read-back buffer.
+    this.bindTarget(toScreen ? null : T.out);
+    gl.disable(gl.BLEND);
+    const F = this.finalP;
+    gl.useProgram(F.p);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, comp.tex);
+    gl.uniform1i(F.u.uComp, 0);
+    gl.uniform1f(F.u.uVig, this.finish.vignette);
+    gl.uniform1f(F.u.uVigSize, this.finish.vignetteSize);
+    // ffmpeg noise: uniform ±strength/2 on 8-bit limited-range luma.
+    gl.uniform1f(F.u.uGrain, this.finish.noise / 219);
+    gl.uniform1f(F.u.uSeed, Math.random() * 1000);
+    gl.uniform1f(F.u.uSplit, splitPx);
+    gl.uniform1i(F.u.uFlipY, toScreen ? 0 : 1);
+    gl.uniform1i(F.u.uAlphaOut, this.alphaOut ? 1 : 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  /** Background + every item of a frame onto compA/compB; returns the one holding the result. */
+  private composite(frame: FrameDesc, splitPx: number, clearColor: [number, number, number, number]): Target {
+    const T = this.targets;
     let comp = T.compA, next = T.compB;
-    if (this.transparent) this.clear(comp, 0, 0, 0, 0);
-    else this.clear(comp, this.bg[0], this.bg[1], this.bg[2], 1);
+    this.clear(comp, ...clearColor);
     if (frame.bg) this.drawBackground(frame.bg, comp, splitPx);
 
     for (const item of frame.items) {
@@ -1016,25 +1078,7 @@ export class Renderer {
         if (this.runEffect(item.pass, comp, next, comp.h)) [comp, next] = [next, comp];
       }
     }
-    this.trimPool();
-
-    // Finish: vignette + grain, to the screen or the read-back buffer.
-    this.bindTarget(toScreen ? null : T.out);
-    gl.disable(gl.BLEND);
-    const F = this.finalP;
-    gl.useProgram(F.p);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, comp.tex);
-    gl.uniform1i(F.u.uComp, 0);
-    gl.uniform1f(F.u.uVig, this.finish.vignette);
-    gl.uniform1f(F.u.uVigSize, this.finish.vignetteSize);
-    // ffmpeg noise: uniform ±strength/2 on 8-bit limited-range luma.
-    gl.uniform1f(F.u.uGrain, this.finish.noise / 219);
-    gl.uniform1f(F.u.uSeed, Math.random() * 1000);
-    gl.uniform1f(F.u.uSplit, splitPx);
-    gl.uniform1i(F.u.uFlipY, toScreen ? 0 : 1);
-    gl.uniform1i(F.u.uAlphaOut, this.alphaOut ? 1 : 0);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    return comp;
   }
 
   /** Pixels of the last draw(frame, false), RGBA, top row first. */

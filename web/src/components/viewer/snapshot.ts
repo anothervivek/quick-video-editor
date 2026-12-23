@@ -41,18 +41,23 @@ function loadImage(url: string): Promise<HTMLImageElement | null> {
   });
 }
 
-/** Render the frame at the playhead at project resolution and return it as a PNG blob. */
-export async function renderFrame(): Promise<Blob> {
+/**
+ * Render the frame at the playhead (or `opts.t`) at project resolution (or with
+ * the long side at most `opts.maxSide`) and return it as a PNG (or JPEG) blob.
+ */
+export async function renderFrame(opts: { t?: number; maxSide?: number; type?: 'image/png' | 'image/jpeg'; quality?: number } = {}): Promise<Blob> {
   const s = editor.get();
   const p = s.project;
-  const t = s.time;
+  const t = opts.t ?? s.time;
+  const k = opts.maxSide ? Math.min(1, opts.maxSide / Math.max(p.canvas.w, p.canvas.h)) : 1;
+  const W = Math.max(2, Math.round(p.canvas.w * k)), H = Math.max(2, Math.round(p.canvas.h * k));
   const fps = p.canvas.fps || 30;
   const st: ComposeState = { project: p, media: s.media, getLut };
 
   const cv = document.createElement('canvas');
   const r = new Renderer(cv);
   try {
-    r.setOutput(p.canvas.w, p.canvas.h, p.canvas.w, p.canvas.h, p.canvas.background);
+    r.setOutput(p.canvas.w, p.canvas.h, W, H, p.canvas.background);
     r.setLut(bakeGrade(s.params, getLut(s.params.lut.id), 64));
     r.setFinish(finishUniforms(s.params.finish));
 
@@ -96,11 +101,11 @@ export async function renderFrame(): Promise<Blob> {
     const px = r.readPixels();
 
     const out = document.createElement('canvas');
-    out.width = p.canvas.w;
-    out.height = p.canvas.h;
+    out.width = W;
+    out.height = H;
     const ctx = out.getContext('2d')!;
-    ctx.putImageData(new ImageData(new Uint8ClampedArray(px.buffer as ArrayBuffer, px.byteOffset, px.byteLength), p.canvas.w, p.canvas.h), 0, 0);
-    return await new Promise<Blob>((resolve, reject) => out.toBlob((b) => (b ? resolve(b) : reject(new Error('Could not encode PNG'))), 'image/png'));
+    ctx.putImageData(new ImageData(new Uint8ClampedArray(px.buffer as ArrayBuffer, px.byteOffset, px.byteLength), W, H), 0, 0);
+    return await new Promise<Blob>((resolve, reject) => out.toBlob((b) => (b ? resolve(b) : reject(new Error('Could not encode the frame'))), opts.type ?? 'image/png', opts.quality));
   } finally {
     r.dispose();
   }

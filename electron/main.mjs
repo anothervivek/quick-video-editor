@@ -278,11 +278,17 @@ app.whenReady().then(async () => {
     const dev = !app.isPackaged && !!process.env.QVE_DEV;
     // A fixed port keeps the page's origin (and its saved panel sizes) the same
     // between launches; fall back to any free port if it's taken.
+    // An AI assistant (MCP) calling while the window is closed or minimized brings it back.
+    const onNeedWindow = () => {
+      if (!serverUrl) return;
+      if (!win) createWindow();
+      else if (win.isMinimized()) win.restore();
+    };
     try {
-      ({ url: serverUrl } = await startServer({ port: Number(process.env.PORT) || 5318, dev }));
+      ({ url: serverUrl } = await startServer({ port: Number(process.env.PORT) || 5318, dev, onNeedWindow }));
     } catch (err) {
       if (err?.code !== 'EADDRINUSE') throw err;
-      ({ url: serverUrl } = await startServer({ port: 0, dev }));
+      ({ url: serverUrl } = await startServer({ port: 0, dev, onNeedWindow }));
     }
   } catch (err) {
     dialog.showErrorBox('Quick Video Editor could not start', String(err?.stack || err));

@@ -1,9 +1,10 @@
 import { memo, useEffect, useState } from 'react';
-import { Activity, AudioLines, Diamond, Repeat, Snowflake, Sparkles, Type, VolumeX } from 'lucide-react';
+import { Activity, AudioLines, Diamond, EyeOff, Layers, Link2, Repeat, Snowflake, Sparkles, Type, VolumeX } from 'lucide-react';
 import { useEditor } from '../../lib/editor';
 import { seek } from '../../lib/actions';
 import { api, MediaItem } from '../../lib/api';
-import { Clip, clipDur } from '../../lib/project';
+import { Clip, Sequence, clipDur, clipEnd } from '../../lib/project';
+import { colorById } from '../../lib/track-tools';
 import { keyframeTimes, sourceTimeAt } from '../../lib/anim';
 import { loadSticker, stickerById, stickerCanvas } from '../../lib/stickers';
 import { effectName } from '../../lib/timeline-actions';
@@ -36,36 +37,44 @@ interface Props {
   item?: MediaItem;
   height: number;
   h: React.MutableRefObject<ClipHandlers>;
+  /** On a locked track: shown, but not editable. */
+  locked?: boolean;
+  /** Kind 'compound': its nested timeline (name and the mini view inside the block). */
+  seq?: Sequence;
 }
 
 export function clipLabel(c: Clip): string {
   if (c.kind === 'text') return c.text?.content.split('\n')[0] || 'Text';
   if (c.kind === 'sticker') { const d = stickerById(c.sticker ?? ''); return d && !d.emoji ? d.name : 'Sticker'; }
   if (c.kind === 'effect') return effectName(c);
+  if (c.kind === 'compound') return 'Compound clip';
   return c.media ?? '';
 }
 
 const fmtSpeed = (v: number) => (v >= 10 ? Math.round(v) : Math.round(v * 100) / 100).toString() + '×';
 
-export const ClipBlock = memo(function ClipBlock({ clip, pps, selected, focus, item, height, h }: Props) {
+export const ClipBlock = memo(function ClipBlock({ clip, pps, selected, focus, item, height, h, locked, seq }: Props) {
   const stab = useEditor((s) => s.stab);
   const tall = useAudioView((s) => s.tall);
   const rev = useEditor((s) => (clip.reverse && clip.media ? s.rev[clip.media] : undefined));
   const st = stabOf(clip, stab);
   const dur = clipDur(clip);
   const w = Math.max(2, dur * pps);
-  const label = clipLabel(clip);
+  const label = clip.kind === 'compound' ? seq?.name ?? 'Compound clip' : clipLabel(clip);
+  const color = colorById(clip.color);
   const inner = height - 4;
   const narrow = w < 44;
   const kfs = focus ? keyframeTimes(clip).filter((t) => t >= -1e-3 && t <= dur + 1e-3) : [];
   const timed = (clip.kind === 'video' || clip.kind === 'audio') && !clip.freeze;
   const speedBadge = timed && (clip.curve && clip.curve.length >= 2 ? 'curve' : Math.abs((clip.speed || 1) - 1) > 1e-3 ? fmtSpeed(clip.speed) : null);
-  const tip = [label, fmtTime(dur), speedBadge === 'curve' ? 'speed curve' : speedBadge, clip.reverse && 'reversed', clip.freeze && 'freeze frame'].filter(Boolean).join(' · ');
+  const tip = [label, fmtTime(dur), speedBadge === 'curve' ? 'speed curve' : speedBadge, clip.reverse && 'reversed', clip.freeze && 'freeze frame',
+    clip.disabled && 'disabled', clip.group && 'grouped (⌥-click to pick one part)', clip.kind === 'compound' && 'double-click to open', locked && 'track locked'].filter(Boolean).join(' · ');
 
   return (
     <div
-      className={`tl-clip ${clip.kind}` + (selected ? ' on' : '') + (item?.error ? ' bad' : '') + (clip.freeze ? ' freeze' : '') + (narrow ? ' narrow' : '')}
-      style={{ left: clip.start * pps, width: w }}
+      className={`tl-clip ${clip.kind}` + (selected ? ' on' : '') + (item?.error ? ' bad' : '') + (clip.freeze ? ' freeze' : '') + (narrow ? ' narrow' : '')
+        + (clip.disabled ? ' disabled' : '') + (locked ? ' locked' : '') + (color ? ' labeled' : '') + (clip.group ? ' grouped' : '')}
+      style={{ left: clip.start * pps, width: w, ...(color ? { ['--label' as string]: color.hex } : {}) }}
       onPointerDown={(e) => h.current.move(e, clip)}
       onDoubleClick={(e) => { e.stopPropagation(); h.current.open(clip); }}
       onContextMenu={(e) => h.current.menu(e, clip)}
@@ -76,11 +85,16 @@ export const ClipBlock = memo(function ClipBlock({ clip, pps, selected, focus, i
       {clip.kind === 'audio' && item && <Waveform clip={clip} pps={pps} width={w} />}
       {clip.kind === 'video' && item?.hasAudio && !clip.freeze && <Waveform clip={clip} pps={pps} width={w} band={tall ? 30 : 15} />}
       {clip.kind === 'sticker' && clip.sticker && <StickerStrip id={clip.sticker} width={w} h={inner} />}
+      {clip.kind === 'compound' && seq && <NestView clip={clip} seq={seq} pps={pps} h={inner} />}
+      {color && <i className="tlx-label-bar" />}
       {clip.fadeIn > 0 && <i className="tl-fade in" style={{ width: Math.min(w, clip.fadeIn * pps) }} />}
       {clip.fadeOut > 0 && <i className="tl-fade out" style={{ width: Math.min(w, clip.fadeOut * pps) }} />}
       <span className="tl-label">
         {clip.kind === 'text' && <Type size={11} strokeWidth={2} />}
         {clip.kind === 'effect' && <Sparkles size={11} strokeWidth={2} />}
+        {clip.kind === 'compound' && <Layers size={11} strokeWidth={2} />}
+        {clip.group && <Link2 size={10} strokeWidth={2.2} className="tlx-group-ico" />}
+        {clip.disabled && <EyeOff size={11} strokeWidth={2} />}
         {label}
       </span>
       {!narrow && (speedBadge || clip.reverse || clip.freeze || st || (clip.smooth && clip.smooth !== 'off') || audioOf(clip).mute || audioOf(clip).fx.length > 0) && (
@@ -121,11 +135,30 @@ export const ClipBlock = memo(function ClipBlock({ clip, pps, selected, focus, i
           <span className="tlx-fadeh out" style={{ right: Math.min(w - 10, clip.fadeOut * pps) }} title="Drag to fade out" onPointerDown={(e) => h.current.fade(e, clip, 'out')} />
         </>
       )}
-      <div className="tl-trim l" onPointerDown={(e) => h.current.trim(e, clip, 'l')} />
-      <div className="tl-trim r" onPointerDown={(e) => h.current.trim(e, clip, 'r')} />
+      {!locked && <div className="tl-trim l" onPointerDown={(e) => h.current.trim(e, clip, 'l')} />}
+      {!locked && <div className="tl-trim r" onPointerDown={(e) => h.current.trim(e, clip, 'r')} />}
     </div>
   );
 });
+
+const NEST_COLORS: Record<string, string> = { video: '#3d7ea6', image: '#3f8f6b', text: '#c9a227', audio: '#2f9e6e', sticker: '#b0559a', effect: '#7d55c7', compound: '#5a6a8a' };
+
+/** A compound clip's content in miniature: one thin row per nested track. */
+function NestView({ clip, seq, pps, h }: { clip: Clip; seq: Sequence; pps: number; h: number }) {
+  const rows = seq.tracks.length || 1;
+  const top = 16, avail = Math.max(6, h - top - 3);
+  const rh = Math.max(2, Math.min(9, avail / rows - 1));
+  return (
+    <div className="tlx-nest">
+      {seq.clips.map((n) => {
+        const a = Math.max(n.start, clip.in), b = Math.min(clipEnd(n), clip.out);
+        if (b <= a) return null;
+        const row = Math.max(0, seq.tracks.findIndex((t) => t.id === n.track));
+        return <i key={n.id} style={{ left: (a - clip.in) * pps, width: Math.max(1, (b - a) * pps - 1), top: top + row * (rh + 1), height: rh, background: NEST_COLORS[n.kind] ?? '#666', opacity: n.disabled ? 0.35 : 0.9 }} />;
+      })}
+    </div>
+  );
+}
 
 /** Filmstrip tiles at the clip's aspect ratio, each showing the source frame under it (speed, reverse and freeze aware). */
 function Filmstrip({ clip, item, pps, width, h }: { clip: Clip; item: MediaItem; pps: number; width: number; h: number }) {

@@ -53,12 +53,24 @@ export const ACTIONS: ActionDef[] = [
   { id: 'undo', label: 'Undo', group: 'Editing', keys: ['Mod+Z'] },
   { id: 'redo', label: 'Redo', group: 'Editing', keys: ['Mod+Shift+Z'] },
   { id: 'crop', label: 'Crop on the canvas', group: 'Editing', keys: ['Mod+Shift+C'] },
+  { id: 'group', label: 'Group clips', group: 'Editing', keys: ['Mod+G'] },
+  { id: 'ungroup', label: 'Ungroup', group: 'Editing', keys: ['Mod+Shift+G'] },
+  { id: 'compound', label: 'Make compound clip', group: 'Editing', keys: ['Alt+G'] },
+  { id: 'openCompound', label: 'Open compound clip', group: 'Editing', keys: ['Alt+Enter'] },
+  { id: 'closeCompound', label: 'Close compound clip', group: 'Editing', keys: ['Mod+ArrowUp'] },
+  { id: 'toggleEnabled', label: 'Enable / disable clip', group: 'Editing', keys: ['Shift+E'] },
 
   { id: 'zoomIn', label: 'Zoom in', group: 'Timeline', keys: ['Mod+=', 'Mod++', '=', '+'] },
   { id: 'zoomOut', label: 'Zoom out', group: 'Timeline', keys: ['Mod+-', '-'] },
   { id: 'zoomFit', label: 'Zoom to fit', group: 'Timeline', keys: ['Shift+Z', '0'] },
   { id: 'marker', label: 'Add a marker', group: 'Timeline', keys: ['M'] },
   { id: 'snapping', label: 'Snapping on / off', group: 'Timeline', keys: ['N'] },
+  { id: 'toolSelect', label: 'Select tool', group: 'Timeline', keys: ['V'] },
+  { id: 'toolRipple', label: 'Ripple trim tool', group: 'Timeline', keys: ['B'] },
+  { id: 'toolRoll', label: 'Roll tool', group: 'Timeline', keys: ['R'] },
+  { id: 'toolSlip', label: 'Slip tool', group: 'Timeline', keys: ['Y'] },
+  { id: 'toolSlide', label: 'Slide tool', group: 'Timeline', keys: ['U'] },
+  { id: 'history', label: 'History panel', group: 'Timeline', keys: ['Mod+Shift+H'] },
 
   { id: 'compare', label: 'Before / after split view', group: 'View', keys: ['C'] },
   { id: 'bypass', label: 'Show the original (hold)', group: 'View', keys: ['\\'], hold: true },
@@ -72,6 +84,7 @@ export const ACTIONS: ActionDef[] = [
   { id: 'import', label: 'Import media', group: 'File', keys: ['Mod+I'] },
   { id: 'settings', label: 'Settings', group: 'File', keys: ['Mod+,'] },
   { id: 'help', label: 'Keyboard shortcuts', group: 'File', keys: ['?'] },
+  { id: 'palette', label: 'Command palette', group: 'File', keys: ['Mod+K'] },
 ];
 
 const byId = new Map(ACTIONS.map((a) => [a.id, a]));
@@ -205,6 +218,11 @@ export function registerActions(map: Record<string, Handler>, release?: Record<s
     for (const [id, fn] of Object.entries(map)) handlers.set(id, (handlers.get(id) ?? []).filter((f) => f !== fn));
     for (const id of Object.keys(release ?? {})) releases.delete(id);
   };
+}
+
+/** Is something handling this action right now? */
+export function hasAction(id: string) {
+  return !!handlers.get(id)?.length;
 }
 
 /** Run an action as if its key was pressed (menus, buttons). */
