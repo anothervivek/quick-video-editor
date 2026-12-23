@@ -1,8 +1,8 @@
-import { useRef, useState } from 'react';
 import { editor, useEditor, setParams, setProject, replaceParams, ColorSection } from '../lib/editor';
 import { updateClip } from '../lib/actions';
-import { DEFAULT_PARAMS, GradeParams, Wheel, isDefault } from '../lib/grade';
-import { Pt, curveFn, isIdentityCurve, IDENTITY_CURVE } from '../lib/curves';
+import { DEFAULT_PARAMS, GradeParams, isDefault } from '../lib/grade';
+import { CurvesSection, HslSection, WheelsSection } from './color/GradeControls';
+import { PanelScopes } from './color/ScopesPanel';
 import { ASPECT_PRESETS, Canvas, Clip, aspectOf, canvasFor } from '../lib/project';
 import { Slider, Section, Segmented, Switch } from './Controls';
 import { ClipInspector } from './inspector/ClipInspector';
@@ -68,6 +68,7 @@ const COLOR_SECTIONS: { value: ColorSection; label: string }[] = [
   { value: 'basic', label: 'Basic' },
   { value: 'curves', label: 'Curves' },
   { value: 'wheels', label: 'Wheels' },
+  { value: 'hsl', label: 'HSL' },
   { value: 'effects', label: 'Effects' },
 ];
 
@@ -77,6 +78,7 @@ function ColorTab({ clip }: { clip?: Clip }) {
   const gradable = clip && (clip.kind === 'video' || clip.kind === 'image');
   return (
     <>
+      <PanelScopes />
       {gradable && <ScopeSwitch scope="edit" />}
       <div className="row space">
         <span className="hint">One look for the whole edit.</span>
@@ -93,6 +95,7 @@ function ColorTab({ clip }: { clip?: Clip }) {
       {section === 'basic' && <AdjustTab />}
       {section === 'curves' && <CurvesTab />}
       {section === 'wheels' && <WheelsTab />}
+      {section === 'hsl' && <HslTab />}
       {section === 'effects' && <EffectsTab />}
     </>
   );
@@ -226,167 +229,19 @@ export function AspectShape({ value }: { value: string }) {
   return <i className="aspect-shape" style={{ width: a * s, height: b * s }} />;
 }
 
-// ---------------------------------------------------------------- curves
-
-type Channel = 'rgb' | 'r' | 'g' | 'b';
-const CH_COLOR: Record<Channel, string> = { rgb: '#ffffff', r: '#ff5a5a', g: '#5aff8c', b: '#5a9cff' };
+// ---------------------------------------------------------------- curves, wheels, HSL (shared with the clip Adjust tab)
 
 function CurvesTab() {
   const curves = useEditor((s) => s.params.curves);
-  const [ch, setCh] = useState<Channel>('rgb');
-  const dirty = (Object.keys(curves) as Channel[]).some((k) => !isIdentityCurve(curves[k]));
-  const setCurve = (pts: Pt[]) => setParams((p) => ({ ...p, curves: { ...p.curves, [ch]: pts } }));
-  return (
-    <Section
-      id="look-curves"
-      title="Curves"
-      dirty={dirty}
-      onReset={() => setParams((p) => ({ ...p, curves: DEFAULT_PARAMS.curves }))}
-      right={
-        <div className="channel-pick">
-          {(['rgb', 'r', 'g', 'b'] as Channel[]).map((c) => (
-            <button key={c} className={ch === c ? 'on' : ''} onClick={() => setCh(c)} style={{ ['--c' as string]: CH_COLOR[c] }}>
-              {c === 'rgb' ? 'RGB' : c.toUpperCase()}
-            </button>
-          ))}
-        </div>
-      }
-    >
-      <CurveEditor key={ch} points={curves[ch]} color={CH_COLOR[ch]} ghosts={(['rgb', 'r', 'g', 'b'] as Channel[]).filter((c) => c !== ch && !isIdentityCurve(curves[c])).map((c) => ({ pts: curves[c], color: CH_COLOR[c] }))} onChange={setCurve} />
-      <div className="row space">
-        <span className="hint inline">Click to add · drag to move · double-click to remove</span>
-        <button className="btn ghost sm" onClick={() => setCurve(IDENTITY_CURVE)}>Reset {ch.toUpperCase()}</button>
-      </div>
-    </Section>
-  );
+  return <CurvesSection id="look-curves" value={curves} onChange={(c) => setParams((p) => ({ ...p, curves: c }))} />;
 }
-
-const S = 256;
-
-function curvePath(pts: Pt[]) {
-  const f = curveFn(pts);
-  let d = '';
-  for (let i = 0; i <= 64; i++) {
-    const x = i / 64;
-    d += `${i ? 'L' : 'M'}${(x * S).toFixed(1)},${((1 - Math.min(1, Math.max(0, f(x)))) * S).toFixed(1)}`;
-  }
-  return d;
-}
-
-function CurveEditor({ points, color, ghosts, onChange }: { points: Pt[]; color: string; ghosts: { pts: Pt[]; color: string }[]; onChange: (p: Pt[]) => void }) {
-  const svg = useRef<SVGSVGElement>(null);
-  const pts = [...points].sort((a, b) => a[0] - b[0]);
-
-  const toPt = (e: { clientX: number; clientY: number }): Pt => {
-    const r = svg.current!.getBoundingClientRect();
-    return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, 1 - (e.clientY - r.top) / r.height))];
-  };
-
-  const drag = (index: number, start: Pt[]) => {
-    const isEnd = index === 0 || index === start.length - 1;
-    const move = (ev: PointerEvent) => {
-      const [x, y] = toPt(ev);
-      const next = start.map((p) => [...p] as Pt);
-      const lo = index > 0 ? next[index - 1][0] + 0.01 : 0;
-      const hi = index < next.length - 1 ? next[index + 1][0] - 0.01 : 1;
-      next[index] = [isEnd ? next[index][0] : Math.min(hi, Math.max(lo, x)), y];
-      onChange(next);
-    };
-    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
-  };
-
-  const onDown = (e: React.PointerEvent) => {
-    if ((e.target as Element).tagName === 'circle') return;
-    const [x] = toPt(e);
-    const y = curveFn(pts)(x);
-    const next = [...pts, [x, y] as Pt].sort((a, b) => a[0] - b[0]);
-    if (next.some((p, i) => i > 0 && p[0] - next[i - 1][0] < 0.02)) return;
-    onChange(next);
-    drag(next.findIndex((p) => p[0] === x), next);
-  };
-
-  return (
-    <svg ref={svg} className="curve" viewBox={`0 0 ${S} ${S}`} onPointerDown={onDown}>
-      {[1, 2, 3].map((i) => (
-        <g key={i} stroke="var(--line-2)" strokeWidth={1}>
-          <line x1={(i * S) / 4} y1={0} x2={(i * S) / 4} y2={S} />
-          <line x1={0} y1={(i * S) / 4} x2={S} y2={(i * S) / 4} />
-        </g>
-      ))}
-      <line x1={0} y1={S} x2={S} y2={0} stroke="var(--line-2)" strokeDasharray="3 4" />
-      {ghosts.map((g, i) => <path key={i} d={curvePath(g.pts)} stroke={g.color} strokeOpacity={0.35} fill="none" strokeWidth={1.2} />)}
-      <path d={curvePath(pts)} stroke={color} fill="none" strokeWidth={1.8} />
-      {pts.map((p, i) => (
-        <circle
-          key={i}
-          cx={p[0] * S}
-          cy={(1 - p[1]) * S}
-          r={5.5}
-          fill="#000"
-          stroke={color}
-          strokeWidth={1.6}
-          onPointerDown={(e) => { e.stopPropagation(); drag(i, pts); }}
-          onDoubleClick={() => i > 0 && i < pts.length - 1 && onChange(pts.filter((_, j) => j !== i))}
-        />
-      ))}
-    </svg>
-  );
-}
-
-// ---------------------------------------------------------------- color wheels
-
-type WheelKey = 'shadows' | 'midtones' | 'highlights';
 
 function WheelsTab() {
   const wheels = useEditor((s) => s.params.wheels);
-  const dirty = JSON.stringify(wheels) !== JSON.stringify(DEFAULT_PARAMS.wheels);
-  const set = (k: WheelKey) => (w: Wheel) => setParams((p) => ({ ...p, wheels: { ...p.wheels, [k]: w } }));
-  return (
-    <Section id="look-wheels" title="Color wheels" dirty={dirty} onReset={() => setParams((p) => ({ ...p, wheels: DEFAULT_PARAMS.wheels }))}>
-      <div className="wheels">
-        <ColorWheel label="Shadows" value={wheels.shadows} onChange={set('shadows')} />
-        <ColorWheel label="Midtones" value={wheels.midtones} onChange={set('midtones')} />
-        <ColorWheel label="Highlights" value={wheels.highlights} onChange={set('highlights')} />
-      </div>
-      <p className="hint">Drag the dot to tint a tonal range. The slider under each wheel brightens or darkens it. Double-click a wheel to reset it.</p>
-    </Section>
-  );
+  return <WheelsSection id="look-wheels" value={wheels} onChange={(w) => setParams((p) => ({ ...p, wheels: w }))} />;
 }
 
-function ColorWheel({ label, value, onChange }: { label: string; value: Wheel; onChange: (w: Wheel) => void }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const down = (e: React.PointerEvent) => {
-    const r = ref.current!.getBoundingClientRect();
-    const move = (ev: { clientX: number; clientY: number }) => {
-      let x = ((ev.clientX - r.left) / r.width) * 2 - 1;
-      let y = ((ev.clientY - r.top) / r.height) * 2 - 1;
-      const len = Math.hypot(x, y);
-      if (len > 1) { x /= len; y /= len; }
-      onChange({ ...value, x, y });
-    };
-    move(e);
-    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
-  };
-  return (
-    <div className="wheel">
-      <div ref={ref} className="wheel-disc" onPointerDown={down} onDoubleClick={() => onChange({ x: 0, y: 0, l: 0 })}>
-        <div className="wheel-puck" style={{ left: `${(value.x + 1) * 50}%`, top: `${(value.y + 1) * 50}%` }} />
-      </div>
-      <span className="wheel-label">{label}</span>
-      <input
-        type="range"
-        className="mini"
-        min={-100}
-        max={100}
-        value={value.l}
-        onChange={(e) => onChange({ ...value, l: Number(e.target.value) })}
-        onDoubleClick={() => onChange({ ...value, l: 0 })}
-        style={{ ['--from' as string]: `${Math.min(50, (value.l + 100) / 2)}%`, ['--to' as string]: `${Math.max(50, (value.l + 100) / 2)}%` }}
-      />
-    </div>
-  );
+function HslTab() {
+  const hsl = useEditor((s) => s.params.hsl);
+  return <HslSection id="look-hsl" value={hsl} onChange={(h) => setParams((p) => ({ ...p, hsl: h }))} />;
 }

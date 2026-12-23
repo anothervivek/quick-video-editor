@@ -15,6 +15,7 @@ import { useView, view } from './viewer/viewState';
 import { renderFrame, saveFrame } from './viewer/snapshot';
 import { startCrop } from './viewer/CropOverlay';
 import './viewer/Viewer.css';
+import { ExposureBadge, ViewerScopesDock } from './color/ScopesPanel';
 
 // Player handles for automated checks (Electron snapshot runs) and the console.
 (window as unknown as { __qveViewer: unknown }).__qveViewer = { view, saveFrame, renderFrame, startCrop };
@@ -161,6 +162,7 @@ export function Viewer() {
 
   return (
     <div className={'viewer' + (fullscreen ? ' is-fullscreen' : '')} ref={viewerRef}>
+      <div className="viewer-main">
       <div
         className={'stage' + (panning ? ' pan-' + panning : '') + (cropping ? ' cropping' : '')}
         ref={stageRef}
@@ -189,11 +191,14 @@ export function Viewer() {
         {empty && <EmptyState />}
         {!empty && preparing > 0 && <div className="stage-badge">Preparing preview…</div>}
         {cropping && <CropBar />}
+        <ExposureBadge />
         {zoomed && !cropping && (
           <button className="stage-zoom" onClick={() => view.set({ zoom: 'fit', pan: { x: 0, y: 0 } })} title="Back to fit">
             {Math.round((zoom as number) * 100)}% · Fit
           </button>
         )}
+      </div>
+      {!fullscreen && <ViewerScopesDock />}
       </div>
       <Transport fullscreen={fullscreen} onFullscreen={toggleFullscreen} />
     </div>

@@ -150,45 +150,76 @@ export interface Neutrals {
 }
 
 /**
- * Find the neutral areas of a picture: start from gray-world, then keep only
- * pixels that are near-gray once that cast is removed, and refine. Works in
- * linear light (a white-balance error is a per-channel gain there).
+ * Find the neutral areas of a picture. Gray and white things under the same
+ * light share one chromaticity (log R/G, log B/G in linear light) however
+ * strong the cast is, while colored things scatter. So: a 2D histogram of the
+ * chromaticities of moderately saturated, well exposed pixels, its densest
+ * peak (preferring peaks closer to neutral), and the pixels around it.
  */
 export function findNeutrals(s: Samples): Neutrals {
   const n = s.n;
-  const R = new Float32Array(n), G = new Float32Array(n), B = new Float32Array(n);
+  const U = new Float32Array(n), V = new Float32Array(n), W = new Float32Array(n);
   const usable = new Uint8Array(n);
   let ur = 0, ug = 0, ub = 0, un = 0;
   for (let i = 0; i < n; i++) {
     const r = s.px[i * 3], g = s.px[i * 3 + 1], b = s.px[i * 3 + 2];
-    R[i] = toLinear(r); G[i] = toLinear(g); B[i] = toLinear(b);
     const y = lumaOf(r, g, b);
-    // Not too dark (noise), not clipped (clipped channels lie about the cast).
-    if (y > 0.1 && Math.max(r, g, b) < 0.985) { usable[i] = 1; ur += R[i]; ug += G[i]; ub += B[i]; un++; }
+    if (y < 0.08 || Math.max(r, g, b) > 0.985 || Math.min(r, g, b) < 0.01) continue;
+    const R = toLinear(r), G = toLinear(g), B = toLinear(b);
+    U[i] = Math.log(R / G); V[i] = Math.log(B / G);
+    W[i] = Math.sqrt(y); // brighter = more reliable
+    usable[i] = 1; ur += R; ug += G; ub += B; un++;
   }
   if (un < 20) return { idx: new Uint32Array(0), rgb: [0.5, 0.5, 0.5], gains: [1, 1, 1], frac: 0 };
-  let gains: [number, number, number] = [ug / ur, 1, ug / ub];
+  // Histogram over [-1.5, 1.5]² in log units.
+  const N = 48, lo = -1.5, span = 3;
+  const bin = (x: number) => Math.max(0, Math.min(N - 1, Math.floor(((x - lo) / span) * N)));
+  const H = new Float32Array(N * N);
+  for (let i = 0; i < n; i++) if (usable[i]) H[bin(V[i]) * N + bin(U[i])] += W[i];
+  // Smooth (3x3 box twice) so a peak is an area, not one noisy bin.
+  const blur = (a: Float32Array) => {
+    const o = new Float32Array(N * N);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      let sum = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const yy = y + dy, xx = x + dx;
+        if (yy >= 0 && xx >= 0 && yy < N && xx < N) sum += a[yy * N + xx];
+      }
+      o[y * N + x] = sum / 9;
+    }
+    return o;
+  };
+  const Hs = blur(blur(H));
+  let best = -1, bx = 0, by = 0;
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const u = lo + ((x + 0.5) / N) * span, v = lo + ((y + 0.5) / N) * span;
+    // Prefer neutral-ish peaks; casts mostly run along the blue-amber axis (u and v opposite).
+    const along = (u - v) / Math.SQRT2, across = (u + v) / Math.SQRT2;
+    const score = Hs[y * N + x] * Math.exp(-(along * along) / (2 * 0.6 * 0.6) - (across * across) / (2 * 0.35 * 0.35));
+    if (score > best) { best = score; bx = u; by = v; }
+  }
+  // Refine the peak with the mean of nearby pixels, then select around it.
   let idx: number[] = [];
-  // Thresholds tighten as the estimate improves (chroma of a linear rgb triplet, relative to its level).
-  for (const thr of [0.25, 0.16, 0.11, 0.08]) {
+  let cu = bx, cv = by;
+  for (const rad of [0.12, 0.08, 0.06]) {
     const sel: number[] = [];
-    let sr = 0, sg = 0, sb = 0;
+    let su = 0, sv = 0, sw = 0;
     for (let i = 0; i < n; i++) {
       if (!usable[i]) continue;
-      const r = R[i] * gains[0], g = G[i], b = B[i] * gains[2];
-      const m = (r + g + b) / 3;
-      const c = (Math.max(r, g, b) - Math.min(r, g, b)) / Math.max(1e-4, m);
-      if (c < thr) { sel.push(i); sr += R[i]; sg += G[i]; sb += B[i]; }
+      if (Math.hypot(U[i] - cu, V[i] - cv) > rad) continue;
+      sel.push(i); su += U[i] * W[i]; sv += V[i] * W[i]; sw += W[i];
     }
-    if (sel.length < Math.max(12, un * 0.01)) break;
-    idx = sel;
-    gains = [sg / sr, 1, sg / sb];
+    if (sel.length < Math.max(8, un * 0.003)) break;
+    idx = sel; cu = su / sw; cv = sv / sw;
   }
+  let gains: [number, number, number];
   let frac = idx.length / un;
-  if (!idx.length) {
+  if (idx.length && frac >= 0.01) {
+    gains = [Math.exp(-cu), 1, Math.exp(-cv)];
+  } else {
     // Nothing gray in the picture: fall back to a gentle gray-world (half strength).
     gains = [Math.sqrt(ug / ur), 1, Math.sqrt(ug / ub)];
-    frac = 0;
+    idx = []; frac = 0;
   }
   let sr = 0, sg = 0, sb = 0;
   for (const i of idx) { sr += s.px[i * 3]; sg += s.px[i * 3 + 1]; sb += s.px[i * 3 + 2]; }
