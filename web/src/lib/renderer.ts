@@ -476,12 +476,19 @@ export class Renderer {
   }
 
   hasClipLut(key: string) {
-    return this.clipLuts.has(key);
+    const e = this.clipLuts.get(key);
+    if (e) { this.clipLuts.delete(key); this.clipLuts.set(key, e); } // most recently used last
+    return !!e;
   }
 
   setClipLut(key: string, lut: Lut3D) {
     let e = this.clipLuts.get(key);
-    if (!e) { e = { tex: this.new3D(), size: lut.size }; this.clipLuts.set(key, e); }
+    if (!e) {
+      // Keyframed or dragged adjustments make a new LUT per value: keep only the recent ones.
+      if (this.clipLuts.size >= 48) this.dropClipLut(this.clipLuts.keys().next().value!);
+      e = { tex: this.new3D(), size: lut.size };
+      this.clipLuts.set(key, e);
+    }
     this.upload3D(e.tex, lut);
     e.size = lut.size;
   }

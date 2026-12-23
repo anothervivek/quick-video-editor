@@ -3,10 +3,12 @@ import { useEditor, editor, setProject, toast } from '../../lib/editor';
 import { updateClip } from '../../lib/actions';
 import { Clip, ClipAdjust, DEFAULT_ADJUST } from '../../lib/project';
 import { Section, Slider } from '../Controls';
+import { KfSlider, KeyframeStrip } from './keyframes';
 
 type Num = Exclude<keyof ClipAdjust, 'lut'>;
 const isDefault = (a: ClipAdjust) => JSON.stringify(a) === JSON.stringify(DEFAULT_ADJUST);
-const groupDirty = (a: ClipAdjust, keys: Num[]) => keys.some((k) => a[k] !== DEFAULT_ADJUST[k]);
+const kfPath = (k: Num) => `adjust.${k}`;
+const groupDirty = (c: Clip, a: ClipAdjust, keys: Num[]) => keys.some((k) => a[k] !== DEFAULT_ADJUST[k] || !!c.kf?.[kfPath(k)]?.length);
 
 const LIGHT: Num[] = ['exposure', 'brightness', 'contrast', 'highlights', 'shadows'];
 const COLOR: Num[] = ['temperature', 'tint', 'hue', 'saturation', 'vibrance'];
@@ -29,14 +31,20 @@ export function ScopeSwitch({ scope }: { scope: 'clip' | 'edit' }) {
 export function AdjustTab({ clip }: { clip: Clip }) {
   const a = clip.adjust ?? DEFAULT_ADJUST;
   const set = (patch: Partial<ClipAdjust>) => updateClip(clip.id, { adjust: { ...a, ...patch } }, `adjust:${clip.id}`);
-  const reset = (keys: Num[]) => set(Object.fromEntries(keys.map((k) => [k, DEFAULT_ADJUST[k]])) as Partial<ClipAdjust>);
+  // Resetting a group also drops its keyframes.
+  const reset = (keys: Num[]) => {
+    const kf = { ...clip.kf };
+    for (const k of keys) delete kf[kfPath(k)];
+    updateClip(clip.id, { kf, adjust: { ...a, ...Object.fromEntries(keys.map((k) => [k, DEFAULT_ADJUST[k]])) } }, `adjust:${clip.id}`);
+  };
   const s = (k: Num, label: string, opts: { min?: number; max?: number; format?: (v: number) => string; display?: [(v: number) => number, (n: number) => number] } = {}) => (
-    <Slider key={k} label={label} value={a[k]} min={opts.min ?? -100} max={opts.max ?? 100} defaultValue={0} onChange={(v) => set({ [k]: v })} format={opts.format} display={opts.display} />
+    <KfSlider key={k} clip={clip} path={kfPath(k)} label={label} min={opts.min ?? -100} max={opts.max ?? 100} defaultValue={0} format={opts.format} display={opts.display} />
   );
   const others = useEditor((st) => st.project.clips.filter((c) => c.id !== clip.id && (c.kind === 'video' || c.kind === 'image')).length);
 
   const applyAll = () => {
     setProject((p) => ({ ...p, clips: p.clips.map((c) => (c.kind === 'video' || c.kind === 'image' ? { ...c, adjust: a } : c)) }));
+    if (Object.keys(clip.kf ?? {}).some((k) => k.startsWith('adjust.'))) toast('Copied the base values; keyframes stay on this clip');
     toast(`Applied to ${others + 1} clips`);
   };
 
@@ -44,27 +52,28 @@ export function AdjustTab({ clip }: { clip: Clip }) {
     <>
       <ScopeSwitch scope="clip" />
       <ClipFilter clip={clip} />
-      <Section id="adj-light" title="Light" dirty={groupDirty(a, LIGHT)} onReset={() => reset(LIGHT)}>
+      <Section id="adj-light" title="Light" dirty={groupDirty(clip, a, LIGHT)} onReset={() => reset(LIGHT)}>
         {s('exposure', 'Exposure', { format: (v) => (v / 50).toFixed(2) + ' EV', display: [(v) => v / 50, (n) => n * 50] })}
         {s('brightness', 'Brightness')}
         {s('contrast', 'Contrast')}
         {s('highlights', 'Highlights')}
         {s('shadows', 'Shadows')}
       </Section>
-      <Section id="adj-color" title="Color" dirty={groupDirty(a, COLOR)} onReset={() => reset(COLOR)}>
+      <Section id="adj-color" title="Color" dirty={groupDirty(clip, a, COLOR)} onReset={() => reset(COLOR)}>
         {s('temperature', 'Temperature')}
         {s('tint', 'Tint')}
         {s('hue', 'Hue', { min: -180, max: 180, format: (v) => `${Math.round(v)}°` })}
         {s('saturation', 'Saturation')}
         {s('vibrance', 'Vibrance')}
       </Section>
-      <Section id="adj-finish" title="Finish" dirty={groupDirty(a, FINISH)} onReset={() => reset(FINISH)}>
+      <Section id="adj-finish" title="Finish" dirty={groupDirty(clip, a, FINISH)} onReset={() => reset(FINISH)}>
         {s('fade', 'Fade', { min: 0 })}
         {s('vignette', 'Vignette', { min: 0 })}
       </Section>
+      <KeyframeStrip clip={clip} paths={[...LIGHT, ...COLOR, ...FINISH].map(kfPath)} title="Adjustment keyframes" />
       <div className="row adj-actions">
         <button className="btn sm grow" onClick={applyAll} disabled={!others} title="Give every video and photo clip these adjustments"><CopyCheck size={13} /> Apply to all clips</button>
-        <button className="btn sm ghost" onClick={() => updateClip(clip.id, { adjust: DEFAULT_ADJUST })} disabled={isDefault(a)}><RotateCcw size={13} /> Reset</button>
+        <button className="btn sm ghost" onClick={() => updateClip(clip.id, { adjust: DEFAULT_ADJUST, kf: Object.fromEntries(Object.entries(clip.kf ?? {}).filter(([k]) => !k.startsWith('adjust.'))) })} disabled={isDefault(a) && !Object.keys(clip.kf ?? {}).some((k) => k.startsWith('adjust.'))}><RotateCcw size={13} /> Reset</button>
       </div>
     </>
   );

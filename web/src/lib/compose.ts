@@ -48,8 +48,10 @@ export function adjustParams(a: ClipAdjust): GradeParams {
 
 /** Texture key of the clip's own adjust LUT (baked on demand), or null. */
 function clipLutKey(c: Clip, r: Renderer, getLut: ComposeState['getLut']): string | null {
-  const a = c.adjust;
-  if (!a || isDefaultAdjust({ ...a, sharpen: 0, vignette: 0 } as ClipAdjust) && !a.lut.id) return null;
+  if (!c.adjust) return null;
+  // Keyframed values change every frame: whole steps look the same and bake far fewer LUTs.
+  const a = Object.fromEntries(Object.entries(c.adjust).map(([k, v]) => [k, typeof v === 'number' ? Math.round(v) : v])) as unknown as ClipAdjust;
+  if (isDefaultAdjust({ ...a, sharpen: 0, vignette: 0 } as ClipAdjust) && !a.lut.id) return null;
   const { sharpen: _s, vignette: _v, ...rest } = a;
   const key = 'adj:' + JSON.stringify(rest);
   if (!r.hasClipLut(key)) {
