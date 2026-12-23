@@ -21,7 +21,19 @@ import { ContextMenu, MenuState } from './timeline/ContextMenu';
 import { Anchor } from './timeline/Popover';
 import { MixerPanel } from './audio/Mixer';
 import { useAudioView } from '../lib/audio/actions';
+import { registerActions } from '../lib/keymap';
+import { clickSelection, groupClips, groupSpans, trimTargets, ungroupClips, wholeGroupSelected, withGroups } from '../lib/groups';
+import { isLocked, moveTrackTo, setClipsEnabled, setTrackHeight } from '../lib/track-tools';
+import {
+  clipEnds, cutAt, cutSides, rippleEdit, rollEdit, rollRange, setTool, showTwoUp, slideEdit, slideRange, slipEdit, slipRange, useTool,
+} from '../lib/trim-tools';
+import { closeCompound, makeCompound, openCompound, useNest } from '../lib/compound';
+import { toggleHistory, togglePalette, useEditingUi } from '../lib/history';
+import { labelNext, toast } from '../lib/editor';
+import { CommandPalette, HistoryPanel, NestBar, TwoUp } from './timeline/EditingPanels';
+import { avgSpeed } from '../lib/project';
 import './timeline/Timeline.css';
+import './timeline/editing.css';
 
 const HEAD = 176;
 const TRACK_H_NORMAL: Record<Track['type'], number> = { media: 58, text: 34, audio: 46, effect: 32 };
@@ -121,6 +133,12 @@ export function Timeline() {
   const tall = useAudioView((s) => s.tall);
   const mixerOpen = useAudioView((s) => s.mixer);
   const TRACK_H = tall ? TRACK_H_TALL : TRACK_H_NORMAL;
+  const rowH = (t: Track) => t.height ?? TRACK_H[t.type];
+  const tool = useTool();
+  const historyOpen = useEditingUi((s) => s.history);
+  const nested = useNest((s) => s.stack.length > 0);
+  const [trackDrag, setTrackDrag] = useState<{ id: string; y: number } | null>(null);
+  const [trimTip, setTrimTip] = useState<{ x: number; y: number; text: string } | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const rulerRef = useRef<HTMLDivElement>(null);
@@ -253,11 +271,12 @@ export function Timeline() {
       const p = editor.get().project;
       const hits = new Set(base);
       for (const tr of p.tracks) {
+        if (tr.locked) continue;
         const r = laneRefs.current.get(tr.id)?.getBoundingClientRect();
         if (!r || r.bottom < ya || r.top > yb) continue;
         for (const c of p.clips) if (c.track === tr.id && c.start < tb && clipEnd(c) > ta) hits.add(c.id);
       }
-      const next = [...hits];
+      const next = ev.altKey ? [...hits] : withGroups(p, [...hits]);
       const cur = editor.get().selection;
       if (next.length !== cur.length || next.some((id) => !cur.includes(id))) editor.set({ selection: next, selectedTransition: null });
     };
@@ -282,13 +301,18 @@ export function Timeline() {
     e.stopPropagation();
     hideHover();
     const s = editor.get();
+    if (isLocked(s.project, clip)) return;
     if (s.selectedTransition) editor.set({ selectedTransition: null });
+    // ⌥ picks one clip of a group; otherwise a click takes the whole group.
+    const pick = clickSelection(s.project, clip, e.altKey);
     if (e.shiftKey || e.metaKey) {
-      select(s.selection.includes(clip.id) ? s.selection.filter((id) => id !== clip.id) : [...s.selection, clip.id]);
+      select(s.selection.includes(clip.id) ? s.selection.filter((id) => !pick.includes(id)) : [...new Set([...s.selection, ...pick])]);
       return;
     }
     let sel = s.selection;
-    if (!sel.includes(clip.id)) { sel = [clip.id]; select(sel); }
+    if (!sel.includes(clip.id) || (e.altKey && sel.length > 1)) { sel = pick; select(sel); }
+    if (tool === 'slip') return startSlip(e, clip);
+    if (tool === 'slide') return startSlide(e, clip);
     const p0 = s.project;
     const moving = p0.clips.filter((c) => sel.includes(c.id));
     const ignore = new Set(sel);
@@ -381,13 +405,24 @@ export function Timeline() {
     if (e.button !== 0) return;
     e.stopPropagation();
     hideHover();
-    select([clip.id]);
+    const s0 = editor.get();
+    if (isLocked(s0.project, clip)) return;
+    if (tool === 'roll') {
+      const cut = cutAt(s0.project, clip, side);
+      if (cut && !isLocked(s0.project, side === 'l' ? cut.left : cut.right)) return startRoll(e, cut.left, cut.right);
+    }
+    // A selected group trims as one: every member whose edge lines up moves with this one.
+    const targets = e.altKey ? [clip] : trimTargets(s0.project, clip, side, s0.selection);
+    if (targets.length === 1 && !(clip.group && wholeGroupSelected(s0.project, clip, s0.selection))) select([clip.id]);
     editor.set({ selectedTransition: null });
     const s = editor.get();
     const p0 = s.project;
-    const magnet = s.ripple && mainTrack(p0)?.id === clip.track;
-    const { lo, hi } = trimRange(p0, clip, side, magnet);
-    const pts = snapPoints(p0, new Set([clip.id]), s.time);
+    if (tool === 'ripple' && targets.length === 1) return startRipple(e, clip, side);
+    const magnet = s.ripple && mainTrack(p0)?.id === clip.track && targets.length === 1;
+    let { lo, hi } = trimRange(p0, clip, side, magnet);
+    for (const t of targets) { const r = trimRange(p0, t, side, false); lo = Math.max(lo, r.lo); hi = Math.min(hi, r.hi); }
+    const ids = new Set(targets.map((t) => t.id));
+    const pts = snapPoints(p0, ids, s.time);
     const edge0 = side === 'l' ? clip.start : clipEnd(clip);
     const x0 = e.clientX;
     const release = holdZoom();
@@ -403,19 +438,164 @@ export function Timeline() {
       if (line !== null && Math.abs(edge - line) > 1e-6) line = null;
       const p = magnet
         ? applyLinkage(p0, rippleTrim(p0, clip, side, edge))
-        : { ...p0, clips: p0.clips.map((c) => (c.id === clip.id ? trimClip(clip, side, edge) : c)) };
+        : { ...p0, clips: p0.clips.map((c) => (ids.has(c.id) ? trimClip(c, side, edge) : c)) };
       changed = Math.abs(edge - edge0) > 1e-6;
       setSnapLine(line);
+      setTrimTip({ x: ev.clientX, y: ev.clientY, text: `${edge - edge0 >= 0 ? '+' : '−'}${fmtTime(Math.abs(edge - edge0), project.canvas.fps)}${targets.length > 1 ? ` · ${targets.length} clips` : ''}` });
       updateProject(() => p);
     };
     const up = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       setSnapLine(null);
+      setTrimTip(null);
       release();
       if (changed) updateProject(tidyTransitions);
       else { updateProject(() => p0); dropHistory(); }
     };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
+  // ---------------------------------------------------------------- pro trim tools (ripple, roll, slip, slide)
+
+  /**
+   * A drag that rebuilds the project from p0 on every move: `apply(dx in s)`
+   * returns the new project and the readout. One undo step, named `label`.
+   */
+  const toolDrag = (e: React.PointerEvent, label: string, apply: (dt: number, ev: PointerEvent) => { p: Project; tip: string } | null, done?: () => void) => {
+    const p0 = editor.get().project;
+    const x0 = e.clientX;
+    const release = holdZoom();
+    labelNext(label);
+    pushHistory();
+    let changed = false;
+    const move = (ev: PointerEvent) => {
+      const r = apply((ev.clientX - x0) / pps, ev);
+      if (!r) return;
+      changed = r.p !== p0;
+      setTrimTip({ x: ev.clientX, y: ev.clientY, text: r.tip });
+      updateProject(() => r.p);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      release();
+      setTrimTip(null);
+      setSnapLine(null);
+      showTwoUp(null);
+      done?.();
+      if (changed) updateProject(tidyTransitions);
+      else { updateProject(() => p0); dropHistory(); }
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  const sign = (v: number) => `${v >= 0 ? '+' : '−'}${fmtTime(Math.abs(v), project.canvas.fps)}`;
+  const nameOf = (c: Clip) => (c.kind === 'text' ? c.text?.content.split('\n')[0] || 'Text' : c.media ?? c.kind);
+
+  const startRipple = (e: React.PointerEvent, clip: Clip, side: 'l' | 'r') => {
+    const s = editor.get();
+    const pts = snapPoints(s.project, new Set([clip.id]), s.time);
+    const edge0 = side === 'l' ? clip.start : clipEnd(clip);
+    const p0 = s.project;
+    toolDrag(e, `Ripple trim ${nameOf(clip)}`, (dt) => {
+      let edge = edge0 + dt;
+      const sn = side === 'r' ? snapTo(edge, pts) : null;
+      if (sn !== null) edge = sn;
+      setSnapLine(sn);
+      const p = rippleEdit(p0, clip, side, edge);
+      const now = p.clips.find((c) => c.id === clip.id)!;
+      return { p, tip: `Ripple ${sign(clipDur(now) - clipDur(clip))} · later clips follow` };
+    });
+  };
+
+  const startRoll = (e: React.PointerEvent, left: Clip, right: Clip) => {
+    select([left.id, right.id]);
+    const s = editor.get();
+    const p0 = s.project;
+    const cut0 = clipEnd(left);
+    const { lo, hi } = rollRange(p0, left, right);
+    const pts = snapPoints(p0, new Set([left.id, right.id]), s.time);
+    toolDrag(e, `Roll edit ${nameOf(left)} | ${nameOf(right)}`, (dt) => {
+      let cut = cut0 + dt;
+      const sn = snapTo(cut, pts);
+      if (sn !== null) cut = sn;
+      cut = Math.min(hi, Math.max(lo, cut));
+      setSnapLine(sn !== null && Math.abs(sn - cut) < 1e-6 ? sn : null);
+      const p = rollEdit(p0, left, right, cut);
+      const l = p.clips.find((c) => c.id === left.id)!, r = p.clips.find((c) => c.id === right.id)!;
+      showTwoUp({ ...cutSides(l, r), title: 'Roll: move the cut', delta: sign(cut - cut0) });
+      return { p, tip: `Roll ${sign(cut - cut0)}` };
+    });
+  };
+
+  const startSlip = (e: React.PointerEvent, clip: Clip) => {
+    const { lo, hi } = slipRange(clip);
+    if (lo === hi) return toast('Slip works on video, audio and compound clips with media to spare');
+    const p0 = editor.get().project;
+    const avg = clip.kind === 'video' || clip.kind === 'audio' ? avgSpeed(clip) : 1;
+    toolDrag(e, `Slip ${nameOf(clip)}`, (dt) => {
+      // Drag right: the picture moves right with the pointer (earlier source shows).
+      const ds = Math.min(hi, Math.max(lo, -dt * avg * (clip.reverse ? -1 : 1)));
+      const p = slipEdit(p0, clip, ds);
+      const now = p.clips.find((c) => c.id === clip.id)!;
+      showTwoUp({ ...clipEnds(now), title: 'Slip: change the source', delta: `in ${fmtTime(now.in, 100)} · out ${fmtTime(now.out, 100)}` });
+      return { p, tip: `Slip ${sign(ds)}` };
+    });
+  };
+
+  const startSlide = (e: React.PointerEvent, clip: Clip) => {
+    const p0 = editor.get().project;
+    const { lo, hi } = slideRange(p0, clip);
+    toolDrag(e, `Slide ${nameOf(clip)}`, (dt) => {
+      const d = Math.min(hi, Math.max(lo, dt));
+      const p = slideEdit(p0, clip, d);
+      const prev = p.clips.find((c) => c.track === clip.track && c.id !== clip.id && Math.abs(clipEnd(c) - (clip.start + d)) < 1 / 120);
+      const next = p.clips.find((c) => c.track === clip.track && c.id !== clip.id && Math.abs(c.start - (clipEnd(clip) + d)) < 1 / 120);
+      if (prev || next) showTwoUp({ a: prev ? cutSides(prev, clip).a : null, b: next ? cutSides(clip, next).b : null, title: 'Slide: between neighbours', delta: sign(d) });
+      return { p, tip: `Slide ${sign(d)}` };
+    });
+  };
+
+  // ---------------------------------------------------------------- tracks: reorder by drag, resize
+
+  const startTrackDrag = (e: React.PointerEvent, track: Track) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const grid = gridRef.current!.getBoundingClientRect();
+    let index = -1;
+    const move = (ev: PointerEvent) => {
+      const rows = editor.get().project.tracks.map((t) => ({ id: t.id, r: laneRefs.current.get(t.id)?.getBoundingClientRect() })).filter((x) => x.r);
+      let i = rows.findIndex((x) => ev.clientY < x.r!.top + x.r!.height / 2);
+      if (i < 0) i = rows.length;
+      index = i;
+      const y = i < rows.length ? rows[i].r!.top : rows[rows.length - 1].r!.bottom;
+      setTrackDrag({ id: track.id, y: y - grid.top - 1 });
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      setTrackDrag(null);
+      if (index < 0) return;
+      const from = editor.get().project.tracks.findIndex((t) => t.id === track.id);
+      moveTrackTo(track.id, index > from ? index - 1 : index);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
+  const startTrackResize = (e: React.PointerEvent, track: Track) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.detail === 2) { setTrackHeight(track.id, null); return; }
+    const y0 = e.clientY, h0 = rowH(track);
+    labelNext(`Resize ${track.name}`);
+    pushHistory();
+    const move = (ev: PointerEvent) => updateProject((p) => ({ ...p, tracks: p.tracks.map((t) => (t.id === track.id ? { ...t, height: Math.round(Math.max(26, Math.min(160, h0 + ev.clientY - y0))) } : t)) }));
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
   };
@@ -457,8 +637,30 @@ export function Timeline() {
       editor.set({ selectedTransition: null });
       setMenu({ x: e.clientX, y: e.clientY, t: timeAt(e.clientX), clip: c.id });
     },
-    open: (c) => { editor.set({ selectedTransition: null }); select([c.id], true); },
+    open: (c) => {
+      if (isLocked(editor.get().project, c)) return;
+      editor.set({ selectedTransition: null });
+      if (c.kind === 'compound') { openCompound(c.id); return; }
+      select([c.id], true);
+    },
   };
+
+  // Editing shortcuts (bindings in lib/keymap.ts).
+  useEffect(() => registerActions({
+    group: () => { groupClips(); },
+    ungroup: () => { ungroupClips(); },
+    compound: () => { makeCompound(); },
+    openCompound: () => openCompound() || false,
+    closeCompound: () => closeCompound() || false,
+    toggleEnabled: () => setClipsEnabled(),
+    toolSelect: () => setTool('select'),
+    toolRipple: () => setTool('ripple'),
+    toolRoll: () => setTool('roll'),
+    toolSlip: () => setTool('slip'),
+    toolSlide: () => setTool('slide'),
+    history: () => toggleHistory(),
+    palette: () => togglePalette(),
+  }), []);
 
   // ---------------------------------------------------------------- drops from the left panel
 
@@ -515,7 +717,7 @@ export function Timeline() {
     setDropNew(false);
     const tr = s.project.tracks.find((t) => t.id === row);
     const onMain = info.kind === 'sticker' && row === mainTrack(s.project)?.id;
-    const ok = !!tr && trackAccepts(tr, info.kind) && !onMain && !collides(s.project, row, start, start + info.dur, new Set());
+    const ok = !!tr && !tr.locked && trackAccepts(tr, info.kind) && !onMain && !collides(s.project, row, start, start + info.dur, new Set());
     setGhost({ track: row, start, dur: info.dur, ok });
   };
 
@@ -536,7 +738,7 @@ export function Timeline() {
     if (!kind) return;
     const start = dropStart(e.clientX);
     const tr = editor.get().project.tracks.find((t) => t.id === row);
-    const track = row === 'new' ? 'new' : tr && trackAccepts(tr, kind) ? row : null;
+    const track = row === 'new' ? 'new' : tr && !tr.locked && trackAccepts(tr, kind) ? row : null;
     if (it.type === 'text') addText(it.preset, { track, start });
     else if (it.type === 'sticker') addSticker(it.id, { track, start });
     else if (it.type === 'effect') addEffectClip(it.id, { track, start });
@@ -567,10 +769,15 @@ export function Timeline() {
   const closeMenu = useCallback(() => setMenu(null), []);
   const editMarker = useCallback((id: string, a: Anchor) => setMarkerEdit({ id, anchor: a }), []);
   const focusId = selection.length === 1 ? selection[0] : null;
+  // Groups with a selected member get one outline across their lanes.
+  const groupBands = groupSpans(project)
+    .filter((g) => g.clips.some((id) => selection.includes(id)))
+    .map((g) => ({ ...g, top: project.tracks.find((t) => g.tracks.includes(t.id))?.id }));
 
   return (
-    <div className="timeline">
+    <div className={`timeline tool-${tool}` + (nested ? ' nested' : '')}>
       <div className="tl-resize" onPointerDown={startResize} title="Drag to resize" />
+      <NestBar />
       <Toolbar
         pps={pps}
         fitted={ppsSetting === null}
@@ -598,10 +805,13 @@ export function Timeline() {
           </div>
 
           {project.tracks.map((track, i) => (
-            <div key={track.id} className={'tl-row ' + track.type + (track.id === main?.id ? ' main' : '')} style={{ height: TRACK_H[track.type] }}>
-              <TrackHead track={track} first={i === 0} last={i === project.tracks.length - 1} main={track.id === main?.id} />
+            <div key={track.id} className={'tl-row ' + track.type + (track.id === main?.id ? ' main' : '') + (trackDrag?.id === track.id ? ' dragging-track' : '')} style={{ height: rowH(track) }}>
+              <TrackHead
+                track={track} first={i === 0} last={i === project.tracks.length - 1} main={track.id === main?.id}
+                onGrip={(e) => startTrackDrag(e, track)} onResize={(e) => startTrackResize(e, track)}
+              />
               <div
-                className={'tl-lane' + (track.hidden ? ' hidden' : '') + (ghost?.track === track.id ? ' drag-over' : '')}
+                className={'tl-lane' + (track.hidden ? ' hidden' : '') + (track.locked ? ' locked' : '') + (ghost?.track === track.id ? ' drag-over' : '')}
                 ref={(el) => { if (el) laneRefs.current.set(track.id, el); else laneRefs.current.delete(track.id); }}
                 onPointerDown={lanePointerDown}
                 onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, t: Math.max(0, timeAt(e.clientX)), clip: null }); }}
@@ -617,9 +827,14 @@ export function Timeline() {
                     selected={selection.includes(c.id)}
                     focus={focusId === c.id}
                     item={c.media ? media.find((m) => m.name === c.media) : undefined}
-                    height={TRACK_H[track.type]}
+                    height={rowH(track)}
                     h={handlers}
+                    locked={track.locked}
+                    seq={c.kind === 'compound' && c.nest ? project.compounds?.[c.nest] : undefined}
                   />
+                ))}
+                {groupBands.filter((g) => g.tracks.includes(track.id)).map((g) => (
+                  <div key={g.id} className={'tlx-groupband' + (g.top === track.id ? ' tag' : '')} style={{ left: g.start * pps - 2, width: (g.end - g.start) * pps + 4 }} />
                 ))}
                 {track.type === 'media' && (
                   <CutLayer project={project} track={track.id} pps={pps} selectedTransition={selectedTransition} dropCut={dropCut} onOpen={openPicker} />
@@ -649,11 +864,16 @@ export function Timeline() {
           <Playhead pps={pps} scrollRef={scrollRef} />
           <div className="tlx-hover" ref={hoverRef} />
           {snapLine !== null && <div className="tl-snap" style={{ left: HEAD + snapLine * pps }} />}
+          {trackDrag && <div className="tlx-track-drop" style={{ top: trackDrag.y }} />}
           {marquee && <div className="tlx-marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }} />}
         </div>
       </div>
       {mixerOpen && <MixerPanel />}
+      {historyOpen && <HistoryPanel />}
       </div>
+      <CommandPalette />
+      <TwoUp />
+      {trimTip && <div className="ed-trim-tip" style={{ left: trimTip.x, top: trimTip.y }}>{trimTip.text}</div>}
       {picker && <TransitionPicker clipId={picker.clip} anchor={picker.anchor} onClose={closePicker} />}
       {markerEdit && <MarkerEditor id={markerEdit.id} anchor={markerEdit.anchor} onClose={closeMarker} />}
       {menu && <ContextMenu menu={menu} onClose={closeMenu} />}

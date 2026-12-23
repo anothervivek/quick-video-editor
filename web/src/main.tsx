@@ -25,12 +25,13 @@ import * as layouts from './lib/layouts';
 import * as templates from './lib/templates';
 import * as audioFx from './lib/audio/fx';
 import * as audioActions from './lib/audio/actions';
+import * as editing from './lib/editing';
 
 // Handle for automated checks (Electron snapshot runs) and the console.
 (window as unknown as { __qveDebug: unknown }).__qveDebug = {
   editor, setProject, actions, engine, project, renderer: rendererMod, effects, transitions, exporter, timeline,
   appState, settings, keymap, exportQueue, proxy, compose, textStyles, stickers, animations,
-  library, layouts, templates, audioFx, audioActions,
+  library, layouts, templates, audioFx, audioActions, editing,
 };
 
 createRoot(document.getElementById('root')!).render(<App />);

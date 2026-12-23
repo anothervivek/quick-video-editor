@@ -3,6 +3,7 @@
 // named by comparing the snapshots before and after.
 
 import { editor, redo, undo, Snapshot } from './editor';
+import { createStore, useStore } from './store';
 import { GradeParams } from './grade';
 import { Clip, Project } from './project';
 import { stickerById } from './stickers';
@@ -162,4 +163,17 @@ export function jumpToHistory(index: number) {
   const k = editor.get().past.length;
   if (index < k) for (let i = 0; i < k - index; i++) undo();
   else for (let i = 0; i < index - k; i++) redo();
+}
+
+// ---------------------------------------------------------------- panel / palette visibility
+
+
+export const editingUi = createStore<{ history: boolean; palette: boolean }>({ history: localStorage.getItem('qve.history.open') === '1', palette: false });
+export const useEditingUi = <U>(sel: (s: { history: boolean; palette: boolean }) => U) => useStore(editingUi, sel);
+export function toggleHistory(open = !editingUi.get().history) {
+  editingUi.set({ history: open });
+  localStorage.setItem('qve.history.open', open ? '1' : '0');
+}
+export function togglePalette(open = !editingUi.get().palette) {
+  editingUi.set({ palette: open });
 }
