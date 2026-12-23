@@ -149,7 +149,9 @@ function computeLayout(s: TextStyle, unit: number): TextLayout {
   const glow = glowBlur(s, fontPx);
   const reach = Math.max(strokePx, shadowExtent(s, fontPx), glow > 0 ? glow + strokePx : 0);
   const pad = s.background ? fontPx * bgPadOf(s) : reach + fontPx * 0.06;
-  const margin = s.background ? Math.max(0, Math.max(strokePx, glow > 0 ? glow + strokePx : 0) + fontPx * 0.06 - pad) : 0;
+  const margin = s.background
+    ? Math.max(0, Math.max(strokePx, glow > 0 ? glow + strokePx : 0) + fontPx * 0.06 - pad, shadowExtent(s, fontPx))
+    : 0;
   const words = lines.reduce((n, l) => n + (l.match(/\S+/g)?.length ?? 0), 0);
   const base = { lines, fontPx, lineH, pad, strokePx, margin, lineW, words };
 
@@ -323,13 +325,25 @@ export function drawText(ctx: CanvasRenderingContext2D, s: TextStyle, L: TextLay
   ctx.save();
   ctx.scale(k, k);
   const m = L.margin;
+  const setShadow = () => {
+    const d = L.fontPx * shadowDistOf(s);
+    const ang = (num(s.shadowAngle, 90) * Math.PI) / 180;
+    const ox = Math.cos(ang) * d, oy = Math.sin(ang) * d;
+    ctx.shadowColor = shadowRGBA(s.shadowColor);
+    ctx.shadowBlur = L.fontPx * shadowBlurOf(s) * k;
+    ctx.shadowOffsetX = Math.abs(ox) < 1e-9 ? 0 : ox * k;
+    ctx.shadowOffsetY = Math.abs(oy) < 1e-9 ? 0 : oy * k;
+  };
   if (s.background) {
+    // With a background box the box casts the shadow, not the letters.
+    if (s.shadow) setShadow();
     ctx.globalAlpha = s.bgOpacity / 100;
     ctx.fillStyle = s.bgColor;
     ctx.beginPath();
     ctx.roundRect(m, m, L.w - m * 2, L.h - m * 2, L.fontPx * bgRadiusOf(s));
     ctx.fill();
     ctx.globalAlpha = 1;
+    ctx.shadowColor = 'transparent';
   }
   ctx.font = fontString(s, L.fontPx);
   ctx.letterSpacing = `${(s.spacing / 100) * L.fontPx}px`;
@@ -348,15 +362,6 @@ export function drawText(ctx: CanvasRenderingContext2D, s: TextStyle, L: TextLay
   const visible = ps.filter((p) => p.a > 0.001);
 
   const doShadow = s.shadow && !s.background;
-  const setShadow = () => {
-    const d = L.fontPx * shadowDistOf(s);
-    const ang = (num(s.shadowAngle, 90) * Math.PI) / 180;
-    const ox = Math.cos(ang) * d, oy = Math.sin(ang) * d;
-    ctx.shadowColor = shadowRGBA(s.shadowColor);
-    ctx.shadowBlur = L.fontPx * shadowBlurOf(s) * k;
-    ctx.shadowOffsetX = Math.abs(ox) < 1e-9 ? 0 : ox * k;
-    ctx.shadowOffsetY = Math.abs(oy) < 1e-9 ? 0 : oy * k;
-  };
 
   // Outer glow: only the shadow of copies drawn off to the side lands on the canvas.
   const glow = glowBlur(s, L.fontPx);

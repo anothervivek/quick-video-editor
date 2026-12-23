@@ -20,14 +20,21 @@ let serverUrl = null;
 
 function buildMenu() {
   const send = (code) => () => win?.webContents.executeJavaScript(`window.__qve?.${code}`, true);
-  // Undo, redo and select all belong to the editor (timeline + grade), so their
-  // shortcuts are shown but not captured by the menu.
+  const file = (code) => () => win?.webContents.executeJavaScript(`window.__qveFile?.${code}`, true);
+  // Undo, redo, select all and the project file keys belong to the editor, so
+  // their shortcuts are shown but not captured by the menu.
   const editorKey = { registerAccelerator: false };
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { role: 'appMenu' },
     {
       label: 'File',
       submenu: [
+        { label: 'New Project', click: file('newProject()') },
+        { label: 'Open Project…', accelerator: 'CmdOrCtrl+O', ...editorKey, click: file('open()') },
+        { type: 'separator' },
+        { label: 'Save Project', accelerator: 'CmdOrCtrl+S', ...editorKey, click: file('save()') },
+        { label: 'Save Project As…', accelerator: 'Shift+CmdOrCtrl+S', ...editorKey, click: file('saveAs()') },
+        { type: 'separator' },
         { label: 'Import Media…', accelerator: 'CmdOrCtrl+I', click: send('importMedia()') },
         { label: 'Export…', accelerator: 'CmdOrCtrl+E', ...editorKey, click: send('openExport()') },
         { type: 'separator' },

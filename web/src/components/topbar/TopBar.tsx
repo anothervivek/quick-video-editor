@@ -23,6 +23,16 @@ export function TopBar() {
   const save = () => (project.name ? saveProjectAs(project.name).catch((e) => toast(e.message)) : setDialog({ kind: 'save' }));
   const askNew = () => (project.clips.length ? setDialog({ kind: 'new' }) : newProject());
 
+  // The desktop app's File menu (electron/main.mjs) calls these.
+  useEffect(() => {
+    (window as unknown as { __qveFile: unknown }).__qveFile = {
+      newProject: askNew,
+      open: () => setDialog({ kind: 'open' }),
+      save,
+      saveAs: () => setDialog({ kind: 'save' }),
+    };
+  });
+
   // ⌘S save, ⇧⌘S save as, ⌘O open.
   useEffect(() => {
     const down = (e: KeyboardEvent) => {

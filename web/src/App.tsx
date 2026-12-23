@@ -114,7 +114,6 @@ export function App() {
         case 'q': case 'Q': trimToPlayhead('start'); break;
         case 'w': case 'W': trimToPlayhead('end'); break;
         case 'n': case 'N': editor.set((s) => ({ snapping: !s.snapping })); break;
-        case 'l': case 'L': editor.set((s) => ({ loop: !s.loop })); break;
         case 'm': case 'M': if (e.shiftKey) editor.set((s) => ({ previewMuted: !s.previewMuted })); else addMarker(); break;
         case 'z': case 'Z': if (e.shiftKey) zoomFit(); break;
         case 'c': case 'C': editor.set((s) => ({ split: s.split === null ? 0.5 : null })); break;
