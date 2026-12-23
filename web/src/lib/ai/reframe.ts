@@ -40,10 +40,10 @@ export function cancelReframe() {
   abort?.abort();
 }
 
-const FOLLOW: Record<Follow, { dead: number; tau: number; recenter: number }> = {
-  calm: { dead: 0.14, tau: 0.9, recenter: 0.35 },
-  normal: { dead: 0.08, tau: 0.45, recenter: 0.8 },
-  fast: { dead: 0.03, tau: 0.18, recenter: 2 },
+const FOLLOW: Record<Follow, { dead: number; tau: number }> = {
+  calm: { dead: 0.14, tau: 0.6 },
+  normal: { dead: 0.08, tau: 0.3 },
+  fast: { dead: 0.03, tau: 0.12 },
 };
 
 /** Samples per second of source for detection. */
@@ -101,22 +101,32 @@ function window(canvas: { w: number; h: number }, sw: number, sh: number, zoom: 
   return { fw: Math.min(1, canvas.w / (k * sw)), fh: Math.min(1, canvas.h / (k * sh)), k };
 }
 
-/** A camera-operator path: dead zone + slow re-centering, then zero-phase smoothing. */
+/**
+ * A camera-operator path: hold still while the subject stays inside a dead
+ * zone, follow it (no lag) once it leaves, settle again when it stops; then
+ * zero-phase smoothing, which turns starts and stops into gentle eases.
+ */
 export function cameraPath(aim: { t: number; x: number; y: number }[], fw: number, fh: number, follow: Follow): { t: number; x: number; y: number }[] {
   if (!aim.length) return [];
   const f = FOLLOW[follow];
+  const dzx = f.dead * fw, dzy = f.dead * fh;
+  const settle = 0.5; // s the subject must stay put before the camera holds again
   const out: { t: number; x: number; y: number }[] = [];
-  let cx = aim[0].x, cy = aim[0].y;
+  let holding = true;
+  let ax = aim[0].x, ay = aim[0].y;
   for (let i = 0; i < aim.length; i++) {
-    const dt = i ? Math.max(1e-3, aim[i].t - aim[i - 1].t) : 0;
-    const step = (cam: number, target: number, dz: number) => {
-      const d = target - cam;
-      if (Math.abs(d) > dz) return cam + (Math.abs(d) - dz) * Math.sign(d);
-      return cam + d * Math.min(1, f.recenter * dt); // settle back toward the subject
-    };
-    cx = step(cx, aim[i].x, f.dead * fw);
-    cy = step(cy, aim[i].y, f.dead * fh);
-    out.push({ t: aim[i].t, x: cx, y: cy });
+    const p = aim[i];
+    if (holding && (Math.abs(p.x - ax) > dzx || Math.abs(p.y - ay) > dzy)) holding = false;
+    if (!holding) {
+      // Still if it hasn't moved more than half the dead zone over the last `settle` seconds.
+      let j = i;
+      while (j > 0 && p.t - aim[j - 1].t <= settle) j--;
+      const span = p.t - aim[j].t;
+      let still = span >= settle * 0.8;
+      for (let k = j; k <= i && still; k++) if (Math.abs(aim[k].x - p.x) > dzx / 2 || Math.abs(aim[k].y - p.y) > dzy / 2) still = false;
+      if (still) { holding = true; ax = p.x; ay = p.y; }
+    }
+    out.push(holding ? { t: p.t, x: ax, y: ay } : { t: p.t, x: p.x, y: p.y });
   }
   // Zero-phase smoothing with time constant tau.
   const dt = aim.length > 1 ? (aim[aim.length - 1].t - aim[0].t) / (aim.length - 1) : 1;

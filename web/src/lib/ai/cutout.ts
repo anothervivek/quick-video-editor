@@ -260,7 +260,15 @@ async function analyze(clipId: string): Promise<boolean> {
       input.put(rgba, seg0.w, seg0.h);
       anchorMask = segmentInput(s, c!.cutout!.points.filter((p) => Math.abs(p.t - anchor.t) < 1.5 / fps), `anchor:${key}`);
     });
-    const box = maskBox(anchorMask);
+    // Track a patch of the object around the first click: whole-object boxes can be as big as the
+    // frame (no room to search) and are mostly background around thin parts.
+    const mb = maskBox(anchorMask);
+    const bw = Math.min(mb.w, 0.28), bh = Math.min(mb.h, 0.28);
+    const box = {
+      cx: Math.max(bw / 2, Math.min(1 - bw / 2, Math.max(mb.cx - mb.w / 2 + bw / 2, Math.min(mb.cx + mb.w / 2 - bw / 2, anchor.x)))),
+      cy: Math.max(bh / 2, Math.min(1 - bh / 2, Math.max(mb.cy - mb.h / 2 + bh / 2, Math.min(mb.cy + mb.h / 2 - bh / 2, anchor.y)))),
+      w: bw, h: bh,
+    };
 
     // 2. Track that box through every frame of the span (gray frames at TRACK_SIDE).
     const tr = analysisSize(item.width, item.height, TRACK_SIDE);
