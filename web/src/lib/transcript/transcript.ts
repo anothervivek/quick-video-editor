@@ -39,7 +39,10 @@ export interface TranscriptState {
   language: string;
 }
 
-export const transcriptStore = createStore<TranscriptState>({ byMedia: {}, job: null, error: null, track: null, language: 'auto' });
+const LANG_KEY = 'qve.transcript.language';
+const savedLanguage = () => { try { return localStorage.getItem(LANG_KEY) || 'auto'; } catch { return 'auto'; } };
+export const transcriptStore = createStore<TranscriptState>({ byMedia: {}, job: null, error: null, track: null, language: savedLanguage() });
+transcriptStore.subscribe(() => { try { localStorage.setItem(LANG_KEY, transcriptStore.get().language); } catch { /* private mode */ } });
 
 const pending = new Map<string, Promise<MediaTranscript>>();
 
@@ -76,11 +79,14 @@ export async function loadCachedTranscripts(media = transcriptMedia(), language 
   let found = 0;
   for (const m of media) {
     if (transcriptStore.get().byMedia[m]) { found++; continue; }
-    try {
-      const res = await fetch('/api/captions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ media: m, in: 0, out: 0, language, cachedOnly: true }) });
-      const j = await res.json();
-      if (res.ok && j.state === 'done') { storeTranscript(m, j.language ?? language, j.segments ?? []); found++; }
-    } catch { /* offline: nothing cached */ }
+    // The language picked now, or 'detect automatically' (the default).
+    for (const lang of [...new Set([language, 'auto'])]) {
+      try {
+        const res = await fetch('/api/captions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ media: m, in: 0, out: 0, language: lang, cachedOnly: true }) });
+        const j = await res.json();
+        if (res.ok && j.state === 'done') { storeTranscript(m, j.language ?? lang, j.segments ?? []); found++; break; }
+      } catch { /* offline: nothing cached */ }
+    }
   }
   return found;
 }

@@ -86,3 +86,4 @@
 .tx-sp-row input { flex: 1; min-width: 0; height: 24px; padding: 0 6px; background: var(--panel); border: 1px solid var(--accent); border-radius: 5px; color: var(--text); outline: 0; }
 .tx-sp-clear { margin-top: 4px; padding: 6px 8px; border-top: 1px solid var(--line); text-align: left; color: var(--muted); font-size: 11.5px; }
 .tx-sp-clear:hover { color: var(--text); }
+.tx-panel kbd, .tx-bar kbd, .tx-start kbd { font-family: -apple-system, 'SF Pro Text', sans-serif; }
