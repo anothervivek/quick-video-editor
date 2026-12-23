@@ -40,3 +40,21 @@ Before you code, read docs/ARCHITECTURE.md and these files:
   - which shared files you touched and why
   - anything left undone or broken
   - your branch name (`git branch --show-current`)
+
+## Round 2 (Dec 23, afternoon): polish and the next feature set
+
+The goal of this round is a polished first release. Everything you add must look finished and work in
+both the preview and the export (the export renders the same frames through compose.ts/renderer.ts; audio
+goes through server/audio.js). Since round 1, also read:
+- server/audiofx.js + web/src/lib/audiofx.ts: the player plays a server-processed copy of a clip's sound so
+  noise reduction / voice effects sound the same as the export. Extend this pattern for new audio filters.
+- web/src/lib/timeline-actions.ts applyLinkage/followStart: linked clips stay on the same footage moment.
+- Clip color adjustments are keyframeable (paths `adjust.*`).
+
+Extra rules for round 2:
+- Ports: use only the port range given in your task. Stop only processes you started, by PID (never pkill/killall).
+- Scratch dir: only the one given in your task.
+- Downloading open-source models/assets with permissive licenses (MIT/BSD/Apache/CC0) to `<data>/.cache/models`
+  at runtime is allowed; never commit large binaries (> 2 MB) to git.
+- Test every feature you ship in the real app with the snapshot aid, including an export when it affects
+  the picture or sound, and look at the result. If something is not good enough, fix it before finishing.
