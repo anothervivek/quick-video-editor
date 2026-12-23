@@ -4,6 +4,7 @@ import { BlendMode, Clip, ClipAudio, DEFAULT_CLIP_AUDIO } from '../../lib/projec
 import { Section, Slider, Switch } from '../Controls';
 import { BlendPicker } from './BasicTab';
 import { localTime, setValuesPatch, valueAt } from './keyframes';
+import { LayoutSection } from './LayoutPanel';
 
 /** Apply a change to every selected clip that `accepts` it, as one undo step. */
 function applyAll(ids: string[], fn: (c: Clip) => Partial<Clip> | null, key: string) {
@@ -38,6 +39,7 @@ export function MultiPanel({ clips, time }: { clips: Clip[]; time: number }) {
         <b>{clips.length} clips selected</b>
         <span className="dim small">Changes here apply to all of them. Select a single clip for every setting.</span>
       </div>
+      {visual.filter((c) => c.kind === 'video' || c.kind === 'image').length >= 2 && <LayoutSection />}
       {v0 && (
         <Section id="multi-basic" title={`Picture · ${visual.length} clip${visual.length > 1 ? 's' : ''}`}>
           <Slider label={label('Scale', visual, 'scale')} value={at(v0, 'scale')} min={5} max={400} defaultValue={100} onChange={(v) => setNum(ids, 'scale', v, isVisual)} format={(v) => `${Math.round(v)}%`} />

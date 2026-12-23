@@ -5,17 +5,46 @@
 //   - preset animations: in / out / loop (see animations.ts)
 // The preview and the export both resolve clips through here, so they agree.
 
-import { Clip, Ease, Keyframe, avgSpeed, clipDur } from './project';
+import { Bezier, Clip, Ease, Keyframe, avgSpeed, clipDur } from './project';
 import { ANIMATIONS, AnimOffset, NO_OFFSET } from './animations';
 
 // ---------------------------------------------------------------- easing
 
-export function ease(e: Ease, x: number): number {
+/** y of a CSS-style cubic bezier (0,0)-(x1,y1)-(x2,y2)-(1,1) at x (0..1). */
+export function cubicBezier(b: Bezier, x: number): number {
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  const [x1, y1, x2, y2] = b;
+  const bx = (t: number) => 3 * (1 - t) * (1 - t) * t * x1 + 3 * (1 - t) * t * t * x2 + t * t * t;
+  const by = (t: number) => 3 * (1 - t) * (1 - t) * t * y1 + 3 * (1 - t) * t * t * y2 + t * t * t;
+  const dx = (t: number) => 3 * (1 - t) * (1 - t) * x1 + 6 * (1 - t) * t * (x2 - x1) + 3 * t * t * (1 - x2);
+  // Newton first, bisection if it stalls (x1/x2 are clamped to 0..1, so bx is monotonic).
+  let t = x;
+  for (let i = 0; i < 8; i++) {
+    const err = bx(t) - x;
+    if (Math.abs(err) < 1e-6) return by(t);
+    const d = dx(t);
+    if (Math.abs(d) < 1e-6) break;
+    t = Math.min(1, Math.max(0, t - err / d));
+  }
+  let lo = 0, hi = 1;
+  t = x;
+  for (let i = 0; i < 40; i++) {
+    const v = bx(t);
+    if (Math.abs(v - x) < 1e-7) break;
+    if (v < x) lo = t; else hi = t;
+    t = (lo + hi) / 2;
+  }
+  return by(t);
+}
+
+export function ease(e: Ease, x: number, bez?: Bezier): number {
   switch (e) {
     case 'in': return x * x * x;
     case 'out': return 1 - Math.pow(1 - x, 3);
     case 'inout': return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
     case 'hold': return 0;
+    case 'custom': return bez ? cubicBezier(bez, x) : x;
     default: return x;
   }
 }
@@ -27,6 +56,25 @@ export const EASES: { value: Ease; label: string }[] = [
   { value: 'out', label: 'Ease out' },
   { value: 'hold', label: 'Hold' },
 ];
+
+/**
+ * Bezier handles that draw each named ease (exact for linear/in/out, close for
+ * smooth), so the curve editor can show handles for every segment and turn a
+ * named ease into a custom one when a handle is dragged.
+ */
+export const EASE_BEZIER: Record<Exclude<Ease, 'hold' | 'custom'>, Bezier> = {
+  linear: [1 / 3, 1 / 3, 2 / 3, 2 / 3],
+  in: [1 / 3, 0, 2 / 3, 0],
+  out: [1 / 3, 1, 2 / 3, 1],
+  inout: [0.65, 0, 0.35, 1],
+};
+
+/** The bezier a keyframe's segment uses (named eases mapped to theirs), or null for hold. */
+export function keyBezier(k: Keyframe): Bezier | null {
+  if (k.ease === 'hold') return null;
+  if (k.ease === 'custom') return k.bez ?? EASE_BEZIER.linear;
+  return EASE_BEZIER[k.ease] ?? EASE_BEZIER.linear;
+}
 
 // ---------------------------------------------------------------- time map
 
@@ -122,7 +170,7 @@ export function keyframeValue(keys: Keyframe[], t: number): number {
   while (keys[i].t < t) i++;
   const a = keys[i - 1], b = keys[i];
   const k = (t - a.t) / Math.max(1e-6, b.t - a.t);
-  return a.v + (b.v - a.v) * ease(a.ease, k);
+  return a.v + (b.v - a.v) * ease(a.ease, k, a.bez);
 }
 
 export function getPath(obj: unknown, path: string): number | undefined {

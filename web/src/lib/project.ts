@@ -39,8 +39,14 @@ export interface TextStyle {
   highlight?: { color: string; words?: { t0: number; t1: number }[] };
 }
 
-export interface Keyframe { t: number; v: number; ease: Ease } // t: s from clip start (timeline time)
-export type Ease = 'linear' | 'in' | 'out' | 'inout' | 'hold';
+/**
+ * t: s from clip start (timeline time). `ease` shapes the motion to the next keyframe;
+ * 'custom' uses `bez` = [x1, y1, x2, y2], a CSS-style cubic bezier over the segment
+ * (x = 0..1 of the time between the keys, y = 0..1 of the value change; y may overshoot).
+ */
+export interface Keyframe { t: number; v: number; ease: Ease; bez?: Bezier }
+export type Ease = 'linear' | 'in' | 'out' | 'inout' | 'hold' | 'custom';
+export type Bezier = [number, number, number, number];
 
 export type BlendMode = 'normal' | 'multiply' | 'screen' | 'overlay' | 'darken' | 'lighten' | 'colordodge' | 'colorburn'
   | 'hardlight' | 'softlight' | 'difference' | 'exclusion' | 'add' | 'subtract' | 'linearburn';
