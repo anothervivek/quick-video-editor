@@ -23,7 +23,7 @@ function useGroup<G extends Group>(group: G) {
   return { values: values as GradeParams[G], set, dirty, reset };
 }
 
-const KIND_LABEL: Record<Clip['kind'], string> = { video: 'Video', image: 'Photo', text: 'Text', audio: 'Audio', sticker: 'Sticker', effect: 'Effect' };
+const KIND_LABEL: Record<Clip['kind'], string> = { video: 'Video', image: 'Photo', text: 'Text', audio: 'Audio', sticker: 'Sticker', effect: 'Effect', compound: 'Compound clip' };
 
 /**
  * Right panel. The first tab follows the selection (a transition, the clip's

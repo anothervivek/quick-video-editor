@@ -19,6 +19,7 @@ import { smoothSource } from './ai/smooth';
 import { proxyUrlFor } from './proxy';
 import { sourceTimeAt, speedAt } from './anim';
 import { SourceProvider, composeFrame } from './compose';
+import { flattenProject } from './compound';
 
 let PREVIEW_MAX = 1920; // longest preview side, device px
 
@@ -371,7 +372,8 @@ function tick(now: number) {
 /** Keep every media element where the timeline says it should be. */
 function sync(t: number) {
   const s = editor.get();
-  const p = s.project;
+  // Clips inside compound clips play too (at timeline time); disabled clips don't.
+  const p = flattenProject(s.project);
   const fps = p.canvas.fps || 30;
   const live = new Set<string>();
   const trackOf = new Map(p.tracks.map((tr) => [tr.id, tr]));
@@ -487,10 +489,10 @@ function render(t: number) {
   const p = previewOverride ? previewOverride(s.project) : s.project;
   r.setCanvas(p.canvas.w, p.canvas.h, PREVIEW_MAX, p.canvas.background);
   const frame = composeFrame(t, { project: p, media: s.media, getLut }, r, preview);
-  // Free textures of clips that no longer exist.
-  const ids = new Set(p.clips.map((c) => c.id));
+  // Free textures of clips that no longer exist (clips inside compounds included).
+  const ids = new Set([...p.clips, ...flattenProject(p).clips].map((c) => c.id));
   for (const key of r.textureKeys()) {
-    const id = key.startsWith('txt:') ? key.slice(4) : key.startsWith('matte:') ? key.slice(6) : null;
+    const id = key.startsWith('txt:') ? key.slice(4) : key.startsWith('matte:') ? key.slice(6) : key.startsWith('nest:') ? key.slice(5).split('>')[0] : null;
     if (id && !ids.has(id)) r.dropTexture(key);
   }
   r.draw(frame);

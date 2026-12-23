@@ -14,8 +14,12 @@ export type ColorSection = 'basic' | 'curves' | 'wheels' | 'effects';
 
 export interface LutInfo { layout?: string; error?: string; thumb?: string }
 
-/** One undo step: the look and the edit together. */
-export interface Snapshot { params: GradeParams; project: Project }
+/**
+ * One undo step: the look and the edit together. In `past` the label names the
+ * step that followed the snapshot; in `future` the step that leads into it
+ * (lib/history.ts names unlabeled steps by comparing the snapshots).
+ */
+export interface Snapshot { params: GradeParams; project: Project; label?: string; at?: number }
 
 export interface EditorState {
   media: MediaItem[];
@@ -122,6 +126,29 @@ export function toast(msg: string) {
 let lastPush = 0;
 let lastKey = '';
 const snap = (s: EditorState): Snapshot => ({ params: s.params, project: s.project });
+let nextLabel: string | undefined;
+/** Name the next undo step ("Split talk.mp4"); shown in the History panel. */
+export function labelNext(label: string) {
+  nextLabel = label;
+}
+const takeLabel = () => { const l = nextLabel; nextLabel = undefined; return l; };
+const stamped = (s: EditorState): Snapshot => {
+  const label = takeLabel();
+  return { ...snap(s), at: Date.now(), ...(label ? { label } : {}) };
+};
+
+/**
+ * The whole edit for saving and exporting. While a compound clip is open in
+ * the timeline the store holds its view; lib/compound.ts sets this to rebuild
+ * the full project.
+ */
+let rootResolver: (p: Project) => Project = (p) => p;
+export function setRootResolver(fn: (p: Project) => Project) {
+  rootResolver = fn;
+}
+export function rootProject(p: Project = editor.get().project): Project {
+  return rootResolver(p);
+}
 
 /**
  * Apply a change as an undo step. Changes with the same `key` in quick
@@ -133,7 +160,8 @@ function commit(patch: Partial<Snapshot>, key?: string) {
   const coalesce = !!key && key === lastKey && now - lastPush < 600;
   lastPush = now;
   lastKey = key ?? '';
-  editor.set({ ...patch, past: coalesce ? s.past : [...s.past.slice(-99), snap(s)], future: [] });
+  if (coalesce) takeLabel();
+  editor.set({ ...patch, past: coalesce ? s.past : [...s.past.slice(-99), stamped(s)], future: [] });
 }
 
 export function setParams(update: (p: GradeParams) => GradeParams, key = 'params') {
@@ -153,7 +181,7 @@ export function setProject(update: (p: Project) => Project, key?: string) {
 export function pushHistory() {
   const s = editor.get();
   lastKey = '';
-  editor.set({ past: [...s.past.slice(-99), snap(s)], future: [] });
+  editor.set({ past: [...s.past.slice(-99), stamped(s)], future: [] });
 }
 
 /** Forget the step pushHistory() recorded (the gesture changed nothing). */
@@ -172,7 +200,10 @@ export function undo() {
   if (!s.past.length) return;
   lastKey = '';
   const prev = s.past[s.past.length - 1];
-  editor.set({ ...prev, selection: pruneSelection(s.selection, prev.project), past: s.past.slice(0, -1), future: [snap(s), ...s.future] });
+  editor.set({
+    params: prev.params, project: prev.project, selection: pruneSelection(s.selection, prev.project),
+    past: s.past.slice(0, -1), future: [{ ...snap(s), label: prev.label, at: prev.at }, ...s.future],
+  });
 }
 
 export function redo() {
@@ -180,7 +211,10 @@ export function redo() {
   if (!s.future.length) return;
   lastKey = '';
   const next = s.future[0];
-  editor.set({ ...next, selection: pruneSelection(s.selection, next.project), future: s.future.slice(1), past: [...s.past, snap(s)] });
+  editor.set({
+    params: next.params, project: next.project, selection: pruneSelection(s.selection, next.project),
+    future: s.future.slice(1), past: [...s.past, { ...snap(s), label: next.label, at: next.at }],
+  });
 }
 
 // ---------------------------------------------------------------- media library
@@ -340,7 +374,7 @@ let restored = false;
 export function saveSession(unloading = false) {
   if (!restored) return; // never overwrite the saved edit with the empty startup state
   const s = editor.get();
-  api.saveSession({ project: s.project, params: s.params, time: s.time }, unloading).catch(() => {});
+  api.saveSession({ project: rootProject(s.project), params: s.params, time: s.time }, unloading).catch(() => {});
 }
 
 export function applySaved(saved: { project?: Partial<Project>; params?: unknown; time?: unknown }, media: MediaItem[]) {

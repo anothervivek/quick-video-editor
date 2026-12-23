@@ -2,7 +2,7 @@
 // The autosaved session is separate and keeps working as before.
 
 import { useEffect } from 'react';
-import { applySaved, editor, pushHistory, toast } from '../../lib/editor';
+import { applySaved, editor, pushHistory, rootProject, toast } from '../../lib/editor';
 import { DEFAULT_PARAMS } from '../../lib/grade';
 import { DEFAULT_CANVAS, EMPTY_PROJECT, Project, canvasFor, projectDuration } from '../../lib/project';
 import { createStore, useStore } from '../../lib/store';
@@ -56,8 +56,8 @@ export async function saveProjectAs(name: string, { quiet = false } = {}) {
   const clean = name.trim();
   if (!clean) return;
   const s = editor.get();
-  const project = { ...s.project, name: clean };
-  if (s.project.name !== clean) editor.set({ project });
+  if (s.project.name !== clean) editor.set({ project: { ...s.project, name: clean } });
+  const project = { ...rootProject(s.project), name: clean };
   const meta = { duration: projectDuration(project), w: project.canvas.w, h: project.canvas.h, clips: project.clips.length };
   const res = await json<{ name: string }>(await fetch(url(clean), {
     method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project, params: s.params, meta }),

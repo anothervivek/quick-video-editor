@@ -13,6 +13,7 @@ import {
 import { stickerById } from './stickers';
 import { defaultParams, effectById } from './effects';
 import { DEFAULT_TRANSITION_DUR, transitionById } from './transitions';
+import { seqDuration, seqOf } from './compound';
 
 export const STICKER_DURATION = 3;
 export const EFFECT_DURATION = 3;
@@ -37,7 +38,7 @@ export function mainTrack(p: Project): Track | undefined {
 
 /** A track of `type` where [start, start+dur) is free (not `avoid`), or a new one. */
 function freeTrack(p: Project, type: TrackType, start: number, dur: number, avoid?: string): { p: Project; track: string } {
-  const free = p.tracks.find((t) => t.type === type && t.id !== avoid && !collides(p, t.id, start, start + dur, new Set()));
+  const free = p.tracks.find((t) => t.type === type && t.id !== avoid && !t.locked && !collides(p, t.id, start, start + dur, new Set()));
   if (free) return { p, track: free.id };
   const track = newTrack(type, p);
   return { p: insertTrack(p, track), track: track.id };
@@ -85,7 +86,7 @@ export function applyLinkage(before: Project, after: Project, skip: Set<string> 
     const moved = now.get(lead.id);
     if (!moved || moved === lead) continue;
     for (const f of followersOf(before, lead, main.id)) {
-      if (skip.has(f.id) || moves.has(f.id)) continue;
+      if (skip.has(f.id) || moves.has(f.id) || before.tracks.find((t) => t.id === f.track)?.locked) continue;
       const start = followStart(lead, moved, f.start);
       if (start !== null && Math.abs(start - f.start) > EPS) moves.set(f.id, Math.max(0, start));
     }
@@ -144,8 +145,12 @@ export function clampTransitions(p: Project): Project {
 /** Is the clip's length tied to its source (so speed applies)? */
 export const timedSource = (c: Clip) => hasSource(c) && !c.freeze;
 
+/** Trims move the source in/out (videos, audio and compound clips, whose "source" is their nested timeline). */
+export const trimsSource = (c: Clip) => timedSource(c) || c.kind === 'compound';
+
 /** Media length of a clip's source (Infinity when unknown or not a source clip). */
 export function mediaDuration(c: Clip): number {
+  if (c.kind === 'compound') return seqDuration(seqOf(editor.get().project, c)) || Infinity;
   if (!timedSource(c)) return Infinity;
   return editor.get().media.find((m) => m.name === c.media)?.duration || Infinity;
 }
@@ -159,7 +164,7 @@ export function trimRange(p: Project, c: Clip, side: 'l' | 'r', ripple = false):
   const others = p.clips.filter((o) => o.track === c.track && o.id !== c.id);
   const end = clipEnd(c);
   const minDur = 1 / (p.canvas.fps || 30);
-  const timed = timedSource(c);
+  const timed = trimsSource(c);
   const avg = clipDur(c) > 0 ? (c.out - c.in) / clipDur(c) : 1; // source s per timeline s
   const mediaDur = mediaDuration(c);
   if (side === 'l') {
@@ -181,7 +186,7 @@ export function trimRange(p: Project, c: Clip, side: 'l' | 'r', ripple = false):
  * same picture.
  */
 export function trimClip(c: Clip, side: 'l' | 'r', edge: number): Clip {
-  const timed = timedSource(c);
+  const timed = trimsSource(c);
   if (side === 'l') {
     const d = edge - c.start;
     const kf = d && Object.keys(c.kf ?? {}).length ? shiftKeyframes(c.kf, d) : c.kf;
@@ -309,7 +314,8 @@ export function openCrop(id = editor.get().selection[0]) {
 /** Split every clip under the playhead, on every track. */
 export function splitAll() {
   const t = editor.get().time;
-  const under = (c: Clip) => t > c.start + 0.01 && t < clipEnd(c) - 0.01;
+  const locked = new Set(editor.get().project.tracks.filter((x) => x.locked).map((x) => x.id));
+  const under = (c: Clip) => !locked.has(c.track) && t > c.start + 0.01 && t < clipEnd(c) - 0.01;
   if (!editor.get().project.clips.some(under)) return toast('Move the playhead over a clip to split');
   setProject((p) => ({
     ...p,
@@ -367,7 +373,10 @@ export function jumpCut(dir: -1 | 1) {
 }
 
 export function selectAll() {
-  editor.set((s) => ({ selection: s.project.clips.map((c) => c.id), selectedTransition: null }));
+  editor.set((s) => {
+    const locked = new Set(s.project.tracks.filter((x) => x.locked).map((x) => x.id));
+    return { selection: s.project.clips.filter((c) => !locked.has(c.track)).map((c) => c.id), selectedTransition: null };
+  });
 }
 
 // ---------------------------------------------------------------- clipboard
@@ -406,7 +415,7 @@ export function pasteClips(at = editor.get().time) {
       const type = types[c.track] ?? (c.kind === 'text' ? 'text' : c.kind === 'audio' ? 'audio' : c.kind === 'effect' ? 'effect' : 'media');
       let track = c.track;
       const same = p.tracks.find((t) => t.id === track);
-      if (!same || collides(p, track, start, start + dur, new Set())) ({ p, track } = freeTrack(p, type, start, dur));
+      if (!same || same.locked || collides(p, track, start, start + dur, new Set())) ({ p, track } = freeTrack(p, type, start, dur));
       const copy: Clip = { ...structuredClone(c), id: uid('c'), track, start, linkedTo: undefined };
       if (copy.transition && !prevAdjacent({ ...p, clips: [...p.clips, copy] }, copy)) copy.transition = null;
       p = { ...p, clips: [...p.clips, copy] };

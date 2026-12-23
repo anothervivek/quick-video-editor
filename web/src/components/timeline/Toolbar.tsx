@@ -13,6 +13,13 @@ import { Switch, fmtTime } from '../Controls';
 import { Stabilize } from '../Icons';
 import { Anchor, Popover, anchorOf } from './Popover';
 import { AudioToolbar } from '../audio/AudioToolbar';
+import { Command, History, Layers, Link2Off, MousePointer2, Group } from 'lucide-react';
+import { TOOLS, EditTool, setTool, useTool } from '../../lib/trim-tools';
+import { shortcutLabel } from '../../lib/keymap';
+import { groupClips, ungroupClips } from '../../lib/groups';
+import { makeCompound } from '../../lib/compound';
+import { toggleHistory, togglePalette, useEditingUi } from '../../lib/history';
+import '../timeline/editing.css';
 import './Timeline.css';
 
 /** Icon button with a tooltip that names the tool and its shortcut. */
@@ -42,6 +49,8 @@ export function Toolbar({ pps, fitted, onZoom, onFit, hoverScrub, setHoverScrub,
   const ripple = useEditor((s) => s.ripple);
   const linkage = useEditor((s) => s.linkage);
   const [speedAt, setSpeedAt] = useState<Anchor | null>(null);
+  const tool = useTool();
+  const historyOpen = useEditingUi((st) => st.history);
 
   const sel = project.clips.filter((c) => selection.includes(c.id));
   const hasSel = sel.length > 0;
@@ -86,9 +95,26 @@ export function Toolbar({ pps, fitted, onZoom, onFit, hoverScrub, setHoverScrub,
           <Tool icon={<BetweenHorizontalStart size={15} />} label="Delete and close the gap" keys="⌘⇧D" onClick={() => removeClips(undefined, true)} disabled={!hasSel} />
           <Tool icon={<Flag size={15} />} label="Add a marker" keys="M" onClick={() => addMarker()} />
         </div>
+        <span className="tl-sep" />
+        <div className="tlx-group">
+          <Tool icon={<Group size={15} />} label="Group clips" keys={shortcutLabel('group')} onClick={() => groupClips()} disabled={sel.length < 2} />
+          <Tool icon={<Link2Off size={15} />} label="Ungroup" keys={shortcutLabel('ungroup')} onClick={() => ungroupClips()} disabled={!sel.some((c) => c.group)} />
+          <Tool icon={<Layers size={15} />} label="Make compound clip (nest the selection)" keys={shortcutLabel('compound')} onClick={() => makeCompound()} disabled={!hasSel} />
+        </div>
       </div>
 
       <div className="tlx-group-row">
+        <div className="ed-tools" role="radiogroup" aria-label="Edit tool">
+          {TOOLS.map((t) => (
+            <Tool key={t.id} icon={<ToolIcon id={t.id} />} label={`${t.label}: ${t.hint}`} keys={shortcutLabel(t.action)} on={tool === t.id} onClick={() => setTool(t.id)} />
+          ))}
+        </div>
+        <span className="tl-sep" />
+        <div className="tlx-group">
+          <Tool icon={<History size={15} />} label="History: every step, click to go back" keys={shortcutLabel('history')} on={historyOpen} onClick={() => toggleHistory()} />
+          <Tool icon={<Command size={15} />} label="Command palette: search and run anything" keys={shortcutLabel('palette')} onClick={() => togglePalette(true)} />
+        </div>
+        <span className="tl-sep" />
         <div className="tlx-group">
           <Tool icon={<MousePointerClick size={15} />} label="Hover preview: show the frame under the pointer" on={hoverScrub} onClick={() => setHoverScrub(!hoverScrub)} />
           <Tool icon={<Magnet size={15} />} label="Snapping" keys="N" on={snapping} onClick={() => editor.set({ snapping: !snapping })} />
@@ -130,6 +156,16 @@ export function Toolbar({ pps, fitted, onZoom, onFit, hoverScrub, setHoverScrub,
       {speedAt && <SpeedPopover anchor={speedAt} clips={timed} onClose={() => setSpeedAt(null)} />}
     </div>
   );
+}
+
+/** Icons for the edit tools (ours). */
+export function ToolIcon({ id }: { id: EditTool }) {
+  const p = { width: 15, height: 15, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
+  if (id === 'select') return <MousePointer2 size={15} />;
+  if (id === 'ripple') return <svg {...p}><path d="M8 4v16h3" /><path d="M13 12h8M18 9l3 3-3 3" /><path d="M3 8v8" opacity=".5" /></svg>;
+  if (id === 'roll') return <svg {...p}><path d="M9 4v16M15 4v16" /><path d="M2 12h4M4.5 10 6 12l-1.5 2M22 12h-4M19.5 10 18 12l1.5 2" /></svg>;
+  if (id === 'slip') return <svg {...p}><path d="M3 5v14M21 5v14" /><path d="M7 12h10M9.5 9.5 7 12l2.5 2.5M14.5 9.5 17 12l-2.5 2.5" /></svg>;
+  return <svg {...p}><rect x="8" y="6" width="8" height="12" rx="1.5" /><path d="M1.5 12h4M3.5 10l-2 2 2 2M22.5 12h-4M20.5 10l2 2-2 2" /></svg>;
 }
 
 /** Magnet over a filmstrip: the main-track magnet. */

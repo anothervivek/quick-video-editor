@@ -6,7 +6,7 @@
 
 import { exportAudioClips } from './audio/mix';
 import { api, ExportJob, MediaItem } from './api';
-import { editor, getLut } from './editor';
+import { editor, getLut, rootProject } from './editor';
 import { GradeParams, bakeGrade, finishUniforms } from './grade';
 import {
   Clip, Project, clipDur, clipEnd, hasSource, projectDuration, transitionPads, visibleAt,
@@ -17,6 +17,7 @@ import { Renderer } from './renderer';
 import { loadSticker } from './stickers';
 import { exportSegmenter, needsMatte } from './matte';
 import { smoothSource } from './ai/smooth';
+import { flattenProject } from './compound';
 
 export type VideoFormat = 'h264' | 'hevc' | 'prores' | 'gif';
 export type AudioFormat = 'mp3' | 'wav';
@@ -40,7 +41,7 @@ export interface ExportSnapshot { project: Project; params: GradeParams; media: 
 
 export function snapshotEdit(): ExportSnapshot {
   const s = editor.get();
-  return { project: s.project, params: s.params, media: s.media };
+  return { project: rootProject(s.project), params: s.params, media: s.media };
 }
 
 /** The part of the timeline an export covers. */
@@ -85,7 +86,7 @@ export function outputSize(canvas: { w: number; h: number }, resolution: 'source
 // ---------------------------------------------------------------- audio
 
 /** Audio clips for the server's mixer (AudioClip in server/audio.js; built in lib/audio/mix.ts), cut to `range` and shifted to start at 0. */
-export const audioClips = (snap: ExportSnapshot = snapshotEdit(), range?: { from: number; to: number }) => exportAudioClips(snap, range);
+export const audioClips = (snap: ExportSnapshot = snapshotEdit(), range?: { from: number; to: number }) => exportAudioClips({ project: flattenProject(snap.project) }, range);
 
 // ---------------------------------------------------------------- source frames
 
@@ -242,7 +243,9 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
       // Everything that isn't video is loaded up front.
       onProgress(0, 'Preparing');
       const images = new Set<string>();
-      for (const c of p.clips) if (c.kind === 'image' && c.media) images.add(c.media);
+      // Clips inside compound clips at timeline time; disabled clips left out.
+      const flat = flattenProject(p);
+      for (const c of flat.clips) if (c.kind === 'image' && c.media) images.add(c.media);
       if (p.canvas.bgMode === 'image' && p.canvas.bgImage) images.add(p.canvas.bgImage);
       for (const name of images) {
         const url = (await api.prepare(name)).url;
@@ -252,7 +255,7 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
         await img.decode();
         r.upload('img:' + name, img, img.naturalWidth, img.naturalHeight);
         // Photos with an AI matte: segment once.
-        for (const c of p.clips) {
+        for (const c of flat.clips) {
           if (c.kind !== 'image' || c.media !== name || !needsMatte(c) || !exportSegmenter) continue;
           const cv = new OffscreenCanvas(img.naturalWidth, img.naturalHeight);
           const ctx = cv.getContext('2d')!;
@@ -262,7 +265,7 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
           if (m) r.uploadRaw('matte:' + c.id, m.mask, m.w, m.h);
         }
       }
-      for (const c of p.clips) if (c.kind === 'sticker' && c.sticker) {
+      for (const c of flat.clips) if (c.kind === 'sticker' && c.sticker) {
         const cv = await loadSticker(c.sticker);
         if (cv) r.upload('stk:' + c.sticker, cv, cv.width, cv.height);
       }
@@ -287,7 +290,7 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
       let batch = newBatch();
       let inBatch = 0;
       let inflight: Promise<unknown> = Promise.resolve();
-      const anyTransitions = p.clips.some((c) => c.transition);
+      const anyTransitions = flat.clips.some((c) => c.transition);
 
       const flush = async () => {
         if (!inBatch) return;
@@ -304,14 +307,14 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
         const t = from + f / fps;
 
         // Pull the source frame for every video showing now.
-        const showing = visibleAt(p, t).filter((c) => c.kind === 'video' && hasSource(c));
+        const showing = visibleAt(flat, t).filter((c) => c.kind === 'video' && hasSource(c));
         const live = new Set(showing.map((c) => c.id));
         for (const c of showing) {
           let src = sources.get(c.id);
           if (!src) {
             const item = s.media.find((m) => m.name === c.media);
             if (!item) continue;
-            src = streamFor(c, item, L.iw, L.ih, anyTransitions ? transitionPads(p, c) : { before: 0, after: 0 }, ranged ? t - c.start - 1 / fps : -Infinity);
+            src = streamFor(c, item, L.iw, L.ih, anyTransitions ? transitionPads(flat, c) : { before: 0, after: 0 }, ranged ? t - c.start - 1 / fps : -Infinity);
             sources.set(c.id, src);
           }
           const orig = sourceTimeAt(c, t - c.start);
@@ -326,7 +329,7 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
         }
         // Close streams of clips that are over.
         for (const [id, src] of sources) {
-          const c = p.clips.find((x) => x.id === id);
+          const c = flat.clips.find((x) => x.id === id);
           if (!live.has(id) && (!c || clipEnd(c) + 1 < t)) { src.stream.close(); sources.delete(id); r.dropTexture(id); }
         }
 
