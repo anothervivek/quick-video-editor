@@ -35,7 +35,15 @@ export function RelinkDialog() {
   const input = useRef<HTMLInputElement>(null);
   const close = () => relinkUi.set({ open: false });
 
-  const absorb = (list: ScanResult[]) => {
+  const absorb = (raw: ScanResult[]) => {
+    // A file that already plays elsewhere in the edit is rarely the missing one: rank it lower, never pick it by itself.
+    const used = new Set(project.clips.map((c) => c.media).filter(Boolean));
+    const list = raw.map((x) => ({
+      ...x,
+      candidates: x.candidates
+        .map((c) => (c.media && used.has(c.media) ? { ...c, score: c.score * 0.5, why: `${c.why}, already in this edit`, used: true } : c))
+        .sort((a, b) => b.score - a.score),
+    }));
     setResults((r) => {
       const next = { ...r };
       for (const x of list) {
@@ -47,7 +55,7 @@ export function RelinkDialog() {
     });
     setChoice((ch) => {
       const next = { ...ch };
-      for (const x of list) if (!next[x.name] && x.candidates[0] && x.candidates[0].score >= 0.5) next[x.name] = x.candidates[0];
+      for (const x of list) if (!next[x.name] && x.candidates[0] && x.candidates[0].score >= 0.5 && !(x.candidates[0] as { used?: boolean }).used) next[x.name] = x.candidates[0];
       return next;
     });
   };
@@ -126,7 +134,7 @@ export function RelinkDialog() {
             </div>
             <div className="row end">
               <button className="btn ghost" onClick={close}>Later</button>
-              <button className="btn primary" onClick={apply} disabled={busy || !chosen} data-testid="relink-apply">{busy ? 'Relinking…' : `Relink ${chosen || ''} file${chosen === 1 ? '' : 's'}`}</button>
+              <button className="btn primary" onClick={apply} disabled={busy || !chosen} data-testid="relink-apply">{busy ? 'Relinking…' : chosen ? `Relink ${chosen} file${chosen === 1 ? '' : 's'}` : 'Pick a file to relink'}</button>
             </div>
           </>
         )}

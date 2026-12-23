@@ -44,7 +44,8 @@ export async function convertRecording(raw, { name = 'Recording', kind = 'video'
       ? ['-c:v', 'h264_videotoolbox', '-profile:v', 'high', '-b:v', '12M', '-allow_sw', '1']
       : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-profile:v', 'high'];
     args = ['-i', raw, '-map', '0:v:0', '-map', '0:a:0?',
-      '-vf', `fps=${rate},scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p`, '-fps_mode', 'cfr',
+      // Browser recordings can be full range (pc); the hardware encoder only takes TV range.
+      '-vf', `fps=${rate},scale=trunc(iw/2)*2:trunc(ih/2)*2:out_range=tv,format=yuv420p`, '-color_range', 'tv', '-fps_mode', 'cfr',
       ...vcodec, '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-movflags', '+faststart', tmp];
   }
   try {

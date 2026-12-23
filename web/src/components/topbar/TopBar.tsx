@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, FilePlus2, FolderOpen, House, Save, SaveAll, Settings, Trash2 } from 'lucide-react';
+import { ChevronDown, Circle, FilePlus2, FolderOpen, History, House, Link2, Save, SaveAll, Settings, Trash2 } from 'lucide-react';
 import { editor, redo, setProject, toast, undo, useEditor } from '../../lib/editor';
 import { projectDuration } from '../../lib/project';
 import { fmtTime } from '../Controls';
@@ -9,6 +9,10 @@ import { registerActions, shortcutLabel } from '../../lib/keymap';
 import { openSettings } from '../../lib/appState';
 import { openHome } from '../home/HomeScreen';
 import { ExportQueue, ProxyChip } from './ExportQueue';
+import { openRecorder } from '../../lib/capture';
+import { openRelink } from '../../lib/versions';
+import { OfflineChip } from '../versions/RelinkDialog';
+import { openVersions } from '../versions/VersionsPanel';
 import './TopBar.css';
 
 type Dialog = null | { kind: 'save' } | { kind: 'open' } | { kind: 'new' };
@@ -35,6 +39,9 @@ export function TopBar() {
       save,
       saveAs: () => setDialog({ kind: 'save' }),
       home: openHome,
+      record: openRecorder,
+      versions: openVersions,
+      relink: openRelink,
     };
   });
 
@@ -43,6 +50,8 @@ export function TopBar() {
     save: () => { save(); },
     saveAs: () => setDialog({ kind: 'save' }),
     open: () => setDialog({ kind: 'open' }),
+    record: () => openRecorder(),
+    versions: () => openVersions(),
   }));
 
   return (
@@ -56,8 +65,11 @@ export function TopBar() {
         )}
       </div>
       <div className="row">
+        <OfflineChip />
         <ProxyChip />
         <ExportQueue />
+        <button className="icon-btn tb-rec" onClick={openRecorder} title={`Record screen / camera (${shortcutLabel('record')})`} data-testid="record-btn"><Circle size={15} strokeWidth={2.2} /></button>
+        <button className="icon-btn" onClick={openVersions} title={`Version history (${shortcutLabel('versions')})`}><History size={16} strokeWidth={1.8} /></button>
         <button className="icon-btn" onClick={openHome} title="Home: recent projects"><House size={16} strokeWidth={1.8} /></button>
         <button className="icon-btn" onClick={() => editor.set({ helpOpen: true })} title={`Keyboard shortcuts (${shortcutLabel('help')})`}><Keyboard /></button>
         <button className="icon-btn" onClick={() => openSettings()} title={`Settings (${shortcutLabel('settings')})`}><Settings size={16} strokeWidth={1.8} /></button>
@@ -135,6 +147,10 @@ function FileMenu({ onNew, onOpen, onSave, onSaveAs }: { onNew: () => void; onOp
           <div className="menu-sep" />
           {item(<Save size={14} />, 'Save project', '⌘S', onSave)}
           {item(<SaveAll size={14} />, 'Save as…', '⇧⌘S', onSaveAs)}
+          {item(<History size={14} />, 'Version history…', '⇧⌘Y', openVersions)}
+          {item(<Link2 size={14} />, 'Relink media…', '', openRelink)}
+          <div className="menu-sep" />
+          {item(<Circle size={14} />, 'Record screen / camera…', '⇧⌘R', openRecorder)}
           <div className="menu-sep" />
           {item(<Settings size={14} />, 'Settings…', '⌘,', () => openSettings())}
           <div className="menu-hint">Your edit is also saved automatically while you work.</div>
