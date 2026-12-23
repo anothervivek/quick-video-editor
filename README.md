@@ -1,10 +1,57 @@
-# Quick Video Editor
+<p align="center">
+  <img src="docs/images/logo.png" width="112" alt="Quick Video Editor logo" />
+</p>
 
-A desktop video editor for macOS with the toolset of a modern short-form editor: multi-track timeline, keyframes, speed curves, transitions, effects, masks, green screen, stickers, animated text, auto captions, background removal and stabilization, plus a LUT-based color grade. Everything runs locally.
+<h1 align="center">Quick Video Editor</h1>
 
-## Run it
+<p align="center">
+  <b>A fast, friendly video editor for macOS, with pro tools and on-device AI.</b><br/>
+  Multi-track timeline · auto captions · text-based editing · color grading · multicam · AI assistant support (MCP)
+</p>
+
+<p align="center">
+  <img alt="macOS" src="https://img.shields.io/badge/macOS-Apple%20silicon-111?logo=apple" />
+  <img alt="Runs locally" src="https://img.shields.io/badge/runs-100%25%20on%20your%20Mac-1fb6c1" />
+  <img alt="MCP" src="https://img.shields.io/badge/MCP-124%20tools-7c3aed" />
+</p>
+
+<p align="center">
+  <img src="docs/images/hero.jpg" alt="Quick Video Editor: timeline, player and inspector" />
+</p>
+
+Quick Video Editor is simple enough for a first short and deep enough for a client cut. Your footage never leaves your Mac: captions, background removal, reframing and voice cleanup run locally.
+
+## Highlights
+
+- 🎬 **Real timeline.** Unlimited layers, keyframes with curves, speed ramps, ripple / roll / slip / slide trims, compound clips, and a zoom bar you can stretch from either end.
+- 💬 **Captions and text-based editing.** Transcribe in any language, style captions with 16 looks, and cut the video by deleting words from the transcript.
+- 🎨 **Color like a pro.** Scopes, wheels, curves, HSL, auto color, match color between shots, and LUTs from any app.
+- 🎙️ **Audio that just works.** Voice isolation, EQ, compressor, auto-ducking, loudness targets, and a mixer. The player sounds exactly like the export.
+- 🎥 **Multicam and recording.** Sync angles by their sound and switch live; record your screen with a camera bubble.
+- 📝 **Review before you ship.** Timestamped comments, an edit check (black gaps, flash frames, clipped words), a rough cut from your script, and safe zones for TikTok / Reels / Shorts.
+- 🤖 **Edit with an AI assistant.** Connect Claude Desktop, Claude Code or any MCP client and say "cut the silences, add captions, make it 9:16". Every change is one undo step.
+- 📤 **Export anywhere.** One-click presets for every platform, ProRes and transparent video, audio stems, and timelines for Final Cut Pro, Premiere Pro and DaVinci Resolve.
+
+## A closer look
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/review.jpg" alt="Review comments and the edit check" /><br/><sub><b>Review.</b> Comments pinned to the timeline and an edit check before export.</sub></td>
+    <td width="50%"><img src="docs/images/transcript.jpg" alt="Text-based editing" /><br/><sub><b>Transcript.</b> Edit the video by editing its words.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/color.jpg" alt="Color grading with scopes" /><br/><sub><b>Color.</b> Waveform, vectorscope, wheels, curves and HSL.</sub></td>
+    <td width="50%"><img src="docs/images/export.jpg" alt="Export presets" /><br/><sub><b>Export.</b> Platform presets, a background queue and YouTube chapters.</sub></td>
+  </tr>
+</table>
+
+## Get it running
+
+Requires a Mac with Apple silicon and Node.js 20 or newer.
 
 ```bash
+git clone https://github.com/anothervivek/quick-video-editor.git
+cd quick-video-editor
 npm install       # once
 npm run app       # build the UI and open the desktop app
 npm run dist      # package Quick Video Editor.app (+ .dmg) into release/
@@ -16,7 +63,7 @@ ffmpeg and ffprobe are bundled (`ffmpeg-static`, `@ffprobe-installer/ffprobe`), 
 The desktop app keeps your files in **~/Documents/Quick Video Editor** (File › Show Files in Finder). `npm start` uses the folders inside this project.
 
 ## Layout
-- **Left rail:** Media, Audio, Text, Stickers, Effects, Transitions, Captions, Filters. Click a card to add it at the playhead, or drag it onto the timeline. Effect and transition cards preview live on hover.
+- **Left rail:** Media, Audio, Text, Stickers, Effects, Transitions, Captions, Transcript, Multicam, Script, Review, Filters. Click a card to add it at the playhead, or drag it onto the timeline. Effect and transition cards preview live on hover.
 - **Center:** the player. Under it: aspect ratio, zoom and preview quality, grid / safe zones, save frame (camera), full screen (F).
 - **Right:** the first tab follows the selection. A clip shows sub-tabs: **Basic** (position, scale, rotation, opacity, blend mode, crop, background, stabilize, all with keyframes), **Speed** (constant or curve, reverse, freeze, keep pitch), **Animate** (in / out / loop), **Adjust** (this clip's color and filter, with keyframes), **Mask**, **Cutout** (green screen, remove background), **Effects**, **Audio** (volume keyframes, fades, noise reduction, loudness, voice effects; the player plays noise reduction and voice effects as the export will). Text clips add a **Text** tab with 36 styles, outline, background, shadow, glow, curved text, word highlight and text-to-speech. With nothing selected it shows the **Project** settings. The **Color** tab is the look for the whole edit.
 - **Bottom:** the timeline. Toolbar: split, delete, duplicate, freeze frame, reverse, mirror, rotate, crop, speed, split all tracks, close gap, marker; on the right hover-preview, snapping, main-track magnet and linkage. Click the **+** on a cut to add a transition.
@@ -35,15 +82,16 @@ The desktop app keeps your files in **~/Documents/Quick Video Editor** (File ›
 | Text-based editing | Edit the video by editing its transcript: delete words to cut them, remove filler words and long pauses in one click, search, tag speakers, export TXT / Markdown / SRT / VTT |
 | Multicam | Sync camera angles and a separate mic by their sound, then switch angles live while it plays (keys 1–9), frame-exact |
 | AI (on your Mac) | Auto captions (any spoken language, or translated to English) with 16 looks and karaoke modes, remove background, object cutout, auto reframe, motion tracking, remove silences, cut filler words, split scenes, beat markers, voice isolation |
-| Export | Presets for TikTok, Reels, Shorts, YouTube, Instagram, X; MP4 H.264/HEVC, MOV ProRes, GIF, MP3/WAV; transparent video (ProRes 4444, WebM) and PNG sequences on a transparent canvas; audio stems per track; 480p–4K; export queue (keep editing while it renders); range export; YouTube chapters from markers; captions as SRT |
+| Export | Send the timeline to Final Cut Pro, Premiere Pro or DaVinci Resolve (FCPXML / XML); presets for TikTok, Reels, Shorts, YouTube, Instagram, X; MP4 H.264/HEVC, MOV ProRes, GIF, MP3/WAV; transparent video (ProRes 4444, WebM) and PNG sequences on a transparent canvas; audio stems per track; 480p–4K; export queue (keep editing while it renders); range export; YouTube chapters from markers; captions as SRT |
 | Record | Screen, window and camera recording (camera as a bubble over the screen), with microphone, countdown and pause; lands straight on the timeline |
 | Safety | Version history with previews (autosaves, safety copies before big changes, restore or restore as a copy), crash recovery, relink missing media |
+| Review | Timestamped review comments pinned to the timeline (an AI assistant can resolve them), edit check before export (black gaps, flash frames, reused footage, black frames, cuts mid-word, repeated words), brief / script saved with the project and a rough cut built from it, safe zones for TikTok / Reels / Shorts, duplicate detection on import |
 | App | Home screen with recent projects, settings (⌘,) with custom shortcuts, lightweight previews for 4K footage, guided tour, About and feedback |
 
 The AI models download once on first use into `.cache/models` (Whisper base ≈135 MB, MIT; MediaPipe segmenters and detectors, Apache-2.0; RNNoise voice isolation, BSD). Your videos never leave the Mac.
 
 ## AI assistants (MCP)
-Quick Video Editor is an MCP server, so Claude Desktop, Claude Code or any MCP client can edit with you in the open editor: ask for "cut the silences, add captions, put a lower third with my name, make it 9:16 and export for TikTok" and watch it happen. Assistants can inspect the timeline, look at rendered frames, import media, edit, edit by transcript, sync multicam, grade color (and check it with scope numbers), mix audio, run the on-device AI tools, restore versions and export. Every tool call is one undo step, destructive ones also leave a safety version, and a "Claude is editing…" pill shows what's going on.
+Quick Video Editor is an MCP server, so Claude Desktop, Claude Code or any MCP client can edit with you in the open editor: ask for "cut the silences, add captions, put a lower third with my name, make it 9:16 and export for TikTok" and watch it happen. Assistants can inspect the timeline, look at rendered frames, import media, edit, edit by transcript, sync multicam, grade color (and check it with scope numbers), mix audio, run the on-device AI tools, restore versions and export. Assistants can also read your brief, work through review comments and build a rough cut from a script. Every tool call is one undo step, destructive ones also leave a safety version, and a pill in the top bar shows which assistant is editing.
 
 Set it up in **Settings (⌘,) › AI assistants**: click **Add to Claude Desktop** (it backs up your config and keeps your other servers), or copy the Claude Code command. The connection is local only and protected by a token. Tools, prompts and the security model: `docs/MCP.md`.
 

@@ -9,4 +9,8 @@ web/dist/
 release/
 build/icon.iconset/
 *.part.*
-.claude/worktrees/
+.claude/
+.mcp-token
+.session.json
+.versions/
+.env*
