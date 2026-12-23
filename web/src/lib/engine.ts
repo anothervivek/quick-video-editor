@@ -13,6 +13,7 @@ import type { Renderer } from './renderer';
 import { stabUrl } from './stabilize';
 import { revUrl } from './reverse';
 import { fxUrl } from './audiofx';
+import { proxyUrlFor } from './proxy';
 import { applyKeyframes, sourceTimeAt, speedAt } from './anim';
 import { SourceProvider, composeFrame } from './compose';
 
@@ -202,10 +203,12 @@ function slotFor(c: Clip): Slot | null {
   // Reversed clips play their reversed copy; stabilized clips their steadied copy once rendered.
   const rev = c.reverse ? revUrl(c) : null;
   const steady = !rev && c.kind === 'video' ? stabUrl(c) : null;
-  const src = rev ?? steady ?? 'media:' + c.media;
+  // Big videos play a lighter preview proxy once it is made (lib/proxy.ts); exports use the original.
+  const proxy = !rev && !steady && c.kind === 'video' ? proxyUrlFor(c.media) : null;
+  const src = rev ?? steady ?? proxy ?? 'media:' + c.media;
   const existing = slots.get(c.id);
   if (existing && existing.src === src) return existing;
-  const url = rev ?? steady ?? mediaUrl(c.media!);
+  const url = rev ?? steady ?? proxy ?? mediaUrl(c.media!);
   if (!url) return existing ?? null;
   if (existing) dispose(existing);
   const el = document.createElement(c.kind === 'video' ? 'video' : 'audio');

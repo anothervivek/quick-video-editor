@@ -14,9 +14,18 @@ import { Timeline, zoomTimeline, zoomFit } from './components/Timeline';
 import { ExportModal } from './components/ExportModal';
 import { ShortcutsSheet } from './components/Shortcuts';
 import { TopBar } from './components/topbar/TopBar';
+import { registerActions } from './lib/keymap';
+import { loadSettings } from './lib/settings';
+import { app as appState, openSettings, useApp } from './lib/appState';
+import { HomeScreen } from './components/home/HomeScreen';
+import { SettingsModal } from './components/settings/SettingsModal';
+import { Tour, maybeStartTour } from './components/tour/Tour';
+import { useProjectAutosave } from './components/topbar/projectFiles';
 
 /** Running inside the desktop app (Electron) rather than a browser tab. */
 const DESKTOP = new URLSearchParams(location.search).has('desktop');
+/** Automated snapshot run: no first-run tour or home screen unless asked for. */
+const SNAPSHOT = new URLSearchParams(location.search).has('snapshot');
 if (DESKTOP) document.documentElement.classList.add('desktop');
 
 export function App() {
@@ -26,7 +35,11 @@ export function App() {
   const rightW = useEditor((s) => s.rightW);
   const toastMsg = useEditor((s) => s.toast);
   const tlHeight = useEditor((s) => s.timelineHeight);
+  const homeOpen = useApp((s) => s.homeOpen);
+  const settingsOpen = useApp((s) => s.settingsOpen);
+  const tourOpen = useApp((s) => s.tourOpen);
   const [dragging, setDragging] = useState(false);
+  useProjectAutosave();
   const importInput = useRef<HTMLInputElement>(null);
 
   // Hooks for the desktop app's menu bar.
@@ -36,12 +49,19 @@ export function App() {
       openExport: () => editor.set({ exportOpen: true }),
       undo, redo,
       selectAll,
+      home: () => appState.set({ homeOpen: true }),
+      settings: () => openSettings(),
+      tour: () => appState.set({ homeOpen: false, tourOpen: true }),
+      help: () => editor.set({ helpOpen: true }),
     };
   }, []);
 
   // Initial load + live LUT folder updates.
   useEffect(() => {
-    refreshMedia().then(restoreSession).catch(() => {});
+    Promise.all([loadSettings(), refreshMedia().then(restoreSession)]).catch(() => {}).finally(() => {
+      if (!SNAPSHOT && !editor.get().project.clips.length) appState.set({ homeOpen: true });
+      if (!SNAPSHOT) maybeStartTour();
+    });
     refreshLuts().catch(() => {});
     refreshPresets().catch(() => {});
     const events = new EventSource('/api/luts/events');
@@ -65,7 +85,7 @@ export function App() {
     return () => { unsub(); clearTimeout(t); window.removeEventListener('beforeunload', flush); };
   }, []);
 
-  // Keyboard shortcuts.
+  // Keyboard shortcuts (bindings in lib/keymap.ts, editable in Settings).
   useEffect(() => {
     // Copy / cut / paste arrive as keys in a browser and as clipboard events from the
     // desktop app's Edit menu; whichever comes first wins.
@@ -76,55 +96,50 @@ export function App() {
       if (!t?.tagName) return false;
       return (t.tagName === 'INPUT' && (t as HTMLInputElement).type !== 'range' && (t as HTMLInputElement).type !== 'checkbox') || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable;
     };
-    const down = (e: KeyboardEvent) => {
-      if (typing(e.target)) return;
-      if (editor.get().exportOpen || editor.get().helpOpen) return;
-      const mod = e.metaKey || e.ctrlKey;
-      const key = e.key.toLowerCase();
-      if (mod && key === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
-      if (mod && key === 'e') { e.preventDefault(); editor.set({ exportOpen: true }); return; }
-      if (mod && key === 'd') { e.preventDefault(); e.shiftKey ? removeClips(undefined, true) : duplicateClips(); return; }
-      if (mod && key === 'b') { e.preventDefault(); e.shiftKey ? splitAll() : splitAtPlayhead(); return; }
-      if (mod && key === 'i') { e.preventDefault(); importInput.current?.click(); return; }
-      if (mod && key === 'a') { e.preventDefault(); selectAll(); return; }
-      if (mod && key === 'c' && !window.getSelection()?.toString()) { e.preventDefault(); clipKey(() => copyClips()); return; }
-      if (mod && key === 'x' && !window.getSelection()?.toString()) { e.preventDefault(); clipKey(cutClips); return; }
-      if (mod && key === 'v') { e.preventDefault(); clipKey(() => pasteClips()); return; }
-      if (mod && (key === '=' || key === '+')) { e.preventDefault(); zoomTimeline(1.5); return; }
-      if (mod && key === '-') { e.preventDefault(); zoomTimeline(1 / 1.5); return; }
-      if (mod) return;
-      if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); nudge(e.key === 'ArrowLeft' ? -1 : 1); return; }
-      switch (e.key) {
-        case ' ': e.preventDefault(); togglePlay(); break;
-        case 'ArrowLeft': e.preventDefault(); e.shiftKey ? seek(editor.get().time - 1) : stepFrames(-1); break;
-        case 'ArrowRight': e.preventDefault(); e.shiftKey ? seek(editor.get().time + 1) : stepFrames(1); break;
-        case 'ArrowUp': e.preventDefault(); jumpCut(-1); break;
-        case 'ArrowDown': e.preventDefault(); jumpCut(1); break;
-        case 'Home': e.preventDefault(); seek(0); break;
-        case 'End': e.preventDefault(); seek(projectDuration(editor.get().project)); break;
-        case 'Backspace': case 'Delete': {
-          e.preventDefault();
-          const tr = editor.get().selectedTransition;
-          if (tr && !editor.get().selection.length) removeTransition(tr);
-          else removeClips();
-          break;
-        }
-        case 'Escape': editor.set({ selection: [], selectedTransition: null }); break;
-        case 's': case 'S': splitAtPlayhead(); break;
-        case 'q': case 'Q': trimToPlayhead('start'); break;
-        case 'w': case 'W': trimToPlayhead('end'); break;
-        case 'n': case 'N': editor.set((s) => ({ snapping: !s.snapping })); break;
-        case 'm': case 'M': if (e.shiftKey) editor.set((s) => ({ previewMuted: !s.previewMuted })); else addMarker(); break;
-        case 'z': case 'Z': if (e.shiftKey) zoomFit(); break;
-        case 'c': case 'C': editor.set((s) => ({ split: s.split === null ? 0.5 : null })); break;
-        case '=': case '+': zoomTimeline(1.5); break;
-        case '-': zoomTimeline(1 / 1.5); break;
-        case '0': zoomFit(); break;
-        case '\\': editor.set({ bypass: true }); break;
-        case '?': editor.set({ helpOpen: true }); break;
-      }
-    };
-    const up = (e: KeyboardEvent) => { if (e.key === '\\') editor.set({ bypass: false }); };
+    const textSelected = () => !!window.getSelection()?.toString();
+    const unregister = registerActions({
+      playPause: () => togglePlay(),
+      frameBack: () => stepFrames(-1),
+      frameFwd: () => stepFrames(1),
+      secBack: () => seek(editor.get().time - 1),
+      secFwd: () => seek(editor.get().time + 1),
+      goStart: () => seek(0),
+      goEnd: () => seek(projectDuration(editor.get().project)),
+      prevCut: () => jumpCut(-1),
+      nextCut: () => jumpCut(1),
+      mutePreview: () => editor.set((s) => ({ previewMuted: !s.previewMuted })),
+      split: () => splitAtPlayhead(),
+      splitAll: () => splitAll(),
+      trimStart: () => trimToPlayhead('start'),
+      trimEnd: () => trimToPlayhead('end'),
+      delete: () => {
+        const tr = editor.get().selectedTransition;
+        if (tr && !editor.get().selection.length) removeTransition(tr);
+        else removeClips();
+      },
+      rippleDelete: () => removeClips(undefined, true),
+      copy: () => (textSelected() ? false : clipKey(() => copyClips())),
+      cut: () => (textSelected() ? false : clipKey(cutClips)),
+      paste: () => clipKey(() => pasteClips()),
+      duplicate: () => duplicateClips(),
+      nudgeLeft: () => nudge(-1),
+      nudgeRight: () => nudge(1),
+      selectAll: () => selectAll(),
+      deselect: () => editor.set({ selection: [], selectedTransition: null }),
+      undo: () => undo(),
+      redo: () => redo(),
+      zoomIn: () => zoomTimeline(1.5),
+      zoomOut: () => zoomTimeline(1 / 1.5),
+      zoomFit: () => zoomFit(),
+      marker: () => { addMarker(); },
+      snapping: () => editor.set((s) => ({ snapping: !s.snapping })),
+      compare: () => editor.set((s) => ({ split: s.split === null ? 0.5 : null })),
+      bypass: () => editor.set({ bypass: true }),
+      export: () => editor.set({ exportOpen: true }),
+      import: () => importInput.current?.click(),
+      help: () => editor.set({ helpOpen: true }),
+      settings: () => openSettings(),
+    }, { bypass: () => editor.set({ bypass: false }) });
     const clip = (fn: () => void) => (e: ClipboardEvent) => {
       if (typing(e.target) || window.getSelection()?.toString() || editor.get().exportOpen) return;
       if (performance.now() - clipAt < 300) return;
@@ -134,14 +149,11 @@ export function App() {
     const onCopy = clip(() => copyClips());
     const onCut = clip(cutClips);
     const onPaste = clip(() => pasteClips());
-    window.addEventListener('keydown', down);
-    window.addEventListener('keyup', up);
     document.addEventListener('copy', onCopy);
     document.addEventListener('cut', onCut);
     document.addEventListener('paste', onPaste);
     return () => {
-      window.removeEventListener('keydown', down);
-      window.removeEventListener('keyup', up);
+      unregister();
       document.removeEventListener('copy', onCopy);
       document.removeEventListener('cut', onCut);
       document.removeEventListener('paste', onPaste);
@@ -185,6 +197,9 @@ export function App() {
       <Resizer side="right" />
       {exportOpen && <ExportModal />}
       {helpOpen && <ShortcutsSheet />}
+      {homeOpen && <HomeScreen onImport={() => importInput.current?.click()} />}
+      {settingsOpen && <SettingsModal />}
+      {tourOpen && !homeOpen && <Tour />}
       {toastMsg && <div className="toast">{toastMsg}</div>}
       {dragging && <div className="drop-overlay"><div>Drop videos, photos, music or LUTs</div></div>}
       <input ref={importInput} type="file" multiple accept="video/*,image/*,audio/*,.mov,.mkv,.cube" hidden onChange={(e) => { importFiles([...(e.target.files ?? [])]); e.target.value = ''; }} />

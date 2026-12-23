@@ -11,8 +11,13 @@ import * as transitions from './lib/transitions';
 import './lib/ai';
 import * as exporter from './lib/exporter';
 import * as timeline from './lib/timeline-actions';
+import * as appState from './lib/appState';
+import * as settings from './lib/settings';
+import * as keymap from './lib/keymap';
+import * as exportQueue from './lib/exportQueue';
+import * as proxy from './lib/proxy';
 
 // Handle for automated checks (Electron snapshot runs) and the console.
-(window as unknown as { __qveDebug: unknown }).__qveDebug = { editor, setProject, actions, engine, project, renderer: rendererMod, effects, transitions, exporter, timeline };
+(window as unknown as { __qveDebug: unknown }).__qveDebug = { editor, setProject, actions, engine, project, renderer: rendererMod, effects, transitions, exporter, timeline, appState, settings, keymap, exportQueue, proxy };
 
 createRoot(document.getElementById('root')!).render(<App />);

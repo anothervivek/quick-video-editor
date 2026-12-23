@@ -18,24 +18,86 @@ process.env.QVE_SEED_LUTS ||= app.isPackaged ? path.join(process.resourcesPath, 
 let win = null;
 let serverUrl = null;
 
+const SITE_URL = 'https://anothervivek.com';
+const FEEDBACK_EMAIL = 'hello@anothervivek.com';
+const RELEASES_URL = 'https://github.com/anothervivek/quick-video-editor/releases';
+
+/** Only web pages and mail links leave the app (no file:, custom schemes or scripts). */
+function openExternalSafe(url) {
+  try {
+    const u = new URL(url);
+    if (u.protocol === 'http:' || u.protocol === 'https:' || u.protocol === 'mailto:') shell.openExternal(u.toString());
+  } catch { /* not a URL */ }
+}
+
+const feedbackUrl = () => `mailto:${FEEDBACK_EMAIL}?subject=${encodeURIComponent(`Quick Video Editor ${app.getVersion()} feedback`)}`;
+
+function setAboutPanel() {
+  app.setAboutPanelOptions({
+    applicationName: 'Quick Video Editor',
+    applicationVersion: app.getVersion(),
+    credits: `Made with ❤️ by @anothervivek\nFeedback and anything else: ${FEEDBACK_EMAIL}\nanothervivek.com`,
+    website: SITE_URL,
+  });
+}
+
+/**
+ * Help → Check for Updates…: with a version file URL in Settings, compare it with
+ * this version (through the local server, no tokens); without one, open the releases page.
+ */
+async function checkForUpdates() {
+  let info = null;
+  try { info = await (await fetch(`${serverUrl}/api/update-check`)).json(); } catch { /* server not reachable */ }
+  if (!info || !info.configured) { openExternalSafe(RELEASES_URL); return; }
+  const opts = { type: 'info', title: 'Check for Updates', buttons: ['OK'] };
+  if (info.error) {
+    const r = await dialog.showMessageBox(win, { ...opts, type: 'warning', message: 'Couldn’t check for updates', detail: `${info.error}\n\nYou can look at the releases page instead.`, buttons: ['Open Releases Page', 'OK'], defaultId: 1 });
+    if (r.response === 0) openExternalSafe(RELEASES_URL);
+  } else if (info.newer) {
+    const r = await dialog.showMessageBox(win, { ...opts, message: `Quick Video Editor ${info.latest} is available`, detail: `You have ${info.current}.${info.notes ? `\n\n${info.notes}` : ''}`, buttons: ['Download', 'Later'], defaultId: 0, cancelId: 1 });
+    if (r.response === 0) openExternalSafe(info.url || RELEASES_URL);
+  } else {
+    await dialog.showMessageBox(win, { ...opts, message: 'You’re up to date', detail: `Quick Video Editor ${info.current} is the latest version.` });
+  }
+}
+
 function buildMenu() {
   const send = (code) => () => win?.webContents.executeJavaScript(`window.__qve?.${code}`, true);
   const file = (code) => () => win?.webContents.executeJavaScript(`window.__qveFile?.${code}`, true);
+  const isMac = process.platform === 'darwin';
   // Undo, redo, select all and the project file keys belong to the editor, so
   // their shortcuts are shown but not captured by the menu.
   const editorKey = { registerAccelerator: false };
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    { role: 'appMenu' },
+    ...(isMac ? [{
+      label: app.name,
+      submenu: [
+        { role: 'about', label: 'About Quick Video Editor' },
+        { label: 'Check for Updates…', click: () => checkForUpdates() },
+        { type: 'separator' },
+        { label: 'Settings…', accelerator: 'CmdOrCtrl+,', ...editorKey, click: send('settings()') },
+        { type: 'separator' },
+        { role: 'services' },
+        { type: 'separator' },
+        { role: 'hide' },
+        { role: 'hideOthers' },
+        { role: 'unhide' },
+        { type: 'separator' },
+        { role: 'quit' },
+      ],
+    }] : []),
     {
       label: 'File',
       submenu: [
+        { label: 'Home', click: send('home()') },
+        { type: 'separator' },
         { label: 'New Project', click: file('newProject()') },
         { label: 'Open Project…', accelerator: 'CmdOrCtrl+O', ...editorKey, click: file('open()') },
         { type: 'separator' },
         { label: 'Save Project', accelerator: 'CmdOrCtrl+S', ...editorKey, click: file('save()') },
         { label: 'Save Project As…', accelerator: 'Shift+CmdOrCtrl+S', ...editorKey, click: file('saveAs()') },
         { type: 'separator' },
-        { label: 'Import Media…', accelerator: 'CmdOrCtrl+I', click: send('importMedia()') },
+        { label: 'Import Media…', accelerator: 'CmdOrCtrl+I', ...editorKey, click: send('importMedia()') },
         { label: 'Export…', accelerator: 'CmdOrCtrl+E', ...editorKey, click: send('openExport()') },
         { type: 'separator' },
         { label: 'Show Files in Finder', click: () => shell.openPath(process.env.QVE_DATA) },
@@ -65,6 +127,19 @@ function buildMenu() {
       ],
     },
     { role: 'windowMenu' },
+    {
+      role: 'help',
+      submenu: [
+        { label: 'Keyboard Shortcuts', accelerator: '?', ...editorKey, click: send('help()') },
+        { label: 'Guided Tour', click: send('tour()') },
+        { type: 'separator' },
+        { label: 'Send Feedback…', click: () => openExternalSafe(feedbackUrl()) },
+        { label: 'Visit anothervivek.com', click: () => openExternalSafe(SITE_URL) },
+        { type: 'separator' },
+        { label: 'Check for Updates…', click: () => checkForUpdates() },
+        ...(isMac ? [] : [{ label: 'About Quick Video Editor', click: () => app.showAboutPanel() }]),
+      ],
+    },
   ]));
 }
 
@@ -84,15 +159,18 @@ function createWindow() {
   win.once('ready-to-show', () => win.show());
   win.on('closed', () => { win = null; });
 
-  // Links to other sites open in the browser; the window never leaves the editor.
+  // Links to other sites open in the browser (mail links in the mail app); the
+  // window never leaves the editor. Only http(s) and mailto are handed to macOS.
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:/.test(url)) shell.openExternal(url);
+    if (!url.startsWith(serverUrl)) openExternalSafe(url);
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (e, url) => {
-    if (!url.startsWith(serverUrl)) e.preventDefault();
+    if (url.startsWith(serverUrl)) return;
+    e.preventDefault();
+    openExternalSafe(url);
   });
-  win.loadURL(`${serverUrl}/?desktop=1`);
+  win.loadURL(`${serverUrl}/?desktop=1${process.env.QVE_SNAPSHOT ? '&snapshot=1' : ''}`);
 
   // Development aid: QVE_SNAPSHOT=/path/shot.png saves a screenshot of the window and quits.
   if (process.env.QVE_SNAPSHOT) {
@@ -142,6 +220,7 @@ app.whenReady().then(async () => {
     return;
   }
   allowMicrophone();
+  setAboutPanel();
   buildMenu();
   createWindow();
   app.on('activate', () => { if (!win) createWindow(); });
