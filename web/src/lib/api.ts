@@ -68,6 +68,8 @@ export const api = {
 
   revStatus: (name: string) => fetch(`/api/media/${encodeURIComponent(name)}/reverse`).then((r) => json<StabStatus>(r)),
   revStart: (name: string) => post(`/api/media/${encodeURIComponent(name)}/reverse`).then((r) => json<StabStatus>(r)),
+  afxStatus: (name: string, q: string) => fetch(`/api/media/${encodeURIComponent(name)}/afx?${q}`).then((r) => json<StabStatus>(r)),
+  afxStart: (name: string, q: string) => post(`/api/media/${encodeURIComponent(name)}/afx?${q}`).then((r) => json<StabStatus>(r)),
 
   /** Frame-input export (the client renders every frame). */
   renderExport: (body: unknown) => post('/api/render-export', body).then((r) => json<ExportJob>(r)),

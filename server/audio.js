@@ -16,6 +16,8 @@ import { probe, mediaPath } from './media.js';
 import { reversedPath } from './reverse.js';
 
 const RATE = 48000;
+/** Noise reduction, shared with the preview's processed sound (audiofx.js). */
+export const DENOISE = 'afftdn=nr=14:nf=-40';
 const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
 const f4 = (v) => num(v).toFixed(4);
 const f6 = (v) => num(v).toFixed(6);
@@ -117,7 +119,7 @@ export async function buildAudio(clips, { duration, firstInput = 0, fill = false
     inputs.push(['-ss', f4(from), '-t', f4(length), '-i', file]);
     const af = ['asetpts=PTS-STARTPTS', `aresample=${RATE}`, 'aformat=sample_fmts=fltp:channel_layouts=stereo'];
     if (reverseHere) af.push('areverse');
-    if (a.denoise) af.push('afftdn=nr=14:nf=-40');
+    if (a.denoise) af.push(DENOISE);
     if (Math.abs(speed - 1) > 1e-3) {
       if (a.preservePitch === false) af.push(`asetrate=${Math.round(RATE * speed)}`, `aresample=${RATE}`);
       else af.push(...tempoChain(speed));

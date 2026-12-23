@@ -12,6 +12,7 @@ import { Clip, Project, clipEnd, fadeAt, hasSource, projectDuration, transitionP
 import type { Renderer } from './renderer';
 import { stabUrl } from './stabilize';
 import { revUrl } from './reverse';
+import { fxUrl } from './audiofx';
 import { applyKeyframes, sourceTimeAt, speedAt } from './anim';
 import { SourceProvider, composeFrame } from './compose';
 
@@ -39,6 +40,8 @@ interface Slot {
   reversed: boolean; // element plays the reversed copy (its time = duration - source time)
   el: HTMLMediaElement;
   gain: GainNode | null;
+  /** Processed sound (noise reduction / voice effect) played instead of the element's own. */
+  snd: { src: string; el: HTMLAudioElement; gain: GainNode | null } | null;
 }
 
 /** Segmentation mattes for "remove background" (set by the AI module). */
@@ -108,7 +111,7 @@ export function play() {
 
 export function pause() {
   clock.playing = false;
-  for (const slot of slots.values()) slot.el.pause();
+  for (const slot of slots.values()) { slot.el.pause(); slot.snd?.el.pause(); }
   editor.set({ playing: false });
 }
 
@@ -158,16 +161,41 @@ function ensureAudio() {
     } catch {
       return;
     }
-    for (const slot of slots.values()) connect(slot);
+    for (const slot of slots.values()) { connect(slot); if (slot.snd) connect(slot.snd); }
   }
   if (audioCtx.state === 'suspended') audioCtx.resume();
 }
 
-function connect(slot: Slot) {
+function connect(slot: { el: HTMLMediaElement; gain: GainNode | null }) {
   if (!audioCtx || slot.gain) return;
   const gain = audioCtx.createGain();
   audioCtx.createMediaElementSource(slot.el).connect(gain).connect(audioCtx.destination);
   slot.gain = gain;
+}
+
+/** The processed-sound element for a slot (made, swapped or dropped to match `url`). */
+function sndFor(slot: Slot, url: string | null) {
+  if (slot.snd && slot.snd.src !== url) {
+    disposeEl(slot.snd.el);
+    slot.snd.gain?.disconnect();
+    slot.snd = null;
+  }
+  if (!url || slot.snd) return slot.snd;
+  const el = document.createElement('audio');
+  el.preload = 'auto';
+  el.crossOrigin = 'anonymous';
+  el.src = url;
+  host.appendChild(el);
+  slot.snd = { src: url, el, gain: null };
+  connect(slot.snd);
+  return slot.snd;
+}
+
+function disposeEl(el: HTMLMediaElement) {
+  el.pause();
+  el.removeAttribute('src');
+  el.load();
+  el.remove();
 }
 
 function slotFor(c: Clip): Slot | null {
@@ -188,18 +216,16 @@ function slotFor(c: Clip): Slot | null {
   el.addEventListener('seeked', () => { dirty = true; });
   el.addEventListener('loadeddata', () => { dirty = true; });
   host.appendChild(el);
-  const slot: Slot = { clip: c.id, src, reversed: !!rev, el, gain: null };
+  const slot: Slot = { clip: c.id, src, reversed: !!rev, el, gain: null, snd: null };
   connect(slot);
   slots.set(c.id, slot);
   return slot;
 }
 
 function dispose(slot: Slot) {
-  slot.el.pause();
-  slot.el.removeAttribute('src');
-  slot.el.load();
-  slot.el.remove();
+  disposeEl(slot.el);
   slot.gain?.disconnect();
+  if (slot.snd) { disposeEl(slot.snd.el); slot.snd.gain?.disconnect(); slot.snd = null; }
   slots.delete(slot.clip);
   renderer?.dropTexture(slot.clip);
 }
@@ -262,6 +288,7 @@ function sync(t: number) {
     const slot = slots.get(c.id);
     if (!active && !upcoming) {
       if (slot && !slot.el.paused) slot.el.pause();
+      if (slot?.snd && !slot.snd.el.paused) slot.snd.el.pause();
       continue;
     }
     const sl = slotFor(c);
@@ -276,31 +303,46 @@ function sync(t: number) {
     const scrubOnly = c.freeze || (c.reverse && !sl.reversed);
     const local = active ? t - c.start : -pad.before;
     const target = toEl(sourceTimeAt(c, local));
-    if (active) {
-      const rate = Math.min(16, Math.max(0.0625, Math.abs(speedAt(c, local)) || 1));
-      if (Math.abs(el.playbackRate - rate) > 1e-3) el.playbackRate = rate;
-      (el as HTMLMediaElement & { preservesPitch: boolean }).preservesPitch = c.preservePitch;
+    // Processed sound plays in step with the element and takes over its audio once loaded.
+    const snd = scrubOnly ? sndFor(sl, null) : sndFor(sl, fxUrl(c, sl.reversed));
+    const sndReady = !!snd && snd.el.readyState >= 2;
+    const drive = (m: HTMLMediaElement, rate: number) => {
+      if (Math.abs(m.playbackRate - rate) > 1e-3) m.playbackRate = rate;
+      (m as HTMLMediaElement & { preservesPitch: boolean }).preservesPitch = c.preservePitch;
       if (clock.playing && !scrubOnly) {
-        if (el.paused) {
-          if (Math.abs(el.currentTime - target) > 0.05) el.currentTime = target;
-          el.play().catch(() => {});
-        } else if (Math.abs(el.currentTime - target) > 0.3 * Math.max(1, rate)) {
-          el.currentTime = target;
+        if (m.paused) {
+          if (Math.abs(m.currentTime - target) > 0.05) m.currentTime = target;
+          m.play().catch(() => {});
+        } else if (Math.abs(m.currentTime - target) > 0.3 * Math.max(1, rate)) {
+          m.currentTime = target;
         }
       } else {
-        if (!el.paused) el.pause();
-        if (!el.seeking && Math.abs(el.currentTime - target) > 0.5 / fps) el.currentTime = target;
+        if (!m.paused) m.pause();
+        if (!m.seeking && Math.abs(m.currentTime - target) > 0.5 / fps) m.currentTime = target;
       }
+    };
+    const park = (m: HTMLMediaElement) => {
+      if (!m.paused) m.pause();
+      if (!m.seeking && Math.abs(m.currentTime - target) > 0.05) m.currentTime = target;
+    };
+    const setGain = (o: { el: HTMLMediaElement; gain: GainNode | null }, g: number) => {
+      if (o.gain) { o.gain.gain.value = g; o.el.volume = 1; }
+      else o.el.volume = Math.min(1, g);
+    };
+    if (active) {
+      const rate = Math.min(16, Math.max(0.0625, Math.abs(speedAt(c, local)) || 1));
+      drive(el, rate);
+      if (snd) drive(snd.el, rate);
       const track = trackOf.get(c.track);
       const inBody = t >= c.start && t < end;
       const vol = applyKeyframes(c, t - c.start).volume;
       const g = s.previewMuted || track?.muted || c.freeze || !inBody ? 0 : (vol / 100) * fadeAt(c, t);
-      if (sl.gain) { sl.gain.gain.value = g; el.volume = 1; }
-      else el.volume = Math.min(1, g);
+      setGain(sl, sndReady ? 0 : g);
+      if (snd) setGain(snd, sndReady ? g : 0);
     } else {
       // Pre-roll: park the next clip on its first frame so the cut is clean.
-      if (!el.paused) el.pause();
-      if (!el.seeking && Math.abs(el.currentTime - target) > 0.05) el.currentTime = target;
+      park(el);
+      if (snd) park(snd.el);
     }
   }
   for (const slot of [...slots.values()]) if (!live.has(slot.clip)) dispose(slot);

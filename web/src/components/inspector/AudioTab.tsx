@@ -55,8 +55,11 @@ export function AudioTab({ clip }: { clip: Clip }) {
           ))}
         </div>
       </Section>
-      {(a.denoise || a.normalize || a.voice !== 'none') && (
-        <p className="hint inline row"><AudioWaveform size={13} /> Clean-up and voice effects are applied when you export.</p>
+      {(a.denoise || a.voice !== 'none') && (
+        <p className="hint inline row"><AudioWaveform size={13} /> The player switches to the processed sound a few seconds after a change.</p>
+      )}
+      {a.normalize && (
+        <p className="hint inline row"><AudioWaveform size={13} /> Loudness leveling is applied when you export.</p>
       )}
     </>
   );

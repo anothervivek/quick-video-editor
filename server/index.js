@@ -11,6 +11,7 @@ import { startExport } from './export.js';
 import { getJob, cancelJob } from './jobs.js';
 import { startStabilize, stabilizeStatus } from './stabilize.js';
 import { startReverse, reverseStatus } from './reverse.js';
+import { startAudioFx, audioFxStatus } from './audiofx.js';
 import { streamFrames } from './frames.js';
 import { startRenderExport, postFrames, finishRender, warmEncoders } from './render-export.js';
 import { listVoices, makeSpeech, previewSpeech } from './tts.js';
@@ -99,6 +100,7 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1' 
   app.use('/cache/proxy', express.static(path.join(DIRS.cache, 'proxy')));
   app.use('/cache/stab', express.static(path.join(DIRS.cache, 'stab')));
   app.use('/cache/rev', express.static(path.join(DIRS.cache, 'rev')));
+  app.use('/cache/afx', express.static(path.join(DIRS.cache, 'afx')));
 
   // Raw RGBA source frames for the exporter's renderer (frames.js).
   app.get('/api/frames', h(streamFrames));
@@ -106,6 +108,10 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1' 
   // ---------- Reversed copies ----------
   app.get('/api/media/:name/reverse', h(async (req, res) => res.json(await reverseStatus(req.params.name))));
   app.post('/api/media/:name/reverse', h(async (req, res) => res.json(await startReverse(req.params.name))));
+
+  // ---------- Processed sound for the preview (noise reduction, voice effects) ----------
+  app.get('/api/media/:name/afx', h(async (req, res) => res.json(await audioFxStatus(req.params.name, req.query))));
+  app.post('/api/media/:name/afx', h(async (req, res) => res.json(await startAudioFx(req.params.name, req.query))));
 
   // ---------- Sound effects, extracted audio, voiceover ----------
   app.get('/api/sfx', h(async (req, res) => res.json(await listSfx())));
