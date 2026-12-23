@@ -167,6 +167,94 @@ function phraseWords(chunks, blockDur, e) {
   return out;
 }
 
+/**
+ * Whisper's word times (cross-attention alignment) run late by a couple of
+ * hundred ms and stretch a word over the pause after it. Text-based editing
+ * cuts at word edges, so line them up with the sound: each gap between two
+ * words is snapped to the pause (quiet stretch) the audio has there, and words
+ * in continuous speech move by the correction of the pauses around them.
+ */
+export function snapWords(words, audio) {
+  if (words.length === 0) return words;
+  const HOP = RATE / 100; // 10 ms
+  const n = Math.floor(audio.length / HOP);
+  const e = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    let s = 0;
+    for (let j = i * HOP; j < (i + 1) * HOP; j++) s += audio[j] * audio[j];
+    e[i] = Math.sqrt(s / HOP);
+  }
+  const sorted = Float32Array.from(e).sort();
+  const floor = sorted[Math.floor(n * 0.1)] || 0, peak = sorted[Math.floor(n * 0.95)] || 0;
+  const thr = Math.max(floor * 2.5, peak * 0.05, 1e-4);
+  // Quiet stretches of at least 100 ms (shorter ones are often stop consonants inside a word), in seconds.
+  const quiet = [];
+  for (let i = 0; i < n;) {
+    if (e[i] >= thr) { i++; continue; }
+    let j = i;
+    while (j < n && e[j] < thr) j++;
+    if (j - i >= 10 || (i === 0 && j - i >= 3)) quiet.push([i / 100, j / 100]);
+    i = j;
+  }
+  const out = words.map((w) => ({ ...w }));
+  const shift = new Array(words.length + 1).fill(null); // correction at each boundary
+  let used = -Infinity;
+  // Before the first word.
+  {
+    const w = out[0];
+    const q = quiet.filter((r) => r[1] <= w.t0 + 0.15 && r[1] >= w.t0 - 0.6).pop();
+    if (q) { shift[0] = q[1] - w.t0; w.t0 = q[1]; used = q[1]; }
+  }
+  /** How well quiet stretch r fits the gap before word k (-Infinity: out of reach). */
+  const fit = (k, r) => {
+    if (k <= 0 || k >= words.length) return -Infinity;
+    const a = words[k - 1], b = words[k];
+    const lo = Math.max(a.t0 + 0.04, a.t1 - 0.6), hi = b.t0 + 0.15;
+    if (r[1] < lo || r[0] > hi) return -Infinity;
+    return (r[1] - r[0]) - Math.abs((r[0] + r[1]) / 2 - ((a.t1 + b.t0) / 2 - 0.15));
+  };
+  for (let k = 1; k < out.length; k++) {
+    const b = words[k];
+    let best = null, bestScore = -Infinity;
+    for (const r of quiet) {
+      if (r[0] < used) continue;
+      const score = fit(k, r);
+      // A pause that belongs to the next gap better is left for it.
+      if (score > bestScore && fit(k + 1, r) <= score) { bestScore = score; best = r; }
+    }
+    if (best && bestScore > -0.25) {
+      out[k - 1].t1 = Math.max(out[k - 1].t0 + 0.04, best[0]);
+      out[k].t0 = best[1];
+      shift[k] = best[1] - b.t0;
+      used = best[1];
+    }
+  }
+  // After the last word.
+  {
+    const last = out[out.length - 1];
+    const q = quiet.find((r) => r[0] >= last.t0 + 0.04 && r[0] <= last.t1 + 0.15 && r[0] >= used);
+    if (q) last.t1 = q[0];
+  }
+  // Boundaries in continuous speech move like the snapped ones around them.
+  const known = shift.map((v, i) => (v === null ? -1 : i)).filter((i) => i >= 0);
+  if (known.length) {
+    if (shift[0] === null) out[0].t0 = Math.max(0, Math.min(out[0].t1 - 0.04, words[0].t0 + Math.max(-0.4, Math.min(0.2, shift[known[0]]))));
+    for (let k = 1; k < out.length; k++) {
+      if (shift[k] !== null) continue;
+      const left = known.filter((i) => i < k).pop(), right = known.find((i) => i > k);
+      const sl = left !== undefined ? shift[left] : shift[right];
+      const sr = right !== undefined ? shift[right] : sl;
+      const f = left !== undefined && right !== undefined ? (k - left) / (right - left) : 0;
+      const d = Math.max(-0.4, Math.min(0.2, sl + (sr - sl) * f));
+      const t = words[k].t0 + d;
+      out[k].t0 = Math.max(out[k - 1].t0 + 0.04, t);
+      if (out[k - 1].t1 > out[k].t0 || words[k - 1].t1 === words[k].t0) out[k - 1].t1 = out[k].t0;
+    }
+  }
+  for (const w of out) { w.t0 = Math.max(0, w.t0); w.t1 = Math.max(w.t0 + 0.04, w.t1); }
+  return out;
+}
+
 const SENTENCE_END = /[.!?。！？]["')\]]?$/;
 
 /** Words -> phrases at sentence ends and long pauses. */
@@ -211,6 +299,7 @@ async function run(msg) {
         continue;
       }
       const res = await model(slice, { return_timestamps: 'word', language, task: 'transcribe' });
+      const blockWords = [];
       for (const c of res.chunks ?? []) {
         const text = String(c.text).trim();
         if (!text) continue;
@@ -218,8 +307,9 @@ async function run(msg) {
         if (t0 == null) continue;
         if (t1 == null || t1 < t0) t1 = Math.min(blockDur, t0 + 0.4);
         if (t0 >= blockDur) continue;
-        words.push({ t0: +(offset + t0).toFixed(3), t1: +(offset + Math.min(t1, blockDur)).toFixed(3), text });
+        blockWords.push({ t0, t1: Math.min(t1, blockDur), text });
       }
+      for (const w of snapWords(blockWords, slice)) words.push({ t0: +(offset + w.t0).toFixed(3), t1: +(offset + w.t1).toFixed(3), text: w.text });
     }
     done += b - a;
     send({ type: 'progress', id: msg.id, phase: 'transcribe', progress: done / totalSamples });

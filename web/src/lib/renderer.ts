@@ -214,6 +214,7 @@ uniform sampler2D uBack;
 uniform sampler2D uLayer;
 uniform float uOpacity;
 uniform int uMode;
+uniform bool uAlpha; // the composite has alpha (premultiplied): a compound clip's nested picture
 vec3 overlay(vec3 b, vec3 s) { return mix(2.0 * b * s, 1.0 - 2.0 * (1.0 - b) * (1.0 - s), step(0.5, b)); }
 vec3 softLight(vec3 b, vec3 s) {
   vec3 d = mix(sqrt(b), ((16.0 * b - 12.0) * b + 4.0) * b, step(b, vec3(0.25)));
@@ -241,6 +242,14 @@ void main() {
   vec4 l = texture(uLayer, vUv);
   float a = l.a * uOpacity;
   vec3 s = l.a > 1e-5 ? l.rgb / l.a : vec3(0.0);
+  if (uAlpha) {
+    // Source-over onto a see-through composite; a blend mode only applies where there is something below.
+    float ab = back.a;
+    vec3 b = ab > 1e-5 ? back.rgb / ab : vec3(0.0);
+    vec3 c = uMode == 0 ? s : mix(s, blendFn(b, s), ab);
+    outColor = vec4(c * a + back.rgb * (1.0 - a), a + ab * (1.0 - a));
+    return;
+  }
   vec3 c = uMode == 0 ? s : blendFn(back.rgb, s);
   outColor = vec4(mix(back.rgb, c, a), 1.0);
 }`;
@@ -662,6 +671,8 @@ export class Renderer {
 
   /** Render targets that hold nested composites (compound clips), by texture key. */
   private nested = new Map<string, Target>();
+  /** True while drawToTexture composites: blends keep the composite's alpha. */
+  private keepAlpha = false;
 
   /**
    * Composite `frame` into texture `key` (render size, premultiplied, transparent
@@ -677,7 +688,13 @@ export class Renderer {
       this.nested.set(key, t);
     } else this.sizeTarget(t, W, H);
     const splitPx = this.bypass ? 1e9 : this.split >= 0 ? this.split * W : -1;
-    const comp = this.composite(frame, splitPx, [0, 0, 0, 0]);
+    this.keepAlpha = true;
+    let comp: Target;
+    try {
+      comp = this.composite(frame, splitPx, [0, 0, 0, 0]);
+    } finally {
+      this.keepAlpha = false;
+    }
     this.copy(comp, t);
     this.textures.set(key, { tex: t.tex, w: W, h: H });
   }
@@ -972,6 +989,7 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE0);
     gl.uniform1f(this.blendP.u.uOpacity, opacity);
     gl.uniform1i(this.blendP.u.uMode, BLEND_INDEX[mode] ?? 0);
+    gl.uniform1i(this.blendP.u.uAlpha, this.keepAlpha ? 1 : 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     return out;
   }

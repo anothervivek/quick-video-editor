@@ -193,7 +193,18 @@ export interface Clip {
   disabled?: boolean; // skipped in the preview and the export
   color?: string; // color label id (track-tools.ts CLIP_COLORS)
   nest?: string; // kind 'compound': id of its sequence in project.compounds; in/out are times inside it
+
+  /** Part of a multicam clip (lib/multicam): which group, and which of its sources this piece shows / plays. */
+  mc?: { group: string; source: number };
 }
+
+/** A source of a multicam clip: its media and where its time 0 sits on the group's time (group time = source time + zero). */
+export interface MulticamSource { media: string; zero: number; label: string; kind: 'video' | 'audio' }
+/** A multicam clip: synced sources; video pieces show one angle each, audio pieces play `audio`. */
+export interface MulticamGroup { id: string; name: string; sources: MulticamSource[]; audio: number }
+/** Manual speaker tags of the transcript (lib/transcript): source-time ranges of a media file. */
+export interface SpeakerTag { media: string; t0: number; t1: number; speaker: number }
+export interface TranscriptMeta { speakers: SpeakerTag[]; names: string[] }
 
 /** The nested timeline of a compound clip. */
 export interface Sequence { id: string; name: string; tracks: Track[]; clips: Clip[] }
@@ -234,6 +245,10 @@ export interface Project {
   compounds?: Record<string, Sequence>;
   /** Set on the view of a compound clip opened in the timeline (lib/compound.ts): the id of its sequence. Never saved. */
   nestOf?: string;
+  /** Multicam clips (lib/multicam). */
+  multicams?: MulticamGroup[];
+  /** Transcript speaker tags and names (lib/transcript). */
+  transcript?: TranscriptMeta;
 }
 
 export const DEFAULT_CANVAS: Canvas = { w: 1920, h: 1080, fps: 30, background: '#000000', auto: true, bgMode: 'color', bgBlur: 50, bgImage: null };
@@ -464,6 +479,8 @@ export function normalizeProject(raw: Partial<Project> | undefined): Project {
   return {
     ...(raw?.name ? { name: String(raw.name) } : {}), canvas, tracks, clips, markers: raw?.markers ?? [], masterVolume: raw?.masterVolume ?? 0,
     ...(Object.keys(compounds).length ? { compounds } : {}),
+    ...(raw?.multicams?.length ? { multicams: raw.multicams } : {}),
+    ...(raw?.transcript ? { transcript: { speakers: raw.transcript.speakers ?? [], names: raw.transcript.names ?? [] } } : {}),
   };
 }
 

@@ -24,6 +24,7 @@ import { modelStatus, ensureSegmenter, mediapipeWasmDir } from './models.js';
 import { SFX_DIR, listSfx, useSfx } from './sfx.js';
 import { extractAudio, saveRecording } from './extract.js';
 import { registerVision } from './vision.js';
+import { syncMedia } from './sync.js';
 import { registerMcp } from './mcp/index.js';
 
 /**
@@ -140,6 +141,7 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1',
   app.get('/api/ai/silences', h(async (req, res) => res.json(await silences(req, res))));
   app.get('/api/ai/scenes', h(async (req, res) => res.json(await scenes(req, res))));
   app.get('/api/ai/pcm', h(pcm));
+  app.post('/api/sync', express.json({ limit: '1mb' }), h(async (req, res) => res.json(await syncMedia(req.body))));
   const wasmDir = mediapipeWasmDir();
   if (wasmDir) app.use('/ai/mediapipe/wasm', express.static(wasmDir, { maxAge: '1d', fallthrough: false }));
 

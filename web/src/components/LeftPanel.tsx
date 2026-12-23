@@ -6,7 +6,7 @@ import { api, MediaItem, MediaKind } from '../lib/api';
 import { dnd } from './Timeline';
 import { fmtTime } from './Controls';
 import { Film, Lut, Plus, Folder, Search, Trash, Music, TextIcon } from './Icons';
-import { Sticker, Sparkles, Blend, Captions, LayoutGrid, List } from 'lucide-react';
+import { Sticker, Sparkles, Blend, Captions, LayoutGrid, List, FileText, Grid2x2 } from 'lucide-react';
 import { PanelHead } from './library/PanelHead';
 import { TextPanel } from './library/TextPanel';
 import { AudioPanel } from './library/AudioPanel';
@@ -14,6 +14,8 @@ import { StickersPanel } from './library/StickersPanel';
 import { EffectsPanel } from './library/EffectsPanel';
 import { TransitionsPanel } from './library/TransitionsPanel';
 import { CaptionsPanel } from './library/CaptionsPanel';
+import { TranscriptPanel } from './transcript/TranscriptPanel';
+import { MulticamPanel } from './multicam/MulticamPanel';
 import './LeftPanel.css';
 
 const RAIL: { value: LeftTab; label: string; icon: ReactNode }[] = [
@@ -24,6 +26,8 @@ const RAIL: { value: LeftTab; label: string; icon: ReactNode }[] = [
   { value: 'effects', label: 'Effects', icon: <Sparkles size={20} strokeWidth={1.6} /> },
   { value: 'transitions', label: 'Transitions', icon: <Blend size={20} strokeWidth={1.6} /> },
   { value: 'captions', label: 'Captions', icon: <Captions size={20} strokeWidth={1.6} /> },
+  { value: 'transcript', label: 'Transcript', icon: <FileText size={20} strokeWidth={1.6} /> },
+  { value: 'multicam', label: 'Multicam', icon: <Grid2x2 size={20} strokeWidth={1.6} /> },
   { value: 'filters', label: 'Filters', icon: <Lut width={20} height={20} /> },
 ];
 
@@ -53,6 +57,8 @@ export function LeftPanel() {
       {tab === 'effects' && <EffectsPanel />}
       {tab === 'transitions' && <TransitionsPanel />}
       {tab === 'captions' && <CaptionsPanel />}
+      {tab === 'transcript' && <TranscriptPanel />}
+      {tab === 'multicam' && <MulticamPanel />}
       {tab === 'filters' && <FiltersPanel />}
     </aside>
   );

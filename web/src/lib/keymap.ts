@@ -89,6 +89,15 @@ export const ACTIONS: ActionDef[] = [
   { id: 'import', label: 'Import media', group: 'File', keys: ['Mod+I'] },
   { id: 'settings', label: 'Settings', group: 'File', keys: ['Mod+,'] },
   { id: 'help', label: 'Keyboard shortcuts', group: 'File', keys: ['?'] },
+  { id: 'camera1', label: 'Multicam: cut to camera 1', group: 'Editing', keys: ['1'] },
+  { id: 'camera2', label: 'Multicam: cut to camera 2', group: 'Editing', keys: ['2'] },
+  { id: 'camera3', label: 'Multicam: cut to camera 3', group: 'Editing', keys: ['3'] },
+  { id: 'camera4', label: 'Multicam: cut to camera 4', group: 'Editing', keys: ['4'] },
+  { id: 'camera5', label: 'Multicam: cut to camera 5', group: 'Editing', keys: ['5'] },
+  { id: 'camera6', label: 'Multicam: cut to camera 6', group: 'Editing', keys: ['6'] },
+  { id: 'camera7', label: 'Multicam: cut to camera 7', group: 'Editing', keys: ['7'] },
+  { id: 'camera8', label: 'Multicam: cut to camera 8', group: 'Editing', keys: ['8'] },
+  { id: 'camera9', label: 'Multicam: cut to camera 9', group: 'Editing', keys: ['9'] },
   { id: 'palette', label: 'Command palette', group: 'File', keys: ['Mod+K'] },
 ];
 
