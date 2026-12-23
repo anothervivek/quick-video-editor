@@ -19,7 +19,9 @@ import { exportSegmenter, needsMatte } from './matte';
 import { smoothSource } from './ai/smooth';
 import { flattenProject } from './compound';
 
-export type VideoFormat = 'h264' | 'hevc' | 'prores' | 'gif';
+export type VideoFormat = 'h264' | 'hevc' | 'prores' | 'prores4444' | 'webm' | 'png' | 'gif';
+/** Formats that can carry an alpha channel (used when the canvas background is transparent). */
+export const ALPHA_FORMATS: ReadonlySet<string> = new Set(['prores4444', 'webm', 'png']);
 export type AudioFormat = 'mp3' | 'wav';
 
 export interface OutputOptions {
@@ -207,11 +209,13 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
   const L = outputLayout(p.canvas, opts);
   const { W, H } = L;
 
+  const alpha = ALPHA_FORMATS.has(opts.format) && p.canvas.bgMode === 'transparent';
+
   const job = await api.renderExport({
     canvas: { w: W, h: H, fps },
     duration,
     audio: opts.mute ? [] : await audioClips(snap, ranged ? exportRange(p, opts.range) : undefined),
-    output: { name: opts.name, format: opts.format, quality: opts.quality, bitrate: opts.bitrate, mute: opts.mute },
+    output: { name: opts.name, format: opts.format, quality: opts.quality, bitrate: opts.bitrate, mute: opts.mute, alpha },
   });
 
   let canceled = false;
@@ -236,6 +240,8 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
     const sources = new Map<string, ClipSource>();
     try {
       r.setOutput(p.canvas.w, p.canvas.h, L.iw, L.ih, p.canvas.background);
+      // Transparent canvas: kept as alpha by ProRes 4444 / WebM / PNG, over black otherwise.
+      r.setTransparent(p.canvas.bgMode === 'transparent', alpha);
       r.setLut(bakeGrade(s.params, getLut(s.params.lut.id), 64));
       const fin = finishUniforms(s.params.finish);
       r.setFinish({ ...fin, unsharp: fin.unsharp });
@@ -280,7 +286,7 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
       const frameBytes = W * H * 4;
       const batchFrames = Math.max(1, Math.min(8, Math.floor((24 << 20) / frameBytes)));
       const black = L.letterbox ? new Uint8Array(frameBytes) : null;
-      if (black) for (let i = 3; i < black.length; i += 4) black[i] = 255;
+      if (black && !alpha) for (let i = 3; i < black.length; i += 4) black[i] = 255; // letterbox bars: black, or clear with alpha
       const inner = L.letterbox ? new Uint8Array(L.iw * L.ih * 4) : null;
       const newBatch = () => {
         const b = new Uint8Array(frameBytes * batchFrames);

@@ -28,6 +28,11 @@ const FORMATS = {
   h264: { ext: '.mp4', video: true },
   hevc: { ext: '.mp4', video: true },
   prores: { ext: '.mov', video: true },
+  // With an alpha channel (a transparent canvas stays transparent).
+  prores4444: { ext: '.mov', video: true, alpha: true },
+  webm: { ext: '.webm', video: true, alpha: true },
+  // A folder of numbered PNG frames (+ audio.wav).
+  png: { ext: '', video: true, alpha: true, sequence: true },
   gif: { ext: '.gif', video: true },
   mp3: { ext: '.mp3', video: false },
   wav: { ext: '.wav', video: false },
@@ -102,21 +107,24 @@ export async function startRenderExport(body) {
   const duration = Math.max(0.05, num(body?.duration));
   if (spec.video && !(W >= 2 && H >= 2 && W <= 8192 && H <= 8192)) throw fail(400, 'Canvas size must be between 2 and 8192');
 
-  const outPath = uniquePath(DIRS.exports, output.name || 'Edit', spec.ext);
+  const outPath = uniquePath(DIRS.exports, (output.name || 'Edit') + (spec.sequence ? ' frames' : ''), spec.ext);
+  if (spec.sequence) fs.mkdirSync(outPath, { recursive: true });
+  // Keep the alpha channel when the edit has a transparent canvas (else the frames are opaque).
+  const alpha = !!spec.alpha && !!output.alpha;
   const frameBytes = spec.video ? W * H * 4 : 0;
   const expectedFrames = spec.video ? Math.max(1, Math.round(duration * fps)) : 0;
   const withAudio = format !== 'gif' && (!spec.video || !output.mute);
   const audio = withAudio
     ? await buildAudio(body?.audio, { duration, firstInput: spec.video ? 1 : 0, fill: !spec.video })
     : { inputs: [], filters: [], label: null };
-  const software = spec.video && format !== 'prores' && format !== 'gif'
+  const software = spec.video && (format === 'h264' || format === 'hevc')
     && !(await hardwareWorks(format === 'hevc' ? 'hevc_videotoolbox' : 'h264_videotoolbox', W - (W % 2), H - (H % 2)));
 
   const job = addJob({
     id: crypto.randomUUID(), kind: 'render', format, status: 'running', phase: spec.video ? 'frames' : 'encoding',
     progress: 0, outPath, fileName: path.basename(outPath), error: null, startedAt: Date.now(),
     frame: spec.video ? { w: W, h: H, fps, bytes: frameBytes } : null,
-    expectedFrames, framesWritten: 0, encoder: spec.video ? (software ? 'software' : format === 'gif' || format === 'prores' ? format : 'videotoolbox') : null,
+    expectedFrames, framesWritten: 0, encoder: spec.video ? (software ? 'software' : format === 'h264' || format === 'hevc' ? 'videotoolbox' : format) : null,
     proc: null, _stdin: null, _chain: Promise.resolve(), _bytes: 0, _timer: null, _tmp: null,
   });
 
@@ -163,6 +171,29 @@ export async function startRenderExport(body) {
         phase: 'encoding',
       },
     ];
+  } else if (format === 'png') {
+    const frames = path.join(outPath, 'frame_%05d.png');
+    passes = [{
+      stdin: true,
+      args: [...videoIn, ...audio.inputs.flat(),
+        ...(audio.filters.length ? ['-filter_complex', audio.filters.join(';')] : []),
+        '-map', '0:v', '-vf', alpha ? 'format=rgba' : 'format=rgb24', '-c:v', 'png', '-start_number', '0', '-t', f4(duration), frames,
+        ...(audio.label ? ['-map', audio.label, '-c:a', 'pcm_s16le', '-t', f4(duration), path.join(outPath, 'audio.wav')] : [])],
+    }];
+  } else if (format === 'prores4444' || format === 'webm') {
+    const prores = format === 'prores4444';
+    const toYuv = alpha ? `${TO_YUV},format=${prores ? 'yuva444p10le' : 'yuva420p'}` : `${TO_YUV},format=${prores ? 'yuv444p10le' : 'yuv420p'}`;
+    const vCodec = prores
+      ? ['-c:v', 'prores_ks', '-profile:v', '4', '-vendor', 'apl0', ...(alpha ? ['-alpha_bits', '16'] : []), '-qscale:v', output.quality === 'high' ? '6' : '11']
+      : ['-c:v', 'libvpx-vp9', '-b:v', '0', '-crf', output.quality === 'high' ? '24' : '32', '-row-mt', '1', '-deadline', 'good', '-cpu-used', '4', ...(alpha ? ['-auto-alt-ref', '0'] : [])];
+    const aCodec = prores ? ['-c:a', 'pcm_s16le'] : ['-c:a', 'libopus', '-b:a', '192k'];
+    passes = [{
+      stdin: true,
+      args: [...videoIn, ...audio.inputs.flat(),
+        '-filter_complex', [`[0:v]${even},${toYuv},${TAG_709}[vout]`, ...audio.filters].join(';'),
+        '-map', '[vout]', ...audioMap(aCodec), ...vCodec,
+        '-t', f4(duration), ...BT709, ...(prores ? [] : ['-metadata:s:v:0', `alpha_mode=${alpha ? 1 : 0}`]), outPath],
+    }];
   } else if (spec.video) {
     const pixFmt = format === 'prores' ? 'yuv422p10le' : 'yuv420p';
     const aCodec = format === 'prores' ? ['-c:a', 'pcm_s16le'] : ['-c:a', 'aac', '-b:a', output.quality === 'high' ? '320k' : '256k'];
@@ -202,7 +233,7 @@ export async function startRenderExport(body) {
     } finally {
       stopTimer();
       job._stdin = null;
-      if (job.status !== 'done') fs.rmSync(outPath, { force: true });
+      if (job.status !== 'done') fs.rmSync(outPath, { force: true, recursive: !!spec.sequence }); // a PNG sequence is a folder we made
       if (job._tmp) fs.rmSync(job._tmp, { recursive: true, force: true });
       if (job.status === 'error') console.error(`Render export ${job.fileName}: ${job.error}`);
     }

@@ -172,7 +172,7 @@ export function Viewer() {
         onWheel={onWheel}
       >
         <div
-          className="frame"
+          className={'frame' + (canvas.bgMode === 'transparent' ? ' transparent' : '')}
           style={{ width: fw, height: fh, left: (stage.w - fw) / 2 + panX, top: (stage.h - fh) / 2 + panY, visibility: empty ? 'hidden' : 'visible' }}
         >
           <canvas ref={canvasRef} />

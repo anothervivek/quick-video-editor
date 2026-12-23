@@ -88,6 +88,8 @@ export const ACTIONS: ActionDef[] = [
   { id: 'open', label: 'Open a project', group: 'File', keys: ['Mod+O'] },
   { id: 'import', label: 'Import media', group: 'File', keys: ['Mod+I'] },
   { id: 'settings', label: 'Settings', group: 'File', keys: ['Mod+,'] },
+  { id: 'record', label: 'Record screen / camera', group: 'File', keys: ['Mod+Shift+R'] },
+  { id: 'versions', label: 'Version history', group: 'File', keys: ['Mod+Shift+Y'] },
   { id: 'help', label: 'Keyboard shortcuts', group: 'File', keys: ['?'] },
   { id: 'camera1', label: 'Multicam: cut to camera 1', group: 'Editing', keys: ['1'] },
   { id: 'camera2', label: 'Multicam: cut to camera 2', group: 'Editing', keys: ['2'] },

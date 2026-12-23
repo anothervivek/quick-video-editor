@@ -8,6 +8,7 @@ const MODES: { value: Canvas['bgMode']; label: string }[] = [
   { value: 'color', label: 'Color' },
   { value: 'blur', label: 'Blur' },
   { value: 'image', label: 'Image' },
+  { value: 'transparent', label: 'None' },
 ];
 
 /** What fills the canvas where no layer covers it (for the whole project). */
@@ -26,6 +27,9 @@ export function BackgroundControls() {
           <Slider label="Blur" value={canvas.bgBlur} min={0} max={100} defaultValue={50} onChange={(bgBlur) => set({ bgBlur })} format={(v) => `${Math.round(v)}`} />
           <p className="hint">A blurred, enlarged copy of the video under the playhead fills the empty space. Great for vertical clips on a wide canvas.</p>
         </>
+      )}
+      {mode === 'transparent' && (
+        <p className="hint">Transparent: nothing fills the empty space (shown as a checkerboard). Export as ProRes 4444, WebM or a PNG sequence to keep it, for overlays, lower thirds and titles. Other formats put it on black.</p>
       )}
       {mode === 'image' && (
         photos.length ? (
@@ -47,7 +51,7 @@ export function BackgroundControls() {
 export function BackgroundSection({ id = 'canvas-bg', defaultOpen = true }: { id?: string; defaultOpen?: boolean }) {
   const mode = useEditor((s) => s.project.canvas.bgMode);
   return (
-    <Section id={id} defaultOpen={defaultOpen} title="Canvas background" right={<span className="dim small">Whole edit · {mode === 'blur' ? 'Blur' : mode === 'image' ? 'Image' : 'Color'}</span>}>
+    <Section id={id} defaultOpen={defaultOpen} title="Canvas background" right={<span className="dim small">Whole edit · {mode === 'blur' ? 'Blur' : mode === 'image' ? 'Image' : mode === 'transparent' ? 'Transparent' : 'Color'}</span>}>
       <BackgroundControls />
     </Section>
   );

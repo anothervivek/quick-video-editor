@@ -23,6 +23,11 @@ import { Tour, maybeStartTour } from './components/tour/Tour';
 import { useProjectAutosave } from './components/topbar/projectFiles';
 import { AssistantChip } from './components/mcp/AssistantChip';
 import { startBridge } from './lib/mcp';
+import { Capture } from './components/capture/RecordingHud';
+import { VersionsPanel } from './components/versions/VersionsPanel';
+import { RelinkDialog } from './components/versions/RelinkDialog';
+import { RecoveryDialog } from './components/versions/RecoveryDialog';
+import { checkRecovery, startVersioning, useRelinkUi, useVersions } from './lib/versions';
 
 /** Running inside the desktop app (Electron) rather than a browser tab. */
 const DESKTOP = new URLSearchParams(location.search).has('desktop');
@@ -40,6 +45,8 @@ export function App() {
   const homeOpen = useApp((s) => s.homeOpen);
   const settingsOpen = useApp((s) => s.settingsOpen);
   const tourOpen = useApp((s) => s.tourOpen);
+  const versionsOpen = useVersions((s) => s.open);
+  const relinkOpen = useRelinkUi((s) => s.open);
   const [dragging, setDragging] = useState(false);
   useProjectAutosave();
   const importInput = useRef<HTMLInputElement>(null);
@@ -62,6 +69,8 @@ export function App() {
   useEffect(() => {
     Promise.all([loadSettings(), refreshMedia().then(restoreSession)]).catch(() => {}).finally(() => {
       startBridge(); // AI assistants (MCP) can edit from now on
+      startVersioning(); // periodic version snapshots + safety copies before big changes
+      if (!SNAPSHOT) checkRecovery().catch(() => {});
       if (!SNAPSHOT && !editor.get().project.clips.length) appState.set({ homeOpen: true });
       if (!SNAPSHOT) maybeStartTour();
     });
@@ -204,6 +213,10 @@ export function App() {
       {settingsOpen && <SettingsModal />}
       {tourOpen && !homeOpen && <Tour />}
       <AssistantChip />
+      <Capture />
+      {versionsOpen && <VersionsPanel />}
+      {relinkOpen && <RelinkDialog />}
+      <RecoveryDialog />
       {toastMsg && <div className="toast">{toastMsg}</div>}
       {dragging && <div className="drop-overlay"><div>Drop videos, photos, music or LUTs</div></div>}
       <input ref={importInput} type="file" multiple accept="video/*,image/*,audio/*,.mov,.mkv,.cube" hidden onChange={(e) => { importFiles([...(e.target.files ?? [])]); e.target.value = ''; }} />

@@ -32,10 +32,12 @@ import * as multicam from './lib/multicam/multicam';
 
 // Handle for automated checks (Electron snapshot runs) and the console.
 import * as color from './lib/color';
+import * as capture from './lib/capture';
+import * as versions from './lib/versions';
 (window as unknown as { __qveDebug: unknown }).__qveDebug = {
   editor, setProject, actions, engine, project, renderer: rendererMod, effects, transitions, exporter, timeline,
   appState, settings, keymap, exportQueue, proxy, compose, textStyles, stickers, animations,
-  library, layouts, templates, audioFx, audioActions, color, mcp, editing, transcript, multicam,
+  library, layouts, templates, audioFx, audioActions, color, mcp, editing, transcript, multicam, capture, versions,
 };
 
 createRoot(document.getElementById('root')!).render(<App />);

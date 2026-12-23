@@ -24,6 +24,8 @@ import { modelStatus, ensureSegmenter, mediapipeWasmDir } from './models.js';
 import { SFX_DIR, listSfx, useSfx } from './sfx.js';
 import { extractAudio, saveRecording } from './extract.js';
 import { registerVision } from './vision.js';
+import { registerRecordings } from './recordings.js';
+import { registerVersions } from './versions.js';
 import { syncMedia } from './sync.js';
 import { registerMcp } from './mcp/index.js';
 
@@ -165,6 +167,9 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1',
 
   // ---------- Saved projects + frame stills (projects.js), settings, preview proxies ----------
   registerProjects(app, h);
+  // Screen / camera recordings; version history, crash recovery and relinking missing media.
+  registerRecordings(app, h);
+  registerVersions(app, h);
   registerSettings(app, h);
   registerProxies(app, h, express);
 

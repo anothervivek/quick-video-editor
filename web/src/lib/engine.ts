@@ -488,6 +488,7 @@ function render(t: number) {
   const s = editor.get();
   const p = previewOverride ? previewOverride(s.project) : s.project;
   r.setCanvas(p.canvas.w, p.canvas.h, PREVIEW_MAX, p.canvas.background);
+  r.setTransparent(p.canvas.bgMode === 'transparent'); // shown over a checkerboard (Viewer.css)
   const frame = composeFrame(t, { project: p, media: s.media, getLut }, r, preview);
   // Free textures of clips that no longer exist (clips inside compounds included).
   const ids = new Set([...p.clips, ...flattenProject(p).clips].map((c) => c.id));

@@ -115,3 +115,13 @@
 .menu-check { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; cursor: pointer; }
 .menu-check:hover { background: var(--panel-3); }
 .menu-check input { margin: 0; accent-color: var(--accent); }
+
+/* Transparent canvas: a checkerboard shows through where nothing covers it (the renderer outputs alpha). */
+.frame.transparent canvas {
+  background-color: #2a2a30;
+  background-image:
+    linear-gradient(45deg, #3b3b43 25%, transparent 25%, transparent 75%, #3b3b43 75%),
+    linear-gradient(45deg, #3b3b43 25%, transparent 25%, transparent 75%, #3b3b43 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 8px 8px;
+}

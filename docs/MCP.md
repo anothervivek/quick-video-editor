@@ -83,7 +83,9 @@ Long tasks report progress (`notifications/progress`) when the client sends a pr
 
 **Color**: `auto_color`, `match_color`, `copy_color`, `reset_color`, `measure_color` (scope numbers for a clip or the preview), `show_scopes`. Wheels, curves and HSL are set with `set_clip_properties` (`adjust.wheels`, `adjust.curves`, `adjust.hsl`; partial values merge)
 
-**Projects and export**: `list_projects`, `save_project`, `open_project`, `new_project`, `export` (any preset such as `tiktok`, `reels`, `shorts`, `youtube`, or custom settings, MP3/WAV, a range, YouTube chapters; goes through the export queue), `get_export_status`, `cancel_export`
+**Versions and missing media**: `list_versions`, `save_version`, `restore_version`, `list_missing_media`, `relink_media`. Before any destructive assistant edit the app keeps a safety version (reason `assistant`). Screen and camera recording has no tool on purpose: it captures the person's screen, so they start it themselves.
+
+**Projects and export**: `list_projects`, `save_project`, `open_project`, `new_project`, `export` (any preset such as `tiktok`, `reels`, `shorts`, `youtube`, or custom settings; ProRes 4444, WebM and PNG sequences with alpha on a transparent canvas; MP3/WAV, audio stems per track, a range, YouTube chapters; goes through the export queue), `get_export_status`, `cancel_export`
 
 Each tool call appears in the History panel as one named step ("Claude: Ripple trim"). Every tool carries MCP annotations (`readOnlyHint`, `destructiveHint`). Bad arguments come back as a clear error that lists the known fields; unknown clip ids suggest how to find the right ones.
 

@@ -265,6 +265,7 @@ uniform float uGrain;
 uniform float uSeed;
 uniform float uSplit;
 uniform bool uFlipY;
+uniform bool uAlphaOut; // keep the alpha channel: straight (unpremultiplied) color + alpha
 uniform int uOverlay; // viewer only: 0 none, 1 false color, 2 zebra
 uniform float uZebra; // zebra threshold (luma 0..1)
 ${VIGNETTE_GLSL}
@@ -289,11 +290,18 @@ float hash(vec2 p) {
 }
 void main() {
   vec2 uv = uFlipY ? vec2(vUv.x, 1.0 - vUv.y) : vUv;
-  vec3 c = texture(uComp, uv).rgb;
+  vec4 comp = texture(uComp, uv);
+  vec3 c = comp.rgb;
   if (gl_FragCoord.x >= uSplit) {
     if (uVig > 0.0) c *= vignetteAt(vec2(uv.x, 1.0 - uv.y), uVig, uVigSize);
-    if (uGrain > 0.0) c += (hash(gl_FragCoord.xy + uSeed) - 0.5) * uGrain;
+    if (uGrain > 0.0) c += (hash(gl_FragCoord.xy + uSeed) - 0.5) * uGrain * (uAlphaOut ? comp.a : 1.0);
   }
+  if (uAlphaOut) {
+    // Unpremultiply in float, before the 8-bit read-back.
+    outColor = comp.a > 1e-5 ? vec4(clamp(c / comp.a, 0.0, 1.0), comp.a) : vec4(0.0);
+    return;
+  }
+  // Opaque output (a transparent canvas lands on black here: premultiplied = over black).
   c = clamp(c, 0.0, 1.0);
   if (uOverlay == 1) c = falseColor(dot(c, vec3(0.2126, 0.7152, 0.0722)));
   else if (uOverlay == 2 && dot(c, vec3(0.2126, 0.7152, 0.0722)) >= uZebra) {
@@ -391,6 +399,10 @@ export class Renderer {
   private blank: WebGLTexture;
   split = -1; // 0..1 of the width, -1 = off
   bypass = false;
+  /** Transparent canvas: the composite starts empty (alpha 0) instead of the background color. */
+  private transparent = false;
+  /** Output straight color + alpha (alpha exports, PNG stills, the preview over a checkerboard). */
+  private alphaOut = false;
 
   constructor(readonly canvas: HTMLCanvasElement | OffscreenCanvas) {
     const gl = canvas.getContext('webgl2', { antialias: false, premultipliedAlpha: false, preserveDrawingBuffer: true }) as WebGL2RenderingContext | null;
@@ -570,6 +582,15 @@ export class Renderer {
     if (this.canvas.width !== outW || this.canvas.height !== outH) this.resize(outW, outH);
     const hex = /^#?([0-9a-f]{6})$/i.exec(background)?.[1] ?? '000000';
     this.bg = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number];
+  }
+
+  /**
+   * Transparent canvas (project background 'transparent'). With `alphaOut` the
+   * output keeps the alpha channel; without it the picture lands on black.
+   */
+  setTransparent(transparent: boolean, alphaOut = transparent) {
+    this.transparent = transparent;
+    this.alphaOut = transparent && alphaOut;
   }
 
   /** Device px per canvas px. */
@@ -989,7 +1010,7 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE0);
     gl.uniform1f(this.blendP.u.uOpacity, opacity);
     gl.uniform1i(this.blendP.u.uMode, BLEND_INDEX[mode] ?? 0);
-    gl.uniform1i(this.blendP.u.uAlpha, this.keepAlpha ? 1 : 0);
+    gl.uniform1i(this.blendP.u.uAlpha, this.keepAlpha || this.transparent ? 1 : 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     return out;
   }
@@ -1029,7 +1050,7 @@ export class Renderer {
     const splitPx = this.bypass ? 1e9 : this.split >= 0 ? this.split * W : -1;
     const T = this.targets;
 
-    const comp = this.composite(frame, splitPx, [this.bg[0], this.bg[1], this.bg[2], 1]);
+    const comp = this.composite(frame, splitPx, this.transparent ? [0, 0, 0, 0] : [this.bg[0], this.bg[1], this.bg[2], 1]);
     this.trimPool();
 
     // Finish: vignette + grain, to the screen or the read-back buffer.
@@ -1047,6 +1068,7 @@ export class Renderer {
     gl.uniform1f(F.u.uSeed, Math.random() * 1000);
     gl.uniform1f(F.u.uSplit, splitPx);
     gl.uniform1i(F.u.uFlipY, toScreen ? 0 : 1);
+    gl.uniform1i(F.u.uAlphaOut, this.alphaOut ? 1 : 0);
     gl.uniform1i(F.u.uOverlay, toScreen ? Renderer.overlay.mode : 0);
     gl.uniform1f(F.u.uZebra, Renderer.overlay.zebra);
     gl.drawArrays(gl.TRIANGLES, 0, 3);

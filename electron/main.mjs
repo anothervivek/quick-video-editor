@@ -2,7 +2,7 @@
 // in a native window. Media, LUTs, presets and exports live in
 // ~/Documents/Quick Video Editor so they're easy to find in Finder.
 
-import { app, BrowserWindow, Menu, dialog, nativeImage, shell, session, systemPreferences } from 'electron';
+import { app, BrowserWindow, Menu, desktopCapturer, dialog, nativeImage, shell, session, systemPreferences } from 'electron';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -258,19 +258,65 @@ function createWindow() {
 }
 
 /**
- * Voiceover recording: ask macOS for the microphone the first time the editor
- * wants it. Other permissions keep Electron's default (granted).
+ * Microphone (voiceover, recorder) and camera (recorder): ask macOS the first
+ * time the editor wants them. Other permissions keep Electron's default (granted).
  */
 function allowMicrophone() {
   session.defaultSession.setPermissionRequestHandler((wc, permission, callback, details) => {
     if (permission !== 'media') return callback(true);
     const ours = serverUrl && String(details?.requestingUrl || '').startsWith(serverUrl);
+    if (!ours) return callback(false);
     const types = details?.mediaTypes || [];
-    if (!ours || types.includes('video')) return callback(false);
     if (process.platform !== 'darwin') return callback(true);
-    systemPreferences.askForMediaAccess('microphone').then((ok) => callback(ok), () => callback(false));
+    const asks = [...(types.includes('video') ? ['camera'] : []), ...(types.includes('audio') || !types.length ? ['microphone'] : [])];
+    Promise.all(asks.map((k) => systemPreferences.askForMediaAccess(k))).then((r) => callback(r.every(Boolean)), () => callback(false));
+  });
+  // Screen recording (lib/capture): getDisplayMedia() captures the screen or window
+  // picked in our own source picker (POST /api/capture/select), else the main screen.
+  session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
+    try {
+      const ours = serverUrl && String(request?.securityOrigin || request?.frame?.url || '').startsWith(serverUrl.replace(/\/$/, ''));
+      if (!ours && request?.frame) return callback({});
+      const sources = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 0, height: 0 } });
+      const want = pickedSource;
+      pickedSource = null;
+      const src = sources.find((s) => s.id === want) || sources.find((s) => s.id.startsWith('screen:')) || sources[0];
+      if (!src) return callback({});
+      callback({ video: src });
+    } catch (err) {
+      console.error('Screen capture:', err?.message || err);
+      callback({});
+    }
   });
 }
+
+let pickedSource = null;
+const PRIVACY = {
+  screen: 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
+  camera: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Camera',
+  microphone: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
+};
+const access = (kind) => (process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus(kind) : 'granted');
+
+/** Native helpers the local server uses (server/recordings.js, server/versions.js). */
+globalThis.__qveNative = {
+  permissions: async () => ({ screen: access('screen'), camera: access('camera'), microphone: access('microphone') }),
+  captureSources: async ({ thumb = 320 } = {}) => {
+    const sources = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: thumb, height: Math.round(thumb * 0.5625) }, fetchWindowIcons: true });
+    return sources.map((s) => ({
+      id: s.id, name: s.name, kind: s.id.startsWith('screen:') ? 'screen' : 'window', displayId: s.display_id || null,
+      thumb: s.thumbnail && !s.thumbnail.isEmpty() ? s.thumbnail.toDataURL() : '',
+      icon: s.appIcon && !s.appIcon.isEmpty() ? s.appIcon.resize({ width: 32, height: 32 }).toDataURL() : '',
+    }));
+  },
+  selectSource: (id) => { pickedSource = id || null; },
+  askAccess: async (kind) => (process.platform === 'darwin' ? systemPreferences.askForMediaAccess(kind === 'camera' ? 'camera' : 'microphone') : true),
+  openPrivacy: async (pane) => { await shell.openExternal(PRIVACY[pane] || PRIVACY.screen); },
+  pickFolder: async ({ title, defaultPath } = {}) => {
+    const r = await dialog.showOpenDialog(win ?? undefined, { title, defaultPath, properties: ['openDirectory'] });
+    return r.canceled || !r.filePaths.length ? null : r.filePaths[0];
+  },
+};
 
 app.whenReady().then(async () => {
   try {
@@ -309,3 +355,6 @@ app.on('second-instance', () => {
 });
 
 app.on('window-all-closed', () => app.quit());
+
+// A normal quit: the next launch doesn't offer crash recovery (server/versions.js).
+app.on('will-quit', () => { import('../server/versions.js').then((m) => m.markCleanExit()).catch(() => {}); });

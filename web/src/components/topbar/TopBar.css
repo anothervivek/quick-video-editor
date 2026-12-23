@@ -24,3 +24,5 @@
 .project-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .project-meta b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .btn.danger { background: #5a1717; border-color: #7a2020; color: #ffd0d0; }
+.icon-btn.tb-rec svg { color: #ff4d5e; fill: #ff4d5e33; }
+.icon-btn.tb-rec:hover svg { fill: #ff4d5e; }
