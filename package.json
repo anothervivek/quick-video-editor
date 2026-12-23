@@ -11,8 +11,7 @@
     "app": "vite build && electron .",
     "app:dev": "QVE_DEV=1 electron .",
     "build": "vite build",
-    "dist": "npm run icon && vite build && electron-builder --mac",
-    "icon": "node scripts/make-icon.mjs",
+    "dist": "vite build && electron-builder --mac",
     "check": "tsc --noEmit -p .",
     "samples": "node scripts/make-sample-luts.mjs"
   },
