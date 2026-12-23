@@ -131,7 +131,7 @@ function CutoutPick({ clipId, scale }: { clipId: string; scale: number }) {
     for (let i = 0; i < mask.data.length; i++) {
       const v = mask.data[i];
       const o = i * 4;
-      img.data[o] = 32; img.data[o + 1] = 208; img.data[o + 2] = 218; img.data[o + 3] = v > 127 ? 120 : v * 0.6;
+      img.data[o] = 32; img.data[o + 1] = 208; img.data[o + 2] = 218; img.data[o + 3] = v > 127 ? 120 : v < 48 ? 0 : (v - 48) * 1.5; // faint mask values stay clear
     }
     m.getContext('2d')!.putImageData(img, 0, 0);
     const rc = applyKeyframes(clip, time - clip.start);

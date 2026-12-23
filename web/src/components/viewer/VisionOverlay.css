@@ -3,7 +3,8 @@
 .vision-layer.pick { cursor: crosshair; }
 .vision-layer.pick.removing { cursor: cell; }
 .vision-layer.box { cursor: crosshair; }
-.vision-tint { position: absolute; transform-origin: center; pointer-events: none; }
+/* `.frame canvas` (styles.css) paints canvases black; the tint must stay see-through. */
+.vision-layer canvas.vision-tint { position: absolute; transform-origin: center; pointer-events: none; background: transparent; display: block; }
 .vision-dot {
   position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%;
   display: grid; place-items: center; font: 700 13px/1 var(--mono); font-style: normal; pointer-events: none;

@@ -37,6 +37,8 @@ Clip fields beyond the basics (all optional in saved files, filled by `normalize
 | `mask` | `{shape: none/linear/mirror/circle/rect/heart/star, cx, cy, w, h, rot, feather, round, invert}` in layer-local units (0..1 of the layer box, center 0.5) |
 | `chroma` | `{on, color '#rrggbb', strength 0..100, shadow 0..100}` |
 | `removeBg` | `boolean` person segmentation matte (AI) |
+| `cutout` | AI object cutout `{on, points: [{x, y (0..1 of the source frame), t (source s), add}], track?, trackKey?}`; `track` moves the clicks with the object and is filled by `lib/ai/cutout.ts` (matte via `needsMatte()` in lib/matte.ts) |
+| `smooth` | `'off' \| 'blend' \| 'flow'` smooth slow motion for clips slowed below 1x (server/smooth.js copy; preview plays it, export reads it via `/api/frames?smooth=`) |
 | `adjust` | per-clip color adjustments, same shape as `GradeParams` light/color + `lut {id, intensity}` |
 | `effects` | per-clip effects `[{id, params}]` (`web/src/lib/effects.ts`) |
 | `audio` | `{denoise, voice: id, normalize}` |
@@ -58,6 +60,11 @@ Project: `canvas.bgMode: 'color' | 'blur' | 'image'`, `canvas.bgBlur` (0..100), 
   `POST /api/export/:id/cancel`.
 - `AudioClip = {media, in, start, dur (timeline s), volume, fadeIn, fadeOut, speed, reverse, preservePitch, volumeKeys?: [{t, v}], denoise?, voice?, normalize?}`.
 - `GET|POST /api/media/:name/reverse` reversed copy (like stabilize).
+- `GET|POST /api/media/:name/smooth?mode=blend|flow&mult=2..10&from=&to=[&stab=]` smooth slow motion copy of the source span
+  [from, to) with `mult`x the frames (`.cache/smooth/*.mp4`, served at `/cache/smooth/`). `/api/frames` takes `smooth=mode:mult:from:to`
+  to read it (source times stay the same). `GET /api/ai/model/:id` (face | object | magic) downloads/serves the on-device vision
+  models (server/vision.js). Vision tools (reframe, motion tracking, object cutout, smooth) live in `web/src/lib/ai/`; the player
+  overlays for picking objects and drawing track boxes are in `web/src/components/viewer/VisionOverlay.tsx`.
 - `GET|POST /api/media/:name/afx?denoise=0|1&voice=id&reverse=0|1` the whole source sound with the export's noise
   reduction and voice filters (`.cache/afx/*.m4a`, same timeline as the source or reversed copy); the player plays it
   in place of the clip's own sound (lib/audiofx.ts). `POST /api/tts {text, voice, rate}` makes a media file with macOS `say`.
