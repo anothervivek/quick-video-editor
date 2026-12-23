@@ -54,6 +54,10 @@
       {
         "from": "luts/Examples",
         "to": "luts-examples"
+      },
+      {
+        "from": "build/icon.png",
+        "to": "icon.png"
       }
     ],
     "asarUnpack": [

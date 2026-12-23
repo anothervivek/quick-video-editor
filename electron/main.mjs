@@ -46,11 +46,11 @@ function setAboutPanel() {
 
 let aboutWin = null;
 
-async function appIconDataUrl() {
+function appIconDataUrl() {
   try {
-    const img = app.isPackaged
-      ? await app.getFileIcon(path.resolve(process.execPath, '../../..'), { size: 'large' })
-      : nativeImage.createFromPath(path.join(ROOT, 'build', 'icon.png'));
+    // build/icon.png ships in Resources (package.json extraResources).
+    const file = app.isPackaged ? path.join(process.resourcesPath, 'icon.png') : path.join(ROOT, 'build', 'icon.png');
+    const img = nativeImage.createFromPath(file);
     return img.isEmpty() ? '' : img.resize({ width: 192, height: 192 }).toDataURL();
   } catch {
     return '';
@@ -62,7 +62,7 @@ const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 /** Our own About window: centered, in the app's style, with working links. */
 async function showAbout() {
   if (aboutWin) { aboutWin.show(); aboutWin.focus(); return; }
-  const icon = await appIconDataUrl();
+  const icon = appIconDataUrl();
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>About Quick Video Editor</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <style>
