@@ -29,10 +29,10 @@ export const TEXT_LOOKS: TextLook[] = [
   { id: 'clean', name: 'Clean', group: 'basic', sample: 'Clean', style: { font: f('SF Pro'), bold: true }, anim: fadeIn() },
   { id: 'soft-shadow', name: 'Soft shadow', group: 'basic', sample: 'Soft', style: { font: f('Avenir Next'), bold: true, shadowBlur: 36, shadowDist: 10, shadowColor: '#000000b3' }, anim: inAnim('rise', 0.6) },
   { id: 'headline', name: 'Headline', group: 'basic', sample: 'HEADLINE', style: { font: f('Avenir Next Condensed'), bold: true, caps: 'upper', spacing: 3, size: 110 }, anim: inAnim('letters-rise', 0.7) },
-  { id: 'elegant', name: 'Elegant', group: 'basic', sample: 'Elegant', style: { font: f('Didot'), bold: false, italic: true, spacing: 4, shadowBlur: 20, shadowDist: 2 }, anim: inAnim('letters-fade', 1) },
-  { id: 'wide', name: 'Wide spaced', group: 'basic', sample: 'WIDE', style: { font: f('Futura'), bold: false, caps: 'upper', spacing: 45, size: 60 }, anim: inAnim('letters-fade', 0.9) },
+  { id: 'elegant', name: 'Elegant', group: 'basic', sample: 'Elegant', style: { font: f('Didot'), bold: false, italic: true, spacing: 4, shadowColor: '#000000a6', shadowBlur: 22, shadowDist: 3 }, anim: inAnim('letters-fade', 1) },
+  { id: 'wide', name: 'Wide spaced', group: 'basic', sample: 'WIDE', style: { font: f('Futura'), bold: true, caps: 'upper', spacing: 45, size: 60, shadowColor: '#000000a6', shadowBlur: 22, shadowDist: 3 }, anim: inAnim('letters-fade', 0.9) },
   { id: 'underlined', name: 'Underlined', group: 'basic', sample: 'Notes', style: { font: f('New York'), bold: true, underline: true }, anim: inAnim('wipe', 0.6) },
-  { id: 'typed', name: 'Typed', group: 'basic', sample: 'typed...', style: { font: f('American Typewriter'), bold: false, color: '#f4f1e8', shadowBlur: 6, shadowDist: 2 }, anim: inAnim('typewriter', 1.2) },
+  { id: 'typed', name: 'Typed', group: 'basic', sample: 'typed...', style: { font: f('American Typewriter'), bold: true, color: '#f4f1e8', shadowColor: '#000000b3', shadowBlur: 14, shadowDist: 3 }, anim: inAnim('typewriter', 1.2) },
 
   // Bold
   { id: 'bold-outline', name: 'Bold outline', group: 'bold', sample: 'BOLD', style: { font: f('Impact'), bold: false, stroke: 6, strokeColor: '#000000', ...NO_SHADOW }, anim: inAnim('pop', 0.4) },
@@ -42,7 +42,7 @@ export const TEXT_LOOKS: TextLook[] = [
   { id: 'comic', name: 'Comic', group: 'bold', sample: 'WOW!', style: { font: f('Chalkboard'), bold: true, caps: 'upper', color: '#ffe14d', stroke: 7, strokeColor: '#1b1b1b', ...HARD('#1b1b1bff', 12, 120) }, anim: inAnim('pop', 0.45) },
   { id: 'bubble', name: 'Bubble', group: 'bold', sample: 'bubble', style: { font: f('SF Pro Rounded'), bold: true, color: '#ffffff', stroke: 10, strokeColor: '#ff5fa2', ...HARD('#8c2357ff', 7) }, anim: inAnim('bounce', 0.8) },
   { id: 'retro', name: 'Retro', group: 'bold', sample: 'Retro', style: { font: f('Futura'), bold: true, italic: true, color: '#ffcc33', stroke: 3, strokeColor: '#d9480f', ...HARD('#5c1a00ff', 11, 135) }, anim: inAnim('slide-right', 0.5) },
-  { id: 'stamp', name: 'Stamp', group: 'bold', sample: 'STAMP', style: { font: f('Rockwell'), bold: true, caps: 'upper', color: '#f2e6d0', spacing: 6, ...HARD('#00000099', 5, 45) }, anim: inAnim('zoom-out', 0.35) },
+  { id: 'stamp', name: 'Stamp', group: 'bold', sample: 'STAMP', style: { font: f('Rockwell'), bold: true, caps: 'upper', color: '#f2e6d0', spacing: 6, stroke: 2.5, strokeColor: '#2b1d14', ...HARD('#2b1d14e6', 6, 45) }, anim: inAnim('zoom-out', 0.35) },
 
   // Glow
   { id: 'neon', name: 'Neon', group: 'glow', sample: 'Neon', style: { font: f('Avenir Next'), bold: true, color: '#effcff', glow: 70, glowColor: '#22d3ee', ...NO_SHADOW }, anim: { in: { id: 'fade', dur: 0.4 }, loop: { id: 'flicker', speed: 0.5 } } },
@@ -50,7 +50,7 @@ export const TEXT_LOOKS: TextLook[] = [
   { id: 'synth', name: 'Synthwave', group: 'glow', sample: 'SYNTH', style: { font: f('Futura'), bold: true, italic: true, caps: 'upper', color: '#ff7ae9', stroke: 2, strokeColor: '#ffffff', glow: 45, glowColor: '#7b2ff7', ...NO_SHADOW }, anim: inAnim('slide-left', 0.5) },
   { id: 'fire', name: 'Fire', group: 'glow', sample: 'Fire', style: { font: f('Impact'), bold: false, color: '#fff3b0', stroke: 4, strokeColor: '#ff7a00', glow: 60, glowColor: '#ff3b00', ...NO_SHADOW }, anim: inAnim('zoom-in', 0.5) },
   { id: 'ice', name: 'Ice', group: 'glow', sample: 'Ice', style: { font: f('Avenir Next'), bold: true, color: '#e8f7ff', stroke: 2.5, strokeColor: '#5ac8fa', glow: 40, glowColor: '#5ac8fa', ...NO_SHADOW }, anim: inAnim('blur', 0.6) },
-  { id: 'gold', name: 'Gold', group: 'glow', sample: 'Gold', style: { font: f('Didot'), bold: true, color: '#f5d27a', stroke: 1.5, strokeColor: '#8a5a00', glow: 18, glowColor: '#ffcf6b', shadowBlur: 18, shadowDist: 5 }, anim: inAnim('letters-fade', 0.8) },
+  { id: 'gold', name: 'Gold', group: 'glow', sample: 'Gold', style: { font: f('Didot'), bold: true, color: '#ffd970', stroke: 2.5, strokeColor: '#5a3a00', glow: 14, glowColor: '#ffcf6b', shadowColor: '#000000b3', shadowBlur: 16, shadowDist: 4 }, anim: inAnim('letters-fade', 0.8) },
 
   // Boxed
   { id: 'boxed', name: 'Boxed', group: 'boxed', sample: 'Boxed', style: { font: f('SF Pro'), bold: true, background: true, bgColor: '#000000', bgOpacity: 70, ...NO_SHADOW }, anim: inAnim('rise', 0.4) },
@@ -58,7 +58,7 @@ export const TEXT_LOOKS: TextLook[] = [
   { id: 'sticker', name: 'Sticker', group: 'boxed', sample: 'sticker', style: { font: f('Arial Rounded'), bold: true, color: '#1d1d1f', background: true, bgColor: '#ffffff', bgOpacity: 100, bgRadius: 30, bgPad: 30, ...NO_SHADOW }, anim: { in: { id: 'pop', dur: 0.45 }, loop: { id: 'sway', speed: 0.5 } } },
   { id: 'highlighter', name: 'Highlighter', group: 'boxed', sample: 'Marked', style: { font: f('SF Pro'), bold: true, color: '#111111', background: true, bgColor: '#ffe14d', bgOpacity: 100, bgRadius: 6, bgPad: 22, ...NO_SHADOW }, anim: inAnim('wipe', 0.5) },
   { id: 'alert', name: 'Alert', group: 'boxed', sample: 'ALERT', style: { font: f('DIN Condensed'), bold: true, caps: 'upper', spacing: 4, color: '#ffffff', background: true, bgColor: '#e5322d', bgOpacity: 100, bgRadius: 4, bgPad: 30, ...NO_SHADOW }, anim: inAnim('slide-right', 0.4) },
-  { id: 'frosted', name: 'Frosted', group: 'boxed', sample: 'Frosted', style: { font: f('Avenir Next'), bold: true, color: '#ffffff', background: true, bgColor: '#ffffff', bgOpacity: 22, bgRadius: 45, bgPad: 40, ...NO_SHADOW }, anim: fadeIn(0.5) },
+  { id: 'frosted', name: 'Glass', group: 'boxed', sample: 'Glass', style: { font: f('Avenir Next'), bold: true, color: '#ffffff', background: true, bgColor: '#141a22', bgOpacity: 42, bgRadius: 45, bgPad: 40, shadowColor: '#00000066', shadowBlur: 10, shadowDist: 2 }, anim: fadeIn(0.5) },
   { id: 'label', name: 'Label', group: 'boxed', sample: 'LABEL', style: { font: f('SF Mono'), bold: true, caps: 'upper', spacing: 8, color: '#20d0da', background: true, bgColor: '#0b1f24', bgOpacity: 90, bgRadius: 10, bgPad: 30, ...NO_SHADOW }, anim: inAnim('typewriter', 0.8) },
 
   // Captions
@@ -69,9 +69,9 @@ export const TEXT_LOOKS: TextLook[] = [
 
   // Fancy
   { id: 'arc', name: 'Arc', group: 'fancy', sample: 'ON THE ROAD', style: { font: f('Futura'), bold: true, caps: 'upper', spacing: 6, color: '#ffd60a', stroke: 4, strokeColor: '#111111', curve: 45, ...NO_SHADOW }, anim: inAnim('pop', 0.5) },
-  { id: 'smile', name: 'Smile', group: 'fancy', sample: 'have fun', style: { font: f('SF Pro Rounded'), bold: true, color: '#ffffff', curve: -40, glow: 25, glowColor: '#ffffff', ...NO_SHADOW }, anim: inAnim('letters-rise', 0.7) },
-  { id: 'script', name: 'Script', group: 'fancy', sample: 'Sunday', style: { font: f('Snell Roundhand'), bold: true, size: 110, shadowBlur: 24, shadowDist: 4 }, anim: inAnim('wipe', 0.8) },
-  { id: 'chalk', name: 'Chalk', group: 'fancy', sample: 'Lesson 1', style: { font: f('Chalkduster'), bold: false, color: '#f4f4ee', opacity: 94, ...NO_SHADOW }, anim: inAnim('typewriter', 1) },
+  { id: 'smile', name: 'Smile', group: 'fancy', sample: 'have fun', style: { font: f('SF Pro Rounded'), bold: true, color: '#ffffff', curve: -24, glow: 20, glowColor: '#ffffff', shadowColor: '#00000080', shadowBlur: 16, shadowDist: 3 }, anim: inAnim('letters-rise', 0.7) },
+  { id: 'script', name: 'Script', group: 'fancy', sample: 'Sunday', style: { font: f('Snell Roundhand'), bold: true, size: 110, shadowColor: '#000000a6', shadowBlur: 22, shadowDist: 3 }, anim: inAnim('wipe', 0.8) },
+  { id: 'chalk', name: 'Chalk', group: 'fancy', sample: 'Lesson 1', style: { font: f('Chalkduster'), bold: false, color: '#f4f4ee', opacity: 94, shadowColor: '#000000a6', shadowBlur: 18, shadowDist: 2 }, anim: inAnim('typewriter', 1) },
 ];
 
 export const LOOK_GROUPS: { id: TextLook['group']; name: string }[] = [

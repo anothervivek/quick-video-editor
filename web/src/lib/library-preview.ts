@@ -7,8 +7,9 @@ import { Renderer, FrameItem, LayerDesc } from './renderer';
 import { effectById } from './effects';
 import { activeVideo } from './engine';
 
-export const PW = 192;
-export const PH = 108;
+// Rendered at about 2x the card's CSS size so thumbnails stay crisp on Retina screens.
+export const PW = 352;
+export const PH = 198;
 
 let renderer: Renderer | null = null;
 let failed = false;
@@ -62,6 +63,26 @@ function sampleA(): HTMLCanvasElement {
   hill(h * 0.88, h * 0.04, 4.3, '#24122e', 2.9);
   g.fillStyle = 'rgba(255,255,255,0.8)';
   for (let i = 0; i < 26; i++) { const x = (i * 97) % w, y = (i * 53) % (h * 0.35); g.fillRect(x, y, 1.5, 1.5); }
+  // Crisp detail so blurs, splits and glitches read at a glance: a palm, birds, a sail.
+  g.fillStyle = '#1a0c22'; g.strokeStyle = '#1a0c22'; g.lineCap = 'round';
+  const px = w * 0.2, py = h * 0.8;
+  g.lineWidth = h * 0.022;
+  g.beginPath(); g.moveTo(px, py); g.quadraticCurveTo(px + w * 0.02, py - h * 0.25, px - w * 0.01, py - h * 0.46); g.stroke();
+  const top = [px - w * 0.01, py - h * 0.46];
+  for (let i = 0; i < 7; i++) {
+    const a = -Math.PI * 0.95 + (i / 6) * Math.PI * 0.95 + 0.1, len = h * (0.17 + 0.04 * Math.sin(i * 2.1));
+    const ex = top[0] + Math.cos(a) * len * 1.3, ey = top[1] + Math.sin(a) * len * 0.55 + len * 0.35;
+    g.lineWidth = h * 0.016;
+    g.beginPath(); g.moveTo(top[0], top[1]); g.quadraticCurveTo(top[0] + Math.cos(a) * len * 0.7, top[1] + Math.sin(a) * len * 0.7 - h * 0.03, ex, ey); g.stroke();
+  }
+  g.strokeStyle = '#2a1430'; g.lineWidth = h * 0.007;
+  for (const [bx, by, k] of [[0.42, 0.22, 1], [0.47, 0.18, 0.8], [0.51, 0.25, 0.7], [0.79, 0.14, 0.9]]) {
+    const x = w * bx, y = h * by, s = h * 0.03 * k;
+    g.beginPath(); g.moveTo(x - s, y - s * 0.4); g.quadraticCurveTo(x - s * 0.4, y - s * 0.6, x, y); g.quadraticCurveTo(x + s * 0.4, y - s * 0.6, x + s, y - s * 0.4); g.stroke();
+  }
+  g.fillStyle = '#fff6e6';
+  g.beginPath(); g.moveTo(w * 0.83, h * 0.7); g.lineTo(w * 0.83, h * 0.5); g.lineTo(w * 0.9, h * 0.7); g.fill();
+  g.fillStyle = '#24122e'; g.fillRect(w * 0.79, h * 0.7, w * 0.13, h * 0.025);
   return c;
 }
 
@@ -154,7 +175,7 @@ export function drawEffect(effectId: string, t: number, out: HTMLCanvasElement, 
   const time = t % loop;
   blit(r, [
     { type: 'layer', layer: layer('pv:a') },
-    { type: 'effect', pass: { id: effectId, params: def.params.map((p) => p.def), time, progress: time / loop, intensity: 1 } },
+    { type: 'effect', pass: { id: effectId, params: def.params.map((p) => def.thumbParams?.[p.key] ?? p.def), time, progress: time / loop, intensity: 1 } },
   ], out);
 }
 

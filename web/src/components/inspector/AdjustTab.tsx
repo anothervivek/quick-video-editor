@@ -79,6 +79,12 @@ export function AdjustTab({ clip }: { clip: Clip }) {
   );
 }
 
+/** A readable card label from a LUT file name: no extension, separators as spaces, no decoration characters. */
+function lutLabel(name: string) {
+  const t = name.replace(/\.(cube|3dl|png|jpe?g)$/i, '').replace(/[_]+/g, ' ').replace(/[✿★☆♥❤]/g, '').replace(/\s+/g, ' ').trim();
+  return t || name;
+}
+
 /** A filter (LUT) for this clip only. */
 function ClipFilter({ clip }: { clip: Clip }) {
   const luts = useEditor((s) => s.luts);
@@ -90,14 +96,14 @@ function ClipFilter({ clip }: { clip: Clip }) {
       <div className="clip-luts">
         <button className={'clip-lut' + (!a.lut.id ? ' on' : '')} onClick={() => set({ id: null })} title="No filter">
           <span className="clip-lut-thumb">{info['']?.thumb && <img src={info[''].thumb} alt="" />}</span>
-          <span>None</span>
+          <span className="clip-lut-name">None</span>
         </button>
         {luts.map((l) => {
           const i = info[l.id];
           return (
             <button key={l.id} className={'clip-lut' + (a.lut.id === l.id ? ' on' : '') + (i?.error ? ' bad' : '')} disabled={!!i?.error} onClick={() => set({ id: l.id })} title={l.name}>
               <span className="clip-lut-thumb">{i?.thumb && <img src={i.thumb} alt="" />}</span>
-              <span>{l.name}</span>
+              <span className="clip-lut-name">{lutLabel(l.name)}</span>
             </button>
           );
         })}

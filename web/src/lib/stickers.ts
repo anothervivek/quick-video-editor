@@ -39,10 +39,10 @@ const OUR_ART: StickerDef[] = [
   callout('bubble-shout', 'Shout bubble', `<path d="M50 6l8 14 16-8 2 16 18 2-10 14 12 12-18 4 4 18-16-6-8 16-10-14-16 10-2-18-18-2 10-14L8 38l18-6-4-18 16 6z" fill="#ffd60a" ${OUT}/><text x="50" y="58" font-size="20" ${F} fill="#111">WOW</text>`),
   callout('label-omg', 'OMG', `<rect x="8" y="28" width="84" height="44" rx="22" fill="#ff2d55" ${OUT}/><text x="50" y="60" font-size="26" ${F} fill="#fff">OMG</text>`),
   callout('label-lol', 'LOL', `<rect x="10" y="28" width="80" height="44" rx="10" fill="#20d0da" ${OUT} transform="rotate(-6 50 50)"/><text x="50" y="61" font-size="28" ${F} fill="#111" transform="rotate(-6 50 50)">LOL</text>`),
-  callout('label-wait', 'Wait for it', `<rect x="4" y="34" width="92" height="32" rx="16" fill="#111"/><text x="50" y="56" font-size="14" ${F} fill="#fff">WAIT FOR IT…</text>`),
+  callout('label-wait', 'Wait for it', `<rect x="4" y="34" width="92" height="32" rx="16" fill="#111"/><text x="50" y="55.5" font-size="13" ${F} fill="#fff" textLength="74" lengthAdjust="spacingAndGlyphs">WAIT FOR IT…</text>`),
   callout('label-link', 'Link in bio', `<rect x="6" y="32" width="88" height="36" rx="18" fill="#fff" ${OUT}/><text x="50" y="55" font-size="12.5" ${F} fill="#111">LINK IN BIO</text>`),
-  callout('label-before', 'Before', `<rect x="14" y="32" width="72" height="36" rx="6" fill="#111" opacity=".85"/><text x="50" y="57" font-size="18" ${F} fill="#fff">BEFORE</text>`),
-  callout('label-after', 'After', `<rect x="14" y="32" width="72" height="36" rx="6" fill="#20d0da"/><text x="50" y="57" font-size="18" ${F} fill="#00282b">AFTER</text>`),
+  callout('label-before', 'Before', `<rect x="14" y="32" width="72" height="36" rx="6" fill="#111" opacity=".85"/><text x="50" y="56.5" font-size="17" ${F} fill="#fff" textLength="56" lengthAdjust="spacingAndGlyphs">BEFORE</text>`),
+  callout('label-after', 'After', `<rect x="14" y="32" width="72" height="36" rx="6" fill="#20d0da"/><text x="50" y="56.5" font-size="17" ${F} fill="#00282b" textLength="50" lengthAdjust="spacingAndGlyphs">AFTER</text>`),
   callout('label-follow', 'Follow', `<rect x="8" y="30" width="84" height="40" rx="20" fill="#2f6bff"/><text x="50" y="55.5" font-size="14" ${F} fill="#fff">+ FOLLOW</text>`),
 
   // ---- Badges
@@ -52,7 +52,7 @@ const OUR_ART: StickerDef[] = [
   badge('live', 'Live', `<rect x="12" y="32" width="76" height="36" rx="8" fill="#ff2d55"/><circle cx="30" cy="50" r="6" fill="#fff"/><text x="60" y="58" font-size="20" ${F} fill="#fff">LIVE</text>`),
   badge('ribbon', 'Ribbon', `<path d="M30 56l-10 38 16-8 10 12 4-40zM70 56l10 38-16-8-10 12-4-40z" fill="#ff3b30" ${OUT}/><circle cx="50" cy="40" r="30" fill="#ffd60a" ${OUT}/><path d="M50 24l5 10 11 2-8 8 2 11-10-5-10 5 2-11-8-8 11-2z" fill="#fff"/>`),
   badge('rating', 'Five stars', `${[1, 20.5, 40, 59.5, 79].map((x) => `<path transform="translate(${x} 40) scale(.2)" d="M50 6l12.4 27.6 30 3.2-22.4 20.2 6.3 29.6L50 71.5 23.7 86.6 30 57 7.6 36.8l30-3.2z" fill="#ffd60a" stroke="#111" stroke-width="10" stroke-linejoin="round"/>`).join('')}`),
-  badge('percent', '100%', `<circle cx="50" cy="50" r="42" fill="none" stroke="#ff3b30" stroke-width="6" stroke-dasharray="4 3"/><circle cx="50" cy="50" r="34" fill="none" stroke="#ff3b30" stroke-width="3"/><text x="50" y="59" font-size="25" ${F} fill="#ff3b30" transform="rotate(-12 50 50)">100%</text>`),
+  badge('percent', '100%', `<circle cx="50" cy="50" r="42" fill="none" stroke="#ff3b30" stroke-width="6" stroke-dasharray="4 3"/><circle cx="50" cy="50" r="34" fill="none" stroke="#ff3b30" stroke-width="3"/><text x="50" y="58.5" font-size="22" ${F} fill="#ff3b30" textLength="50" lengthAdjust="spacingAndGlyphs" transform="rotate(-12 50 50)">100%</text>`),
   badge('limited', 'Limited', `<path d="M6 36h88l-8 14 8 14H6l8-14z" fill="#111"/><text x="50" y="56" font-size="15" ${F} fill="#ffd60a">LIMITED</text>`),
 
   // ---- Doodles
@@ -78,7 +78,7 @@ const OUR_ART: StickerDef[] = [
   // ---- Frames
   frame('viewfinder', 'Viewfinder', '<path d="M8 28V8h20M72 8h20v20M92 72v20H72M28 92H8V72" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round"/><circle cx="50" cy="50" r="3" fill="#ff3b30"/><circle cx="80" cy="16" r="3.5" fill="#ff3b30"/>'),
   frame('polaroid', 'Instant photo', '<path fill-rule="evenodd" d="M10 6h80v88H10zM16 12v62h68V12z" fill="#fbfaf6" stroke="#d8d4c8" stroke-width="1"/>'),
-  frame('film', 'Film strip', `<rect x="4" y="14" width="92" height="72" fill="#111"/><rect x="10" y="24" width="80" height="52" fill="none" stroke="#333" stroke-width="1"/>${[...Array(9)].map((_, i) => `<rect x="${8 + i * 10}" y="16" width="5" height="5" rx="1" fill="#eee"/><rect x="${8 + i * 10}" y="79" width="5" height="5" rx="1" fill="#eee"/>`).join('')}`),
+  frame('film', 'Film strip', `<path fill-rule="evenodd" d="M4 14h92v72H4zM10 24v52h80V24z" fill="#111"/><rect x="10" y="24" width="80" height="52" fill="none" stroke="#333" stroke-width="1"/>${[...Array(9)].map((_, i) => `<rect x="${8 + i * 10}" y="16" width="5" height="5" rx="1" fill="#eee"/><rect x="${8 + i * 10}" y="79" width="5" height="5" rx="1" fill="#eee"/>`).join('')}`),
   frame('dotted', 'Dotted frame', '<rect x="8" y="8" width="84" height="84" rx="12" fill="none" stroke="#fff" stroke-width="4" stroke-dasharray="0.5 9" stroke-linecap="round"/>'),
   frame('rounded', 'Rounded frame', '<rect x="6" y="6" width="88" height="88" rx="18" fill="none" stroke="#20d0da" stroke-width="6"/>'),
   frame('brackets', 'Brackets', '<path d="M28 10H12v80h16M72 10h16v80H72" fill="none" stroke="#ffd60a" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>'),
@@ -101,7 +101,7 @@ export const STICKERS: StickerDef[] = [
   shape('speech', 'Speech bubble', '<path d="M12 18h76a6 6 0 0 1 6 6v38a6 6 0 0 1-6 6H44L26 86V68H12a6 6 0 0 1-6-6V24a6 6 0 0 1 6-6z" fill="#fff" stroke="#000" stroke-width="3" stroke-linejoin="round"/>', 'Callouts'),
   shape('thought', 'Thought bubble', '<ellipse cx="54" cy="40" rx="40" ry="28" fill="#fff" stroke="#000" stroke-width="3"/><circle cx="24" cy="76" r="7" fill="#fff" stroke="#000" stroke-width="3"/><circle cx="12" cy="90" r="4" fill="#fff" stroke="#000" stroke-width="3"/>', 'Callouts'),
   shape('burst', 'Burst', '<path d="M50 4l9 20 20-12-4 22 22 3-17 14 14 17-22 1 3 22-20-11-5 21-9-20-17 14 1-22-21 4 13-18-19-11 21-7-9-20 21 6z" fill="#ff9f0a" stroke="#000" stroke-width="3" stroke-linejoin="round"/>'),
-  shape('subscribe', 'Subscribe', '<rect x="4" y="30" width="92" height="40" rx="8" fill="#ff0033"/><text x="50" y="57" font-family="Helvetica, Arial" font-weight="700" font-size="17" fill="#fff" text-anchor="middle">SUBSCRIBE</text>', 'Badges'),
+  shape('subscribe', 'Subscribe', '<rect x="4" y="30" width="92" height="40" rx="8" fill="#ff0033"/><text x="50" y="57" font-family="Helvetica, Arial" font-weight="700" font-size="16" fill="#fff" text-anchor="middle" textLength="78" lengthAdjust="spacingAndGlyphs">SUBSCRIBE</text>', 'Badges'),
   shape('new', 'New badge', '<circle cx="50" cy="50" r="42" fill="#20d0da"/><text x="50" y="58" font-family="Helvetica, Arial" font-weight="800" font-size="24" fill="#002" text-anchor="middle">NEW</text>', 'Badges'),
   shape('sale', 'Sale tag', '<path d="M10 20h52l30 30-30 30H10z" fill="#ffd60a" stroke="#000" stroke-width="3" stroke-linejoin="round"/><text x="44" y="57" font-family="Helvetica, Arial" font-weight="800" font-size="19" fill="#000" text-anchor="middle">SALE</text>', 'Badges'),
   shape('frame', 'Frame', '<rect x="6" y="6" width="88" height="88" rx="4" fill="none" stroke="#fff" stroke-width="5"/><rect x="13" y="13" width="74" height="74" rx="2" fill="none" stroke="#fff" stroke-width="1.5"/>', 'Frames'),
