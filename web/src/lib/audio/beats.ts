@@ -71,7 +71,8 @@ export async function cutToBeats(every: 1 | 2 | 4): Promise<string> {
   if (k < 0) throw new Error('The music ends before the clips start');
 
   const placed = new Map<string, { start: number; dur: number }>();
-  let t = times[k];
+  // The first clip keeps its start (no gap before it); every cut after it lands on a beat.
+  let t = anchor;
   let onBeat = 0;
   for (const c of clips) {
     const room = maxDur(c);
