@@ -1,0 +1,107 @@
+# AI assistants (MCP)
+
+Quick Video Editor is an [MCP](https://modelcontextprotocol.io) server. Claude Desktop, Claude Code or any other MCP client can drive the editor that is open on your Mac: it sees the timeline, looks at frames, edits, runs the on-device AI tools and exports. You watch every change happen, a small **"Claude is editing…"** pill shows what it is doing, and every tool call is a single undo step (⌘Z).
+
+> "Cut the silences, add captions, put a lower third with my name, make it 9:16 and export for TikTok."
+
+## Set it up
+
+Open **Settings (⌘,) › AI assistants**. It shows the server status, connected assistants, recent assistant actions and ready-made setup for each client, with copy buttons.
+
+### Claude Desktop
+Click **Add to Claude Desktop**, then restart Claude Desktop. The button:
+- runs only when you click it;
+- backs up `~/Library/Application Support/Claude/claude_desktop_config.json` next to it first (`.backup-<time>`);
+- adds or updates only the `quick-video-editor` entry under `mcpServers`, keeping every other server and setting;
+- refuses to touch a config file that isn't valid JSON.
+
+Or paste the snippet from Settings yourself. For the installed app it looks like this:
+
+```json
+{
+  "mcpServers": {
+    "quick-video-editor": {
+      "command": "/Applications/Quick Video Editor.app/Contents/MacOS/Quick Video Editor",
+      "args": ["/Applications/Quick Video Editor.app/Contents/Resources/app.asar.unpacked/server/mcp-stdio.mjs"],
+      "env": { "ELECTRON_RUN_AS_NODE": "1" }
+    }
+  }
+}
+```
+
+### Claude Code
+Copy the command from Settings and run it in a terminal:
+
+```bash
+claude mcp add-json quick-video-editor '{"type":"stdio","command":"/Applications/Quick Video Editor.app/Contents/MacOS/Quick Video Editor","args":["/Applications/Quick Video Editor.app/Contents/Resources/app.asar.unpacked/server/mcp-stdio.mjs"],"env":{"ELECTRON_RUN_AS_NODE":"1"}}'
+```
+
+### Any client that speaks Streamable HTTP
+Settings also shows the HTTP endpoint and token:
+
+```bash
+claude mcp add --transport http quick-video-editor http://127.0.0.1:<port>/mcp --header 'Authorization: Bearer <token>'
+```
+
+The port can change between launches (the app falls back to a random port if its usual one is taken) and **Regenerate token** changes the token, so prefer the stdio setup above: it always finds the app.
+
+## How it works
+
+```
+Claude ──stdio──▶ mcp-stdio.mjs ──HTTP + token──▶ /mcp on the app's server ──SSE──▶ editor window
+                  (finds or opens the app)          (MCP SDK, one session         (runs the tool on the
+                                                     per client)                   live editor state)
+```
+
+- **`server/mcp/index.js`**: the MCP server (`@modelcontextprotocol/sdk`, Streamable HTTP at `/mcp`, stateful sessions). It owns the token, the discovery file, resources, prompts, the Claude Desktop installer and the `/api/mcp/*` routes the Settings page uses. `import_media` runs here because it copies files on disk.
+- **`server/mcp/bridge.js`**: forwards tool calls to the editor window over an SSE stream (`/api/mcp/bridge`) and takes back results and progress. If no window is open it opens one (desktop app) or the browser (`npm start`), waits up to 45 s, and fails the call clearly if the window closes mid-call. The newest window wins.
+- **`server/mcp-stdio.mjs`**: a dependency-free stdio↔HTTP bridge. It reads the discovery file, opens Quick Video Editor if it isn't running and waits for it, then proxies messages. If the app restarts or the token changes it rediscovers the app, quietly starts a new session and retries.
+- **`server/mcp/discovery.mjs`**: the discovery file `~/Library/Application Support/Quick Video Editor/mcp.json` (`{url, port, token, pid, …}`, mode 0600), written on start and removed on quit.
+- **`web/src/lib/mcp/`**: the tools themselves, in the page, calling the same functions the UI uses. `registry.ts` validates arguments against each tool's JSON Schema and wraps every editing tool in one undo step; `jobs.ts` runs long tasks (captions, reframe, stabilize, tracking, export) as jobs with progress; `bridge.ts` connects to the server once media and the session have loaded; `activity.ts` feeds the editing pill and the Settings log.
+
+Long tasks report progress (`notifications/progress`) when the client sends a progress token. Tools that start a job accept `wait_seconds`; if the job isn't done by then they return a job id to poll with `get_job_status` (or `get_export_status`).
+
+## Tools
+
+**Inspect**: `describe_timeline`, `get_project`, `get_clip`, `list_media`, `get_transcript`, `get_job_status`, `cancel_job`, `list_effects`, `list_transitions`, `list_animations`, `list_text_styles`, `list_templates`, `list_layouts`, `list_stickers`, `list_audio_effects`, `list_sound_effects`, `list_export_presets`
+
+**See**: `render_frame` (a frame as an image, exactly as it will export), `render_contact_sheet` (a labeled grid of frames)
+
+**Media**: `import_media` (copy files from disk into the media library, optionally onto the timeline)
+
+**Edit**: `add_to_timeline`, `split_clip`, `trim_clip`, `move_clip`, `delete_clips`, `duplicate_clips`, `set_clip_properties`, `set_keyframes`, `apply_effect`, `remove_effects`, `apply_transition`, `apply_animation`, `add_text`, `apply_template`, `apply_layout`, `add_sticker`, `set_canvas`, `add_marker`, `delete_markers`, `set_track`, `select_clips`, `seek`, `play`, `pause`, `undo`, `redo`
+
+**Audio**: `audio_gain`, `normalize_audio`, `add_audio_effect`, `remove_audio_effects`, `apply_audio_preset`, `set_audio_role`, `set_ducking`, `set_clip_audio`, `add_music`, `add_sfx`
+
+**AI (on device)**: `generate_captions`, `style_captions`, `remove_captions`, `remove_silences`, `remove_filler_words`, `detect_scenes`, `split_scenes`, `beat_markers`, `cut_to_beats`, `remove_background`, `auto_reframe`, `stabilize`, `track_motion`
+
+**Projects and export**: `list_projects`, `save_project`, `open_project`, `new_project`, `export` (any preset such as `tiktok`, `reels`, `shorts`, `youtube`, or custom settings, MP3/WAV, a range, YouTube chapters; goes through the export queue), `get_export_status`, `cancel_export`
+
+Every tool carries MCP annotations (`readOnlyHint`, `destructiveHint`). Bad arguments come back as a clear error that lists the known fields; unknown clip ids suggest how to find the right ones.
+
+**Resources**: `qve://project` (project settings), `qve://timeline` (the timeline as text), `qve://media` (the media library).
+
+**Prompts**: `make_short` (turn a video into a vertical short), `clean_up_interview` (silences, filler words, loudness, captions), `captions_and_title`, `beat_edit` (cut footage to music), `youtube_ready` (16:9 export with chapters).
+
+## Security
+
+The server is for assistants on this Mac only.
+- It listens on `127.0.0.1` and accepts only `Host: 127.0.0.1|localhost|[::1]:<port>`, which blocks DNS rebinding.
+- `/mcp` needs `Authorization: Bearer <token>`. The token is 32 random bytes in `<files folder>/.mcp-token` (mode 0600), compared in constant time. **Regenerate token** in Settings replaces it and closes every session; the stdio bridge picks up the new one by itself, HTTP clients need the new header.
+- Requests from a web page are refused: a browser `Origin` other than the app's own gets 403, and no CORS headers are ever sent, so other sites can't call the server or read its answers.
+- The editor window's bridge id is only sent on its own SSE stream, so nothing else can post fake results.
+- Tools only touch the editor and its files folder. `import_media` copies the files you name into the media folder; nothing is uploaded, and the AI tools run on device.
+- The Claude Desktop button changes that one config entry, only on click, after a backup.
+
+## Settings for development
+
+| Variable | Effect |
+| --- | --- |
+| `QVE_MCP_DISCOVERY` | Use another discovery file (the app and the bridge must agree). Also turns publishing on in snapshot runs. |
+| `QVE_MCP_LAUNCH` | Command the stdio bridge runs to start the app when it isn't running (default `open -a "Quick Video Editor"`, or the bundle the bridge runs from). |
+| `QVE_MCP_WAIT` | Seconds the bridge waits for the app to start (default 90). |
+| `QVE_CLAUDE_DESKTOP_CONFIG` | Claude Desktop config file the **Add to Claude Desktop** button edits (for testing). |
+
+With `npm start`, the bridge runs with plain `node server/mcp-stdio.mjs`; Settings shows the matching command. `window.__qveDebug.mcp` exposes `manifest()`, `runTool(name, args)` and `activity` for poking at tools from the console.
+
+Packaging: `server/mcp-stdio.mjs` and `server/mcp/discovery.mjs` are listed in `build.asarUnpack`, so clients can run them from `Contents/Resources/app.asar.unpacked/server/` with the app's own binary and `ELECTRON_RUN_AS_NODE=1`.
