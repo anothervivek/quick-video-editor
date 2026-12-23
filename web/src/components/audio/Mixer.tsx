@@ -132,7 +132,7 @@ export function MixerPanel() {
   const [h, setH] = useState(120);
   useLayoutEffect(() => {
     const el = ref.current!;
-    const ro = new ResizeObserver(() => setH(Math.max(50, el.clientHeight - 146)));
+    const ro = new ResizeObserver(() => setH(Math.max(50, el.clientHeight - 150)));
     ro.observe(el);
     return () => ro.disconnect();
   }, []);

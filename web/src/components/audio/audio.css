@@ -31,7 +31,7 @@
 .ax-strips { flex: 1; min-height: 0; display: flex; overflow-x: auto; overflow-y: hidden; }
 .ax-empty { padding: 10px; max-width: 120px; }
 .ax-strip {
-  width: 66px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 4px 6px;
+  width: 66px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 4px 10px;
   border-right: 1px solid var(--line);
 }
 .ax-strip.master { background: var(--panel-2); width: 70px; border-right: 0; }
@@ -78,7 +78,8 @@
 .ax-sub-menu { position: absolute; min-width: 210px; }
 .ax-sub-menu.right { left: calc(100% + 4px); }
 .ax-sub-menu.left { right: calc(100% + 4px); }
-.ax-menu-hint { color: var(--dim); font-size: 10.5px; margin-left: 10px; flex: none !important; }
+.ax-sub-menu .tlx-menu-item { white-space: nowrap; }
+.ax-menu-hint { color: var(--dim); font-size: 10.5px; margin-left: auto; padding-left: 14px; flex: none !important; }
 .ax-gain { width: 250px; }
 .ax-gain .tlx-field { display: flex; align-items: center; gap: 8px; }
 
@@ -160,7 +161,7 @@
 .ax-eq-presets { gap: 4px; }
 .ax-eq-presets button { font-size: 10.5px; padding: 2px 8px; }
 .ax-band { display: flex; flex-direction: column; gap: 10px; }
-.ax-band-tabs { display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; padding: 2px; border-radius: 6px; background: var(--panel-2); }
-.ax-band-tabs button { height: 22px; font-size: 9.5px; color: var(--muted); border-radius: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 2px; }
+.ax-band-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 2px; border-radius: 6px; background: var(--panel-2); }
+.ax-band-tabs button { height: 22px; font-size: 10.5px; color: var(--muted); border-radius: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 2px; }
 .ax-band-tabs button.on { background: var(--panel-3); color: var(--text); }
 .ax-band-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 3px; vertical-align: 1px; }

@@ -9,7 +9,7 @@ import { Reset } from '../Icons';
 import { Popover, anchorOf, Anchor } from '../timeline/Popover';
 import { BAND_COLORS, EqCurve, fmtHz } from './EqCurve';
 
-const SHORT = ['Low', 'Lo-mid', 'Mid', 'Hi-mid', 'Air', 'High'];
+const SHORT = ['Low', 'Low mid', 'Mid', 'High mid', 'Air', 'High'];
 import './audio.css';
 
 const isFreq = (p: FxParam) => p.unit === 'Hz' && p.max >= 1000;
