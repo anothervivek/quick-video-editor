@@ -12,6 +12,7 @@ import './tools-project';
 import './tools-transcript';
 import './tools-versions';
 import './tools-color';
+import './tools-review';
 
 export { manifest, runTool, allTools } from './registry';
 export { activity } from './activity';

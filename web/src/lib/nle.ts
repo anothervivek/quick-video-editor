@@ -1,0 +1,234 @@
+// "Send to your editing app": the timeline as an FCPXML (Final Cut Pro, DaVinci
+// Resolve) or a Final Cut 7 XML / xmeml (Premiere Pro, DaVinci Resolve) that
+// links to the original media files. Cuts, tracks, timing and clip volume carry
+// over; looks (effects, color, text, transitions, speed changes) stay here.
+
+import { editor, rootProject } from './editor';
+import { MediaItem } from './api';
+import { Clip, Project, clipDur } from './project';
+import { flattenProject } from './compound';
+
+export type NleFormat = 'fcpxml' | 'xmeml';
+export const NLE_FORMATS: { value: NleFormat; label: string; apps: string; ext: string }[] = [
+  { value: 'fcpxml', label: 'FCPXML', apps: 'Final Cut Pro, DaVinci Resolve', ext: '.fcpxml' },
+  { value: 'xmeml', label: 'XML (Premiere)', apps: 'Premiere Pro, DaVinci Resolve', ext: '.xml' },
+];
+
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const fileUrl = (dir: string, name: string) => 'file://' + encodeURI(`${dir.replace(/\/$/, '')}/${name}`).replace(/#/g, '%23').replace(/\?/g, '%3F');
+
+interface Timebase { fps: number; num: number; den: number; ntsc: boolean; base: number }
+function timebase(fps: number): Timebase {
+  const r = Math.round(fps);
+  const ntsc = Math.abs(fps - r * 1000 / 1001) < 0.01 && Math.abs(fps - r) > 0.001;
+  return ntsc ? { fps, num: 1001, den: r * 1000, ntsc, base: r } : { fps: r, num: 1, den: r, ntsc: false, base: r };
+}
+
+interface Item { c: Clip; m: MediaItem; lane: number; video: boolean }
+
+/** What goes into the file, and what doesn't. */
+export interface NleReport { clips: number; tracks: number; skipped: string[]; notes: string[] }
+
+function collect(p: Project, media: MediaItem[]): { items: Item[]; report: NleReport; videoTracks: string[]; audioTracks: string[] } {
+  const flat = flattenProject(p);
+  const skipped = new Map<string, number>();
+  const notes = new Set<string>();
+  const items: Item[] = [];
+  // Our tracks are top layer first; editing apps count from the bottom.
+  const videoTracks = flat.tracks.filter((t) => t.type !== 'audio').map((t) => t.id).reverse();
+  const audioTracks = flat.tracks.filter((t) => t.type === 'audio').map((t) => t.id);
+  for (const c of flat.clips) {
+    if (c.disabled) continue;
+    const m = c.media ? media.find((x) => x.name === c.media) : undefined;
+    if (!m || !(c.kind === 'video' || c.kind === 'image' || c.kind === 'audio')) {
+      const what = c.kind === 'text' ? 'text' : c.kind === 'sticker' ? 'stickers' : c.kind === 'effect' ? 'adjustment layers' : 'other clips';
+      skipped.set(what, (skipped.get(what) ?? 0) + 1);
+      continue;
+    }
+    if (c.speed !== 1 || c.curve || c.reverse || c.freeze) notes.add('Speed changes, reverse and freeze frames are not carried over (the clips keep their length on the timeline).');
+    if (c.effects.length || c.transition || Object.keys(c.kf ?? {}).length) notes.add('Effects, transitions and keyframes stay in Quick Video Editor.');
+    const video = c.kind !== 'audio';
+    const lane = video ? videoTracks.indexOf(c.track) : audioTracks.indexOf(c.track);
+    items.push({ c, m, lane, video });
+  }
+  notes.add('Color, text and stickers stay in Quick Video Editor; export them as a video with a transparent background to lay over the edit.');
+  return {
+    items, videoTracks, audioTracks,
+    report: { clips: items.length, tracks: new Set(items.map((i) => i.c.track)).size, skipped: [...skipped].map(([k, n]) => `${n} ${k}`), notes: [...notes] },
+  };
+}
+
+const vol = (c: Clip) => 20 * Math.log10(Math.max(1e-4, c.volume / 100));
+
+// ---------------------------------------------------------------- FCPXML
+
+export function toFcpxml(p: Project, media: MediaItem[], mediaDir: string, name: string): { xml: string; report: NleReport } {
+  const { items, report, videoTracks } = collect(p, media);
+  const tb = timebase(p.canvas.fps || 30);
+  const fr = (t: number) => Math.max(0, Math.round(t * tb.fps));
+  const T = (frames: number) => (frames === 0 ? '0s' : `${frames * tb.num}/${tb.den}s`);
+  const formats = new Map<string, string>();
+  const fmtId = (w: number, h: number) => {
+    const k = `${w}x${h}`;
+    if (!formats.has(k)) formats.set(k, `r${formats.size + 1}`);
+    return formats.get(k)!;
+  };
+  const seqFmt = fmtId(p.canvas.w, p.canvas.h);
+  const assets = new Map<string, string>();
+  let rid = 100;
+  const assetXml: string[] = [];
+  for (const it of items) {
+    if (assets.has(it.m.name)) continue;
+    const id = `r${rid++}`;
+    assets.set(it.m.name, id);
+    const vid = it.m.kind !== 'audio';
+    const f = vid ? fmtId(it.m.width || p.canvas.w, it.m.height || p.canvas.h) : '';
+    const dur = it.m.kind === 'image' ? '0s' : T(fr(it.m.duration));
+    assetXml.push(`    <asset id="${id}" name="${esc(it.m.name)}" start="0s" duration="${dur}" hasVideo="${vid ? 1 : 0}"${vid ? ` format="${f}"` : ''} hasAudio="${it.m.hasAudio || it.m.kind === 'audio' ? 1 : 0}" audioSources="1" audioChannels="2" audioRate="48000">\n      <media-rep kind="original-media" src="${esc(fileUrl(mediaDir, it.m.name))}"/>\n    </asset>`);
+  }
+  const fmtXml = [...formats].map(([k, id]) => {
+    const [w, h] = k.split('x');
+    return `    <format id="${id}" frameDuration="${tb.num}/${tb.den}s" width="${w}" height="${h}" colorSpace="1-1-1 (Rec. 709)"/>`;
+  });
+
+  const clipXml = (it: Item, offset: number, lane: number | null, indent: string, kids: string[] = []) => {
+    const start = fr(it.c.in), dur = Math.max(1, fr(clipDur(it.c)));
+    const ln = lane === null ? '' : ` lane="${lane}"`;
+    const nm = esc(it.m.name);
+    const tag = it.c.kind === 'image' ? 'video' : 'asset-clip';
+    const attrs = it.c.kind === 'image'
+      ? `ref="${assets.get(it.m.name)}"${ln} offset="${T(offset)}" name="${nm}" start="0s" duration="${T(dur)}"`
+      : `ref="${assets.get(it.m.name)}"${ln} offset="${T(offset)}" name="${nm}" start="${T(start)}" duration="${T(dur)}"${it.video ? ` format="${fmtId(it.m.width || p.canvas.w, it.m.height || p.canvas.h)}"` : ' audioRole="dialogue"'} tcFormat="NDF"`;
+    const inner = [
+      ...(it.c.kind !== 'image' && Math.abs(vol(it.c)) > 0.05 ? [`${indent}  <adjust-volume amount="${vol(it.c).toFixed(1)}dB"/>`] : []),
+      ...kids,
+    ];
+    return inner.length ? `${indent}<${tag} ${attrs}>\n${inner.join('\n')}\n${indent}</${tag}>` : `${indent}<${tag} ${attrs}/>`;
+  };
+
+  // Primary storyline: the bottom video track (the main track), with gaps.
+  const mainId = videoTracks[0];
+  const spineClips = items.filter((i) => i.video && i.c.track === mainId).sort((a, b) => a.c.start - b.c.start);
+  const total = Math.max(1, ...items.map((i) => fr(i.c.start + clipDur(i.c))));
+  type Seg = { kind: 'gap'; o: number; d: number } | { kind: 'clip'; o: number; d: number; it: Item };
+  const spine: Seg[] = [];
+  let at = 0;
+  for (const it of spineClips) {
+    const o = fr(it.c.start), d = Math.max(1, fr(clipDur(it.c)));
+    if (o < at) continue; // overlapping (shouldn't happen on one track)
+    if (o > at) spine.push({ kind: 'gap', o: at, d: o - at });
+    spine.push({ kind: 'clip', o, d, it });
+    at = o + d;
+  }
+  if (at < total) spine.push({ kind: 'gap', o: at, d: total - at });
+  // Everything else connects to the storyline item it starts over.
+  const connected = new Map<number, string[]>();
+  for (const it of items) {
+    if (it.video && it.c.track === mainId) continue;
+    const o = fr(it.c.start);
+    const k = Math.max(0, spine.findIndex((s) => o >= s.o && o < s.o + s.d));
+    const s = spine[k];
+    const parentStart = s.kind === 'clip' ? fr(s.it.c.in) : 0;
+    const lane = it.video ? Math.max(1, it.lane) : -(it.lane + 1);
+    connected.set(k, [...(connected.get(k) ?? []), clipXml(it, parentStart + (o - s.o), lane, '            ')]);
+  }
+  const spineXml = spine.map((s, k) => {
+    const kids = connected.get(k) ?? [];
+    if (s.kind === 'gap') return `          <gap name="Gap" offset="${T(s.o)}" start="0s" duration="${T(s.d)}"${kids.length ? `>\n${kids.join('\n')}\n          </gap>` : '/>'}`;
+    return clipXml(s.it, s.o, null, '          ', kids);
+  });
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE fcpxml>
+<fcpxml version="1.9">
+  <resources>
+${fmtXml.join('\n')}
+${assetXml.join('\n')}
+  </resources>
+  <library>
+    <event name="Quick Video Editor">
+      <project name="${esc(name)}">
+        <sequence format="${seqFmt}" duration="${T(total)}" tcStart="0s" tcFormat="NDF" audioLayout="stereo" audioRate="48k">
+          <spine>
+${spineXml.join('\n')}
+          </spine>
+        </sequence>
+      </project>
+    </event>
+  </library>
+</fcpxml>
+`;
+  return { xml, report };
+}
+
+// ---------------------------------------------------------------- xmeml (Final Cut 7 XML)
+
+export function toXmeml(p: Project, media: MediaItem[], mediaDir: string, name: string): { xml: string; report: NleReport } {
+  const { items, report, videoTracks, audioTracks } = collect(p, media);
+  const tb = timebase(p.canvas.fps || 30);
+  const fr = (t: number) => Math.max(0, Math.round(t * tb.fps));
+  const rate = `<rate><timebase>${tb.base}</timebase><ntsc>${tb.ntsc ? 'TRUE' : 'FALSE'}</ntsc></rate>`;
+  const files = new Map<string, number>();
+  let clipN = 1;
+  const fileXml = (m: MediaItem) => {
+    if (files.has(m.name)) return `<file id="file-${files.get(m.name)}"/>`;
+    const id = files.size + 1;
+    files.set(m.name, id);
+    const dur = m.kind === 'image' ? fr(3600) : fr(m.duration);
+    const v = m.kind !== 'audio' ? `<video><samplecharacteristics>${rate}<width>${m.width}</width><height>${m.height}</height></samplecharacteristics></video>` : '';
+    const a = m.hasAudio || m.kind === 'audio' ? '<audio><samplecharacteristics><depth>16</depth><samplerate>48000</samplerate></samplecharacteristics><channelcount>2</channelcount></audio>' : '';
+    return `<file id="file-${id}"><name>${esc(m.name)}</name><pathurl>${esc(fileUrl(mediaDir, m.name).replace('file://', 'file://localhost'))}</pathurl>${rate}<duration>${dur}</duration><media>${v}${a}</media></file>`;
+  };
+  const item = (it: Item, audio: boolean) => {
+    const s = fr(it.c.start), d = Math.max(1, fr(clipDur(it.c)));
+    const i0 = it.c.kind === 'image' ? 0 : fr(it.c.in);
+    const mdur = it.m.kind === 'image' ? fr(3600) : fr(it.m.duration);
+    const level = audio && Math.abs(vol(it.c)) > 0.05
+      ? `<filter><effect><name>Audio Levels</name><effectid>audiolevels</effectid><effecttype>audiolevels</effecttype><mediatype>audio</mediatype><parameter><parameterid>level</parameterid><name>Level</name><valuemin>0</valuemin><valuemax>3.98109</valuemax><value>${Math.pow(10, vol(it.c) / 20).toFixed(4)}</value></parameter></effect></filter>`
+      : '';
+    const src = audio ? '<sourcetrack><mediatype>audio</mediatype><trackindex>1</trackindex></sourcetrack>' : '';
+    return `<clipitem id="clipitem-${clipN++}"><name>${esc(it.m.name)}</name><enabled>TRUE</enabled><duration>${mdur}</duration>${rate}<start>${s}</start><end>${s + d}</end><in>${i0}</in><out>${i0 + d}</out>${fileXml(it.m)}${src}${level}</clipitem>`;
+  };
+  const vTracks = videoTracks.map((id) => items.filter((i) => i.video && i.c.track === id).sort((a, b) => a.c.start - b.c.start));
+  // Audio: the sound of video clips (one track per video track), then the audio tracks.
+  const aTracks = [
+    ...videoTracks.map((id) => items.filter((i) => i.video && i.c.track === id && i.m.hasAudio && i.c.kind === 'video' && !i.c.audio?.mute)),
+    ...audioTracks.map((id) => items.filter((i) => !i.video && i.c.track === id)),
+  ].filter((t) => t.length);
+  const total = Math.max(1, ...items.map((i) => fr(i.c.start + clipDur(i.c))));
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE xmeml>
+<xmeml version="4">
+  <sequence id="sequence-1">
+    <name>${esc(name)}</name>
+    <duration>${total}</duration>
+    ${rate}
+    <media>
+      <video>
+        <format><samplecharacteristics>${rate}<width>${p.canvas.w}</width><height>${p.canvas.h}</height><pixelaspectratio>square</pixelaspectratio><fielddominance>none</fielddominance></samplecharacteristics></format>
+${vTracks.map((t) => `        <track>${t.map((i) => item(i, false)).join('')}</track>`).join('\n')}
+      </video>
+      <audio>
+${aTracks.map((t) => `        <track>${t.map((i) => item(i, true)).join('')}</track>`).join('\n')}
+      </audio>
+    </media>
+  </sequence>
+</xmeml>
+`;
+  return { xml, report };
+}
+
+/** Build and save the timeline file in the export folder. Returns its path and what carried over. */
+export async function sendToEditingApp(format: NleFormat, name?: string): Promise<{ path: string; file: string; report: NleReport }> {
+  const p = rootProject(editor.get().project);
+  if (!p.clips.length) throw new Error('The timeline is empty');
+  const title = (name || p.name || 'Quick Video Editor edit').trim();
+  const { mediaDir } = await fetch('/api/nle/info').then((r) => r.json() as Promise<{ mediaDir: string }>);
+  const media = editor.get().media;
+  const { xml, report } = format === 'fcpxml' ? toFcpxml(p, media, mediaDir, title) : toXmeml(p, media, mediaDir, title);
+  if (!report.clips) throw new Error('Nothing to send: editing apps take video, photo and audio clips');
+  const ext = NLE_FORMATS.find((f) => f.value === format)!.ext;
+  const res = await fetch('/api/nle/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: title, ext, content: xml }) });
+  const body = await res.json();
+  if (!res.ok) throw new Error(body.error || 'Could not save the file');
+  return { ...body, report };
+}

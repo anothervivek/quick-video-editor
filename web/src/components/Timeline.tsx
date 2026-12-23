@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { MessageSquare } from 'lucide-react';
+import './review/Review.css';
 import { editor, useEditor, pushHistory, dropHistory, updateProject } from '../lib/editor';
 import { seek, select, addMedia, addText, IMAGE_DURATION, TEXT_DURATION } from '../lib/actions';
 import * as engine from '../lib/engine';
@@ -801,6 +803,7 @@ export function Timeline() {
                 <span key={t} style={{ left: t * pps }}>{fmtTime(t)}{step < 1 && t % 1 ? `.${Math.round((t % 1) * 10)}` : ''}</span>
               ))}
               <MarkerFlags markers={project.markers} pps={pps} onEdit={editMarker} />
+              <CommentPins pps={pps} />
               <PlayheadKnob pps={pps} />
             </div>
           </div>
@@ -1002,5 +1005,23 @@ function ZoomBar({ pps, contentW, laneW, scrollRef, onZoom, onFit }: {
         </div>
       </div>
     </div>
+  );
+}
+
+/** Review comments as pins on the ruler (open: amber, addressed: green). Click: go there and open Review. */
+function CommentPins({ pps }: { pps: number }) {
+  const comments = useEditor((s) => s.project.comments);
+  if (!comments?.length) return null;
+  return (
+    <>
+      {comments.map((c) => (
+        <div
+          key={c.id} className={'tl-comment-pin ' + c.status} style={{ left: c.t * pps }} title={`${c.author}: ${c.text}${c.reply ? `\n✓ ${c.reply}` : ''}`}
+          onPointerDown={(e) => { e.stopPropagation(); seek(c.t); editor.set({ leftTab: 'review' }); }}
+        >
+          <MessageSquare />
+        </div>
+      ))}
+    </>
   );
 }

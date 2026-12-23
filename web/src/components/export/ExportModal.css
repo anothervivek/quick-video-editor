@@ -35,3 +35,5 @@
 .xp-actions > .dim { margin-right: auto; }
 .xp-actions .btn.lg { min-width: 150px; }
 .xp-foot { margin-top: -6px; text-align: right; }
+.xp-nle-done { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 10px; background: rgba(50, 215, 75, 0.08); border: 1px solid rgba(50, 215, 75, 0.25); }
+.xp-nle-done ul { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 2px; }

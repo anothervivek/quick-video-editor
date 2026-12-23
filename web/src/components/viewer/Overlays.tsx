@@ -1,5 +1,6 @@
 import { useEditor } from '../../lib/editor';
 import { useView } from './viewState';
+import { SAFE_ZONES } from '../../lib/review/safezones';
 
 /**
  * Composition guides drawn over the picture (never exported):
@@ -11,6 +12,7 @@ import { useView } from './viewState';
 export function GuideOverlay() {
   const grid = useView((s) => s.grid);
   const safe = useView((s) => s.safe);
+  const platform = useView((s) => s.safePlatform);
   const w = useEditor((s) => s.project.canvas.w);
   const h = useEditor((s) => s.project.canvas.h);
   if (!grid && !safe) return null;
@@ -26,14 +28,18 @@ export function GuideOverlay() {
           <i className="thirds h" style={{ top: '66.666%' }} />
         </>
       )}
-      {safe && vertical && (
-        <>
-          <div className="safe-ui top" style={{ height: '13%' }}><span>App header</span></div>
-          <div className="safe-ui bottom" style={{ height: '22%' }}><span>Caption and buttons</span></div>
-          <div className="safe-ui right" style={{ top: '13%', bottom: '22%', width: '14%' }}><span>Buttons</span></div>
-          <div className="safe-frame" style={{ left: '6%', right: '14%', top: '13%', bottom: '22%' }} />
-        </>
-      )}
+      {safe && vertical && (() => {
+        const z = SAFE_ZONES[platform];
+        const pc = (v: number) => `${v * 100}%`;
+        return (
+          <>
+            <div className="safe-ui top" style={{ height: pc(z.top) }}><span>{z.label} header</span></div>
+            <div className="safe-ui bottom" style={{ height: pc(z.bottom) }}><span>Caption, name and music</span></div>
+            <div className="safe-ui right" style={{ top: pc(z.buttons[0]), height: pc(z.buttons[1] - z.buttons[0]), width: pc(z.right) }}><span>Buttons</span></div>
+            <div className="safe-frame" style={{ left: pc(z.left), right: pc(z.right), top: pc(z.top), bottom: pc(z.bottom) }} />
+          </>
+        );
+      })()}
       {safe && !vertical && (
         <>
           <div className="safe-frame dim" style={{ inset: '3.5%' }} title="Action safe" />

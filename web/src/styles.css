@@ -386,6 +386,7 @@ input.mini { width: 100%; }
 .field { display: flex; flex-direction: column; gap: 6px; }
 .field > span { color: var(--muted); font-size: 11px; }
 .field .segmented { align-self: flex-start; }
+.field > .text-input { flex: none; }
 .summary { margin: 0; color: var(--muted); font: 11px var(--mono); }
 .progress-block { display: flex; flex-direction: column; gap: 10px; }
 .bar { height: 3px; background: var(--line-2); border-radius: 2px; overflow: hidden; }

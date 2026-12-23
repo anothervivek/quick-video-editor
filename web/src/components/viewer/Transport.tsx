@@ -1,12 +1,13 @@
 import { ReactNode, useEffect, useRef, useState } from 'react';
 import { Camera, Maximize, Minimize, Grid3x3, MonitorCog } from 'lucide-react';
-import { editor, setProject, useEditor } from '../../lib/editor';
+import { editor, setProject, toast, useEditor } from '../../lib/editor';
+import { SAFE_ZONES, SafePlatform, fitTextToSafeArea } from '../../lib/review/safezones';
 import { togglePlay, stepFrames } from '../../lib/actions';
 import { ASPECT_PRESETS, aspectOf, canvasFor, projectDuration } from '../../lib/project';
 import { AspectShape } from '../Inspector';
 import { fmtTime } from '../Controls';
 import { Play, Pause, StepBack, StepFwd, Loop, Split, Eye, Volume, Mute, ChevDown } from '../Icons';
-import { QUALITY, ZOOMS, setOverlay, setQuality, setZoom, useView } from './viewState';
+import { QUALITY, ZOOMS, setOverlay, setQuality, setSafePlatform, setZoom, useView } from './viewState';
 import { saveFrame } from './snapshot';
 import { ExposureMenu, ScopesButton } from '../color/ScopesPanel';
 
@@ -84,6 +85,8 @@ function ViewMenu() {
   const quality = useView((s) => s.quality);
   const grid = useView((s) => s.grid);
   const safe = useView((s) => s.safe);
+  const safePlatform = useView((s) => s.safePlatform);
+  const vertical = useEditor((s) => s.project.canvas.h > s.project.canvas.w * 1.2);
   const label = ZOOMS.find((z) => z.value === zoom)?.label ?? 'Fit';
   return (
     <Dropdown className="view-menu" title="Zoom, preview quality and guides" label={<><MonitorCog size={13} strokeWidth={1.7} /> {label} <ChevDown width={12} height={12} /></>}>
@@ -106,6 +109,20 @@ function ViewMenu() {
           <div className="menu-title">Guides</div>
           <label className="menu-check"><input type="checkbox" checked={grid} onChange={(e) => setOverlay('grid', e.target.checked)} /> Rule-of-thirds grid</label>
           <label className="menu-check"><input type="checkbox" checked={safe} onChange={(e) => setOverlay('safe', e.target.checked)} /> Safe zones for social apps</label>
+          {safe && (
+            <>
+              <div className="menu-seg">
+                {(Object.keys(SAFE_ZONES) as SafePlatform[]).map((k) => (
+                  <button key={k} className={safePlatform === k ? 'on' : ''} onClick={() => setSafePlatform(k)}>{k === 'generic' ? 'Any' : SAFE_ZONES[k].label.replace('Instagram ', '').replace('YouTube ', '')}</button>
+                ))}
+              </div>
+              {vertical && (
+                <button className="menu-item" onClick={() => {
+                  try { const n = fitTextToSafeArea(safePlatform); toast(n ? `Moved ${n} text clip${n > 1 ? 's' : ''} into the safe area` : 'All text is already in the safe area'); } catch (e) { toast((e as Error).message); }
+                }}>Move text into the safe area</button>
+              )}
+            </>
+          )}
         </>
       )}
     </Dropdown>

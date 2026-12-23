@@ -4,6 +4,7 @@
 import { createStore, useStore } from '../../lib/store';
 import type { Box, Crop } from '../../lib/project';
 import * as engine from '../../lib/engine';
+import type { SafePlatform } from '../../lib/review/safezones';
 import { setProxyQuality } from '../../lib/proxy';
 
 export type Zoom = 'fit' | 0.5 | 1 | 2;
@@ -28,6 +29,7 @@ export interface ViewState {
   quality: Quality;
   grid: boolean; // rule-of-thirds grid
   safe: boolean; // social safe zones
+  safePlatform: SafePlatform;
   /** Crop mode: the whole picture's box at entry (canvas px), the crop before editing, the locked ratio. */
   cropBox: Box | null;
   cropBefore: Crop | null;
@@ -43,6 +45,7 @@ export const view = createStore<ViewState>({
   quality: QUALITY.some((q) => q.value === savedQuality) ? savedQuality : 'full',
   grid: saved('grid') === '1',
   safe: saved('safe') === '1',
+  safePlatform: ((saved('safePlatform') as SafePlatform | null) ?? 'generic'),
   cropBox: null,
   cropBefore: null,
   cropRatio: null,
@@ -62,6 +65,12 @@ setProxyQuality(view.get().quality);
 export function setOverlay(k: 'grid' | 'safe', on: boolean) {
   view.set({ [k]: on } as Partial<ViewState>);
   localStorage.setItem('qve.viewer.' + k, on ? '1' : '0');
+}
+
+export function setSafePlatform(p: SafePlatform) {
+  view.set({ safePlatform: p, safe: true });
+  localStorage.setItem('qve.viewer.safePlatform', p);
+  localStorage.setItem('qve.viewer.safe', '1');
 }
 
 export function setZoom(z: Zoom) {

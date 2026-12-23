@@ -256,6 +256,22 @@ export interface Project {
   multicams?: MulticamGroup[];
   /** Transcript speaker tags and names (lib/transcript). */
   transcript?: TranscriptMeta;
+  /** Review notes pinned to a time (lib/review/comments.ts). */
+  comments?: ReviewComment[];
+  /** The brief or script for this edit (lib/review/script.ts); assistants read it over MCP. */
+  brief?: string;
+}
+
+/** A review note at a timeline time; an assistant (or you) addresses it and can reply. */
+export interface ReviewComment {
+  id: string;
+  t: number;
+  text: string;
+  author: string;
+  at: number;
+  status: 'open' | 'addressed';
+  reply?: string;
+  replyBy?: string;
 }
 
 export const DEFAULT_CANVAS: Canvas = { w: 1920, h: 1080, fps: 30, background: '#000000', auto: true, bgMode: 'color', bgBlur: 50, bgImage: null };
@@ -489,6 +505,8 @@ export function normalizeProject(raw: Partial<Project> | undefined): Project {
     ...(Array.isArray(raw?.offline) && raw!.offline.length ? { offline: raw!.offline } : {}),
     ...(raw?.multicams?.length ? { multicams: raw.multicams } : {}),
     ...(raw?.transcript ? { transcript: { speakers: raw.transcript.speakers ?? [], names: raw.transcript.names ?? [] } } : {}),
+    ...(Array.isArray(raw?.comments) && raw!.comments.length ? { comments: raw!.comments } : {}),
+    ...(raw?.brief ? { brief: String(raw.brief) } : {}),
   };
 }
 

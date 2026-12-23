@@ -27,6 +27,7 @@ import { registerVision } from './vision.js';
 import { registerRecordings } from './recordings.js';
 import { registerVersions } from './versions.js';
 import { syncMedia } from './sync.js';
+import { registerReview } from './review.js';
 import { registerMcp } from './mcp/index.js';
 
 /**
@@ -144,6 +145,8 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1',
   app.get('/api/ai/scenes', h(async (req, res) => res.json(await scenes(req, res))));
   app.get('/api/ai/pcm', h(pcm));
   app.post('/api/sync', express.json({ limit: '1mb' }), h(async (req, res) => res.json(await syncMedia(req.body))));
+  // Edit check (black frames) and "Send to editing app" timelines (review.js).
+  registerReview(app, h, express);
   const wasmDir = mediapipeWasmDir();
   if (wasmDir) app.use('/ai/mediapipe/wasm', express.static(wasmDir, { maxAge: '1d', fallthrough: false }));
 

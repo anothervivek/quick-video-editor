@@ -4,6 +4,28 @@ const arg = (name, description, required = false) => ({ name, description, requi
 
 export const PROMPTS = [
   {
+    name: 'address_review_comments',
+    title: 'Address the review comments',
+    description: 'Work through the open review notes on the timeline, make each change, and mark it addressed with a reply.',
+    arguments: [],
+    text: () => `In Quick Video Editor, work through the review comments:
+1. list_comments (open ones) and get_brief for context; describe_timeline to see the edit.
+2. For each comment, look at that moment (render_frame at its time, get_transcript around it if it is about speech) and make the change it asks for.
+3. After each change, resolve_comment with a one-line reply saying exactly what you did. If a note needs the person to decide, leave it open and say why in your summary.
+4. check_edit to make sure nothing broke (gaps, flash frames), fix what it finds, then summarize.`,
+  },
+  {
+    name: 'rough_cut_from_script',
+    title: 'Rough cut from a script',
+    description: 'Find each line of a script in the footage and lay the takes on the timeline, then tidy the cut.',
+    arguments: [arg('script', 'Script text (default: the brief saved with the project)')],
+    text: (a) => `In Quick Video Editor, build a rough cut from ${a.script ? 'this script:\n\n' + a.script + '\n\n' : 'the saved brief (get_brief).'}
+1. ${a.script ? 'set_brief with the script, then ' : ''}rough_cut_from_script (prefer "best").
+2. Report lines that were not found in the footage.
+3. check_edit with listen: true and fix cuts that land mid-word or repeat a word (trim the clip edges a little).
+4. render_contact_sheet and summarize the cut.`,
+  },
+  {
     name: 'make_short',
     title: 'Make a short from this video',
     description: 'Turn the edit (or one video) into a vertical short for TikTok, Reels or Shorts: tight cuts, captions, a hook title, and an export.',

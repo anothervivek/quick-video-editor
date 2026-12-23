@@ -26,6 +26,7 @@ import { startBridge } from './lib/mcp';
 import { Capture } from './components/capture/RecordingHud';
 import { VersionsPanel } from './components/versions/VersionsPanel';
 import { RelinkDialog } from './components/versions/RelinkDialog';
+import { DuplicateDialog } from './components/review/DuplicateDialog';
 import { RecoveryDialog } from './components/versions/RecoveryDialog';
 import { checkRecovery, startVersioning, useRelinkUi, useVersions } from './lib/versions';
 
@@ -217,6 +218,7 @@ export function App() {
       {versionsOpen && <VersionsPanel />}
       {relinkOpen && <RelinkDialog />}
       <RecoveryDialog />
+      <DuplicateDialog />
       {toastMsg && <div className="toast">{toastMsg}</div>}
       {dragging && <div className="drop-overlay"><div>Drop videos, photos, music or LUTs</div></div>}
       <input ref={importInput} type="file" multiple accept="video/*,image/*,audio/*,.mov,.mkv,.cube" hidden onChange={(e) => { importFiles([...(e.target.files ?? [])]); e.target.value = ''; }} />

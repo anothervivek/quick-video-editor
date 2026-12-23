@@ -1,5 +1,6 @@
 // Everything that edits the timeline, plus import and the transport.
 
+import { askAboutDuplicates, findDuplicates } from './review/duplicates';
 import { api, uploadFile, MediaItem } from './api';
 import { editor, toast, setProject, refreshMedia, looksLikeLut } from './editor';
 import * as engine from './engine';
@@ -52,7 +53,8 @@ const AUDIO_RE = /\.(mp3|wav|m4a|aac|ogg|flac|aiff?|opus)$/i;
  */
 export async function importFiles(files: File[], target: 'auto' | 'media' | 'lut' = 'auto') {
   const luts: File[] = [];
-  const media: File[] = [];
+  let media: File[] = [];
+  const reused: string[] = [];
   let skipped = 0;
   for (const f of files) {
     if (/\.cube$/i.test(f.name)) luts.push(f);
@@ -72,6 +74,22 @@ export async function importFiles(files: File[], target: 'auto' | 'media' | 'lut
     editor.set({ leftTab: 'filters' });
   }
 
+  // Same bytes already in the library (or twice in this drop)? Ask first.
+  if (media.length) {
+    const dups = await findDuplicates(media).catch(() => []);
+    if (dups.length) {
+      const skip = await askAboutDuplicates(dups, media.length);
+      if (skip === null) return;
+      if (skip) {
+        const drop = new Set(dups.map((d) => d.file));
+        media = media.filter((f) => !drop.has(f));
+        // Skipped files that are in the library still land on an empty timeline.
+        for (const d of dups) if (!d.inBatch) reused.push(d.existing);
+        if (!media.length) toast(`Skipped ${dups.length} duplicate${dups.length > 1 ? 's' : ''}`);
+      }
+    }
+  }
+
   const names: string[] = [];
   for (const f of media) {
     const entry = { name: f.name, progress: 0 };
@@ -87,12 +105,12 @@ export async function importFiles(files: File[], target: 'auto' | 'media' | 'lut
     }
     editor.set((s) => ({ uploads: s.uploads.filter((u) => u !== entry) }));
   }
-  if (media.length) {
+  if (media.length || reused.length) {
     const items = await refreshMedia();
     editor.set({ leftTab: 'media' });
     // An empty timeline gets the imports straight away, in order.
     if (!editor.get().project.clips.length) {
-      for (const name of names) {
+      for (const name of [...reused, ...names]) {
         const item = items.find((i) => i.name === name);
         if (item && !item.error) addMedia(item);
       }
@@ -122,7 +140,7 @@ function clipForMedia(item: MediaItem, track: string, start: number): Clip {
 }
 
 /** Match the canvas to the first visual clip while the user hasn't chosen a size. */
-function adoptCanvas(p: Project, item: MediaItem): Project {
+export function adoptCanvas(p: Project, item: MediaItem): Project {
   if (!p.canvas.auto || item.kind === 'audio' || p.clips.some((c) => c.kind === 'video' || c.kind === 'image')) return p;
   const even = (n: number) => Math.max(2, Math.round(n / 2) * 2);
   return { ...p, canvas: { ...p.canvas, w: even(item.width), h: even(item.height), fps: item.fps ? Math.round(item.fps * 100) / 100 : p.canvas.fps } };
