@@ -9,6 +9,7 @@ import './tools-editing';
 import './tools-audio';
 import './tools-ai';
 import './tools-project';
+import './tools-transcript';
 
 export { manifest, runTool, allTools } from './registry';
 export { activity } from './activity';
