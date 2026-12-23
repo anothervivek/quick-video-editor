@@ -3,8 +3,8 @@
 
 import { editor, rootProject } from '../editor';
 import { aspectOf, projectDuration } from '../project';
-import { OutputOptions, VideoFormat, exportRange, outputLayout } from '../exporter';
-import { cancelExport, enqueueExport, queue, QueueItem } from '../exportQueue';
+import { ALPHA_FORMATS, OutputOptions, VideoFormat, exportRange, outputLayout } from '../exporter';
+import { cancelExport, enqueueExport, enqueueStems, queue, QueueItem } from '../exportQueue';
 import { chaptersFrom, chaptersText } from '../chapters';
 import { PRESETS, presetFps, presetSize } from '../../components/export/presets';
 import { listProjects, newProject, openProject, saveProjectAs, files } from '../../components/topbar/projectFiles';
@@ -83,7 +83,8 @@ defineTools([
     input: obj({
       preset: str('Export preset id from list_export_presets (tiktok, reels, shorts, yt1080, yt4k, ig45, ig11, x). Leave out for a custom export.'),
       name: str('File name without extension (default: the project name)'),
-      format: str('Custom: h264 (MP4, default), hevc, prores (MOV), gif; or mp3 / wav for sound only', ['h264', 'hevc', 'prores', 'gif', 'mp3', 'wav']),
+      format: str('Custom: h264 (MP4, default), hevc, prores (MOV), gif; with transparency when the canvas background is transparent: prores4444 (MOV), webm (VP9), png (a folder of numbered PNG frames + audio.wav); or mp3 / wav for sound only', ['h264', 'hevc', 'prores', 'prores4444', 'webm', 'png', 'gif', 'mp3', 'wav']),
+      stems: bool('With format mp3 or wav: one audio file per track that has sound (dialogue, music, effects...) instead of one mix'),
       resolution: num('Custom: short side in px (default: the canvas size)', { min: 144, max: 4320 }),
       fps: num('Custom: frame rate (default: the project\'s)', { min: 1, max: 120 }),
       quality: str('Custom: bitrate', ['low', 'recommended', 'high']),
@@ -103,6 +104,13 @@ defineTools([
       const name = String(a.name ?? p.name ?? 'Quick Video Editor export');
       let opts: OutputOptions;
       let detail: string;
+      if (a.stems) {
+        if (a.format !== 'mp3' && a.format !== 'wav') fail('stems needs format mp3 or wav');
+        const names = await enqueueStems({ name, format: a.format, range });
+        if (!names.length) fail('No track has sound');
+        const ids = queue.get().items.slice(-names.length).map((x) => x.id);
+        return reply(`Queued ${names.length} stem${names.length > 1 ? 's' : ''}: ${names.join(', ')}. Poll get_export_status with each job_id.`, { job_ids: ids, tracks: names });
+      }
       if (a.format === 'mp3' || a.format === 'wav') {
         opts = { name, format: a.format, resolution: 'source', quality: 'high', mute: false, range };
         detail = `Audio · ${a.format.toUpperCase()}`;
@@ -124,9 +132,10 @@ defineTools([
       const withChapters = a.chapters !== false && opts.format !== 'gif' && !(opts.format === 'mp3' || opts.format === 'wav') && p.markers.some((m) => m.note && m.t >= span.from && m.t < span.to);
       const id = enqueueExport(opts, detail, { chapters: withChapters ? chaptersText(chapters, span.dur) : undefined });
       const L = opts.format === 'mp3' || opts.format === 'wav' ? null : outputLayout(p.canvas, opts);
+      const alphaNote = ALPHA_FORMATS.has(opts.format) && p.canvas.bgMode !== 'transparent' ? ' The canvas background is not transparent, so the frames are opaque (set_canvas background_mode "transparent" for an alpha channel).' : '';
       const note = L?.letterbox ? ` Note: the canvas is ${aspectOf(p.canvas) ?? `${p.canvas.w}×${p.canvas.h}`}, so the video is letterboxed inside ${L.W}×${L.H}.` : '';
       if (a.wait_seconds) return waitExport(id, a.wait_seconds, ctx);
-      return reply(`Export queued (${detail}, ${r3(span.dur)} s).${note} Poll get_export_status with job_id "${id}".`, { job_id: id, detail });
+      return reply(`Export queued (${detail}, ${r3(span.dur)} s).${note}${alphaNote} Poll get_export_status with job_id "${id}".`, { job_id: id, detail });
     },
   },
   {

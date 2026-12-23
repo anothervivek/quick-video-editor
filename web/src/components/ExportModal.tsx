@@ -7,8 +7,8 @@ import { api } from '../lib/api';
 import { bakeGrade } from '../lib/grade';
 import { ImageLayout, lutToCube, lutToImage } from '../lib/lut';
 import { aspectOf, canvasFor, clipEnd, projectDuration } from '../lib/project';
-import { OutputOptions, VideoFormat, exportRange, outputLayout } from '../lib/exporter';
-import { enqueueExport, useQueue } from '../lib/exportQueue';
+import { ALPHA_FORMATS, OutputOptions, VideoFormat, exportRange, outputLayout } from '../lib/exporter';
+import { enqueueExport, enqueueStems, useQueue } from '../lib/exportQueue';
 import { chaptersFrom, chaptersProblem, chaptersText } from '../lib/chapters';
 import { pendingStab } from '../lib/stabilize';
 import { pendingReverse } from '../lib/reverse';
@@ -217,6 +217,14 @@ export function ExportModal() {
               <button className="btn" onClick={() => queueAudio(false)} disabled={!hasAudio || rangeBad}>Add to queue</button>
               <button className="btn primary lg" onClick={() => queueAudio(true)} disabled={!hasAudio || rangeBad}>{hasAudio ? 'Export audio' : 'No audio in this edit'}</button>
             </div>
+            <div className="xp-line" data-testid="stems">
+              <span className="dim small">Stems: one file per track (dialogue, music, effects…) to mix in another app</span>
+              <button className="btn sm" disabled={!hasAudio || rangeBad} onClick={async () => {
+                const names = await enqueueStems({ name, format: audioFormat, range });
+                toast(names.length ? `Added ${names.length} stem${names.length > 1 ? 's' : ''} to the export queue: ${names.join(', ')}` : 'No track has sound');
+                if (names.length) setAdded((n) => n + names.length);
+              }}>Export stems</button>
+            </div>
           </>
         )}
 
@@ -252,6 +260,17 @@ export function ExportModal() {
                 <div className="field"><span>Format</span>
                   <Segmented value={format} onChange={setFormat} options={[{ value: 'h264', label: 'MP4 · H.264' }, { value: 'hevc', label: 'MP4 · HEVC' }, { value: 'prores', label: 'MOV · ProRes' }, { value: 'gif', label: 'GIF' }]} />
                 </div>
+                <div className="field"><span>Transparent / pro</span>
+                  <Segmented value={format} onChange={setFormat} options={[{ value: 'prores4444', label: 'MOV · ProRes 4444' }, { value: 'webm', label: 'WebM · VP9' }, { value: 'png', label: 'PNG frames' }]} />
+                </div>
+                {ALPHA_FORMATS.has(format) && (
+                  <p className="hint inline" data-testid="alpha-hint">
+                    {project.canvas.bgMode === 'transparent'
+                      ? 'Transparent background: kept as an alpha channel, so the video can go over other footage.'
+                      : 'Keeps transparency when the canvas background is None (Project settings → Canvas background).'}
+                    {format === 'png' ? ' Saved as a folder of numbered frames, with the sound as audio.wav.' : ''}
+                  </p>
+                )}
                 <div className="field"><span>Resolution</span>
                   <Segmented value={resolution} onChange={setResolution} options={format === 'gif'
                     ? [{ value: 720, label: '720p' }, { value: 480, label: '480p' }, { value: 360, label: '360p' }]
@@ -260,7 +279,7 @@ export function ExportModal() {
                 <div className="field"><span>Frame rate</span>
                   <Segmented value={fps} onChange={setFps} options={[{ value: 0, label: `Project (${project.canvas.fps})` }, ...[24, 25, 30, 50, 60].filter((f) => f !== project.canvas.fps && (format !== 'gif' || f <= 30)).map((f) => ({ value: f, label: String(f) }))]} />
                 </div>
-                {format !== 'gif' && format !== 'prores' && (
+                {(format === 'h264' || format === 'hevc' || format === 'webm') && (
                   <div className="field"><span>Bit rate</span>
                     <Segmented value={bitrate} onChange={setBitrate} options={[{ value: 'low', label: 'Smaller file' }, { value: 'recommended', label: 'Recommended' }, { value: 'high', label: 'Best quality' }]} />
                   </div>
@@ -293,7 +312,7 @@ export function ExportModal() {
 
             <p className="summary">
               {layout.W}×{layout.H}{layout.letterbox ? ` (picture ${layout.iw}×${layout.ih})` : ''} · {fmtTime(span.dur, project.canvas.fps)} · {outFps} fps · {FORMAT_LABEL[opts.format as VideoFormat]}
-              {opts.format !== 'gif' && opts.format !== 'prores' ? ` · ${BITRATE_LABEL[(opts.bitrate ?? 'recommended') as Bitrate]}` : ''}
+              {opts.format === 'h264' || opts.format === 'hevc' || opts.format === 'webm' ? ` · ${BITRATE_LABEL[(opts.bitrate ?? 'recommended') as Bitrate]}` : ''}
               {project.clips.some((c) => media.find((m) => m.name === c.media)?.hdr) ? ' · HDR sources exported as SDR' : ''}
             </p>
             {waiting.length > 0 && (

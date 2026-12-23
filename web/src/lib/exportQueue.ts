@@ -5,7 +5,7 @@
 import { api } from './api';
 import { toast } from './editor';
 import { createStore, useStore } from './store';
-import { ExportRun, ExportSnapshot, OutputOptions, runExport, snapshotEdit } from './exporter';
+import { AudioFormat, ExportRun, ExportSnapshot, OutputOptions, audioClips, runExport, snapshotEdit } from './exporter';
 
 export type QueueStatus = 'queued' | 'running' | 'done' | 'error' | 'canceled';
 
@@ -37,14 +37,34 @@ function patch(id: string, p: Partial<QueueItem>) {
 }
 
 /** Add an export to the queue (the edit is captured now). Returns its id. */
-export function enqueueExport(opts: OutputOptions, detail: string, extra: { chapters?: string } = {}): string {
+export function enqueueExport(opts: OutputOptions, detail: string, extra: { chapters?: string; snap?: ExportSnapshot } = {}): string {
   const id = Math.random().toString(36).slice(2, 10);
   const item: QueueItem = {
-    id, name: opts.name, detail, opts, snap: snapshotEdit(), status: 'queued', progress: 0, label: 'Waiting', queuedAt: Date.now(), ...extra,
+    id, name: opts.name, detail, opts, snap: extra.snap ?? snapshotEdit(), status: 'queued', progress: 0, label: 'Waiting', queuedAt: Date.now(),
+    ...(extra.chapters ? { chapters: extra.chapters } : {}),
   };
   queue.set((s) => ({ items: [...s.items, item] }));
   pump();
   return id;
+}
+
+/**
+ * Audio stems: one audio file per track that has sound ("Name - Dialogue.wav",
+ * "Name - Music.wav" ...), each with that track's clips only, for mixing elsewhere.
+ * Returns the track names queued.
+ */
+export async function enqueueStems(o: { name: string; format: AudioFormat; range?: { from: number; to: number } }): Promise<string[]> {
+  const snap = snapshotEdit();
+  const queued: string[] = [];
+  for (const t of snap.project.tracks) {
+    if (t.type === 'text') continue;
+    const part: ExportSnapshot = { ...snap, project: { ...snap.project, clips: snap.project.clips.filter((c) => c.track === t.id) } };
+    if (!(await audioClips(part, o.range)).length) continue;
+    const name = `${o.name} - ${t.name}`;
+    enqueueExport({ name, format: o.format, resolution: 'source', quality: 'high', mute: false, range: o.range }, `Stem · ${t.name} · ${o.format.toUpperCase()}`, { snap: part });
+    queued.push(t.name);
+  }
+  return queued;
 }
 
 async function pump() {

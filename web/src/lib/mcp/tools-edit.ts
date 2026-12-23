@@ -518,7 +518,7 @@ defineTools([
       height: int('Exact height', { min: 16, max: 8192 }),
       fps: num('Frame rate', { min: 1, max: 120 }),
       background: str('Background color #rrggbb (shows behind letterboxed clips)'),
-      background_mode: str('color, blur (a blurred copy of the picture fills the bars) or image', ['color', 'blur', 'image']),
+      background_mode: str('color, blur (a blurred copy of the picture fills the bars), image, or transparent (nothing: kept as alpha by prores4444 / webm / png exports)', ['color', 'blur', 'image', 'transparent']),
       background_blur: num('0..100 for blur mode', { min: 0, max: 100 }),
     }),
     description: 'Change the project canvas: aspect (9:16 for TikTok/Reels/Shorts, 16:9 YouTube, 1:1, 4:5...), resolution, frame rate and what fills the empty area. Clips keep their framing: a 16:9 video on a 9:16 canvas shows small with bars. Follow with auto_reframe (keeps the subject in frame) or set_clip_properties fit "cover", or background_mode "blur". Set the canvas before adding text and templates: overlays keep their x/y fractions, so ones placed for another shape can end up off-frame.',
