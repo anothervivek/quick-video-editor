@@ -9,9 +9,10 @@ import { proxyUrlFor } from '../../lib/proxy';
 import { registerActions } from '../../lib/keymap';
 import { Clip, MulticamGroup, clipDur } from '../../lib/project';
 import {
-  angleLabel, angles, createMulticam, groupTimeAt, liveMulticams, multicamCuts, multicamStore, renameAngle, segmentAt, setMulticamAudio,
+  angleLabel, angles, createMulticam, groupTimeAt, liveMulticams, multicamCuts, multicamStore, renameAngle, segmentAt, setMulticamAudio, setPieceAngle,
   switchAngle, syncByAudio, syncable,
 } from '../../lib/multicam/multicam';
+import { WideToggle } from '../transcript/WideToggle';
 import './MulticamPanel.css';
 
 // Keys 1-9 cut to a camera wherever the playhead is over a multicam (the panel need not be open).
@@ -63,7 +64,7 @@ export function MulticamPanel() {
 
   return (
     <>
-      <PanelHead title="Multicam" />
+      <PanelHead title="Multicam"><WideToggle /></PanelHead>
       <div className="panel-body mc-panel">
         {group && <Monitor group={group} groups={groups} onGroup={setGroupId} />}
 
@@ -156,13 +157,13 @@ function Monitor({ group, groups, onGroup }: { group: MulticamGroup; groups: Mul
       cams.forEach((src, k) => {
         const v = vids.current[k];
         if (!v || !here || v.readyState < 1) { if (v && !v.paused) v.pause(); return; }
-        const target = at!.g - group.sources[src].zero;
+        const target = at!.g - group.sources[src].zero + 0.01; // a third of a frame in, so seeks land inside the frame
         const inRange = target >= 0 && target <= (v.duration || Infinity);
         v.style.opacity = inRange ? '1' : '0.15';
         if (!inRange) { if (!v.paused) v.pause(); return; }
         if (s.playing) {
           if (v.paused) { v.currentTime = target; v.play().catch(() => {}); }
-          else if (Math.abs(v.currentTime - target) > 0.2) v.currentTime = target;
+          else if (Math.abs(v.currentTime - target) > 0.12) v.currentTime = target;
         } else {
           if (!v.paused) v.pause();
           if (!v.seeking && Math.abs(v.currentTime - target) > 0.03) v.currentTime = target;
@@ -175,6 +176,9 @@ function Monitor({ group, groups, onGroup }: { group: MulticamGroup; groups: Mul
 
   const pick = (src: number) => {
     const s = editor.get();
+    // Paused with one multicam part selected: that part changes angle.
+    const sel = s.selection.length === 1 ? s.project.clips.find((c) => c.id === s.selection[0] && c.mc?.group === group.id && c.kind === 'video') : undefined;
+    if (!s.playing && sel) { const err = setPieceAngle(sel.id, src); if (err) toast(err); return; }
     if (!groupTimeAt(s.project, s.time)) {
       // Jump onto the multicam first.
       const first = cuts[0];
@@ -226,7 +230,7 @@ function Monitor({ group, groups, onGroup }: { group: MulticamGroup; groups: Mul
         </label>
         {piece && <span className="mc-piece">This part: <b>{angleLabel(group, piece.mc!.source)}</b> · {clipDur(piece).toFixed(1)} s</span>}
       </div>
-      <p className="hint inline">Play and press <kbd>1</kbd>–<kbd>{Math.min(9, cams.length)}</kbd> (or click an angle) to cut live. Paused, a click changes the angle of the part under the playhead.</p>
+      <p className="hint inline">Play and press <kbd>1</kbd>–<kbd>{Math.min(9, cams.length)}</kbd> (or click an angle) to cut live. Paused, a click changes the angle of the selected part (or the part under the playhead).</p>
     </div>
   );
 }

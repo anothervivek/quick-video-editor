@@ -1,6 +1,6 @@
 import { Fragment, KeyboardEvent as ReactKeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ChevronDown, ChevronUp, Download, Eraser, FileText, Maximize2, Minimize2, Pause, RotateCcw, Scissors, Search, Sparkles, UserRound, X,
+  ChevronDown, ChevronUp, Download, Eraser, FileText, Pause, RotateCcw, Scissors, Search, Sparkles, UserRound, X,
 } from 'lucide-react';
 import { PanelHead } from '../library/PanelHead';
 import { editor, toast, useEditor } from '../../lib/editor';
@@ -11,9 +11,9 @@ import {
   renameSpeaker, restoreWords, searchTranscript, seekToWord, setSpeaker, shortClock, shortenPauses, speakerName, speechTracks, transcribeEdit,
   loadCachedTranscripts, transcriptMedia, transcriptStore, transcriptTrack, wordAt,
 } from '../../lib/transcript/transcript';
+import { WideToggle } from './WideToggle';
 import './TranscriptPanel.css';
 
-const WIDE = 600;
 const COLLAPSE = 14; // cut runs longer than this fold into a chip
 const PAUSE_OPTIONS = [0.3, 0.5, 0.75, 1, 1.5];
 
@@ -26,7 +26,6 @@ export function TranscriptPanel() {
   const error = useStore(transcriptStore, (s) => s.error);
   const chosenTrack = useStore(transcriptStore, (s) => s.track);
   const language = useStore(transcriptStore, (s) => s.language);
-  const leftW = useEditor((s) => s.leftW);
 
   const track = useMemo(() => transcriptTrack(project), [project, chosenTrack, media]);
   const tracks = useMemo(() => speechTracks(project), [project, media]);
@@ -44,7 +43,6 @@ export function TranscriptPanel() {
   const body = useRef<HTMLDivElement>(null);
   const spans = useRef(new Map<number, HTMLSpanElement>());
   const drag = useRef<{ start: number; moved: boolean } | null>(null);
-  const narrowW = useRef(leftW < WIDE ? leftW : 320);
 
   // Files transcribed before load instantly from the cache; once the edit has a transcript,
   // media added later is transcribed automatically so it stays complete.
@@ -175,10 +173,6 @@ export function TranscriptPanel() {
     }
   };
 
-  const toggleWide = () => {
-    if (leftW >= WIDE) editor.set({ leftW: Math.min(narrowW.current, WIDE - 1) });
-    else { narrowW.current = leftW; editor.set({ leftW: Math.max(WIDE, Math.round(window.innerWidth * 0.42)) }); }
-  };
 
   const openSpeakerMenu = (e: React.MouseEvent, indices: number[]) => {
     e.preventDefault();
@@ -194,7 +188,7 @@ export function TranscriptPanel() {
   return (
     <>
       <PanelHead title="Transcript">
-        <button className="icon-btn" title={leftW >= WIDE ? 'Narrow panel' : 'Wide panel for reading'} onClick={toggleWide}>{leftW >= WIDE ? <Minimize2 size={15} /> : <Maximize2 size={15} />}</button>
+        <WideToggle />
         <ExportMenu disabled={!keptCount} />
       </PanelHead>
       <div className="tx-panel">

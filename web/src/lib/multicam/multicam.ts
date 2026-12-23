@@ -142,8 +142,10 @@ export function createMulticam(ids: string[] = editor.get().selection, audioClip
   if (audioClip?.kind === 'audio') { sources.push({ media: audioClip.media!, zero: audioClip.start - audioClip.in, label: audioLabel(audioClip.media!), kind: 'audio' }); audio = sources.length - 1; }
   else if (audioClip) audio = videos.indexOf(audioClip);
   const vStart = Math.min(...videos.map((c) => c.start)), vEnd = Math.max(...videos.map(clipEnd));
-  const G0 = audioClip ? Math.max(vStart, audioClip.start) : vStart;
-  const G1 = audioClip ? Math.min(vEnd, clipEnd(audioClip)) : vEnd;
+  // On whole frames, so cuts land between two frames.
+  const f = fps();
+  const G0 = Math.ceil((audioClip ? Math.max(vStart, audioClip.start) : vStart) * f - 1e-6) / f;
+  const G1 = Math.floor((audioClip ? Math.min(vEnd, clipEnd(audioClip)) : vEnd) * f + 1e-6) / f;
   if (G1 - G0 < 0.5) throw new Error('These clips hardly overlap. Sync them by audio first.');
   const groupId = uid('mc');
   const count = (p0.multicams?.length ?? 0) + 1;
@@ -187,10 +189,16 @@ export function createMulticam(ids: string[] = editor.get().selection, audioClip
       q = { ...q, clips: [...q.clips, snd] };
     }
     made = pieces.map((c) => c.id);
-    return q;
+    // Tracks the sync made for these clips and that are empty now go away.
+    const emptied = new Set(picked.map((c) => c.track));
+    return { ...q, tracks: q.tracks.filter((t) => !emptied.has(t.id) || q.clips.some((c) => c.track === t.id)) };
   });
   select(made);
   return groupId;
+}
+
+function pruneSelection() {
+  editor.set((s) => ({ selection: s.selection.filter((id) => s.project.clips.some((c) => c.id === id)) }));
 }
 
 const audioLabel = (media: string) => 'Mic · ' + media.replace(/\.[^.]+$/, '');
@@ -244,17 +252,51 @@ function joinPieces(p: Project, group: string): Project {
   return { ...p, clips: p.clips.filter((c) => !drop.has(c.id)).map((c) => grow.get(c.id) ?? c) };
 }
 
-/** Show `source` in a piece (the whole piece). Returns an error message or null. */
+/**
+ * Show `source` over timeline [from, to) of a piece (clamped to where that
+ * source has footage): the piece is cut at the range edges and the middle
+ * switches. Returns the new project, or an error message.
+ */
+export function withAngle(p: Project, pieceId: string, source: number, from: number, to: number): Project | string {
+  const piece = p.clips.find((x) => x.id === pieceId);
+  const g = piece && groupOf(p, piece.mc?.group);
+  if (!piece || !g || !piece.mc) return 'Pick a multicam clip';
+  const to_ = g.sources[source];
+  if (!to_) return 'No such camera';
+  if (piece.mc.source === source) return p;
+  const zf = g.sources[piece.mc.source].zero;
+  const dur = mediaInfo(to_.media)?.duration ?? Infinity;
+  // Where the target source has footage, in timeline time along this piece.
+  const tlOf = (gt: number) => piece.start + (gt - zf - piece.in) / (piece.speed || 1);
+  const frame = 1 / fps();
+  let a = Math.max(from, piece.start, tlOf(to_.zero));
+  let b = Math.min(to, clipEnd(piece), tlOf(to_.zero + dur));
+  if (a - piece.start < frame) a = piece.start;
+  if (clipEnd(piece) - b < frame) b = clipEnd(piece);
+  if (b - a < frame) return `${to_.label} has no footage here`;
+  const parts: Clip[] = [];
+  let rest = piece;
+  if (a > piece.start + EPS) { const [l, r] = splitClip(rest, a - rest.start, uid('c')); parts.push(l); rest = { ...r, fadeIn: 0 }; }
+  let tail: Clip | null = null;
+  if (b < clipEnd(piece) - EPS) { const [l, r] = splitClip(rest, b - rest.start, uid('c')); rest = l; tail = { ...r, fadeIn: 0 }; }
+  const moved = onSource(p, rest, source);
+  if (typeof moved === 'string') return moved;
+  parts.push(moved);
+  if (tail) parts.push(tail);
+  return joinPieces({ ...p, clips: [...p.clips.filter((x) => x.id !== piece.id), ...parts] }, g.id);
+}
+
+/** Show `source` in a whole piece (as far as that source has footage). Returns an error message or null. */
 export function setPieceAngle(clipId: string, source: number): string | null {
   const p = editor.get().project;
   const c = p.clips.find((x) => x.id === clipId);
   if (!c?.mc) return 'Pick a multicam clip';
-  const moved = onSource(p, c, source);
-  if (typeof moved === 'string') return moved;
-  if (moved === c) return null;
-  const g = groupOf(p, c.mc.group)!;
-  labelNext(`Show ${angleLabel(g, source)}`);
-  setProject((q) => joinPieces({ ...q, clips: q.clips.map((x) => (x.id === clipId ? moved : x)) }, g.id));
+  const next = withAngle(p, clipId, source, c.start, clipEnd(c));
+  if (typeof next === 'string') return next;
+  if (next === p) return null;
+  labelNext(`Show ${angleLabel(groupOf(p, c.mc.group)!, source)}`);
+  setProject(() => next);
+  pruneSelection();
   return null;
 }
 
@@ -266,19 +308,17 @@ export function setPieceAngle(clipId: string, source: number): string | null {
  */
 export function switchAngle(source: number, opts: { cut?: boolean; at?: number } = {}): string | null {
   const p = editor.get().project;
-  const at = opts.at ?? editor.get().time;
+  const at = Math.round((opts.at ?? editor.get().time) * fps()) / fps(); // cuts land between frames
   const piece = segmentAt(p, at);
   if (!piece) return 'Move the playhead over a multicam clip';
-  const g = groupOf(p, piece.mc!.group)!;
   if (piece.mc!.source === source) return null;
-  const local = at - piece.start;
-  const frame = 1 / fps();
-  if (!opts.cut || local < frame || clipDur(piece) - local < frame) return setPieceAngle(piece.id, source);
-  const [left, right] = splitClip(piece, local, uid('c'));
-  const moved = onSource(p, right, source);
-  if (typeof moved === 'string') return moved;
+  if (!opts.cut) return setPieceAngle(piece.id, source);
+  const g = groupOf(p, piece.mc!.group)!;
+  const next = withAngle(p, piece.id, source, at, clipEnd(piece));
+  if (typeof next === 'string') return next;
   labelNext(`Cut to ${angleLabel(g, source)}`);
-  setProject((q) => joinPieces({ ...q, clips: [...q.clips.filter((x) => x.id !== piece.id), left, { ...moved, fadeIn: 0 }] }, g.id));
+  setProject(() => next);
+  pruneSelection();
   return null;
 }
 

@@ -44,7 +44,8 @@ export function removeTimeRange(p: Project, t0: number, t1: number): Project {
       // Spans the range: keep both sides (split keeps speed, keyframes and effects right).
       const [left, rest] = splitClip(c, t0 - s, uid('c'));
       const [, right] = splitClip(rest, t1 - t0, rest.id);
-      clips.push({ ...left, fadeOut: 0 }, { ...right, start: t0, transition: null, fadeIn: 0 });
+      if (clipDur(left) >= MIN_PIECE) clips.push({ ...left, fadeOut: 0 });
+      if (clipDur(right) >= MIN_PIECE) clips.push({ ...right, start: t0, transition: null, fadeIn: 0 });
       continue;
     }
     if (s < t0) { // tail inside
@@ -176,5 +177,5 @@ export function restoreSource(p: Project, at: number, aId: string | null, bId: s
     return c.start >= at - 2e-3 ? { ...c, start: c.start + d } : c;
   });
   const markers = p.markers.map((m) => (m.t >= at - 2e-3 ? { ...m, t: m.t + d } : m));
-  return rejoin({ ...p, clips: [...clips, ...added], markers }, new Set([...touched]));
+  return rejoin({ ...p, clips: [...clips, ...added].filter((c) => clipDur(c) >= MIN_PIECE || !touched.has(c.id)), markers }, new Set([...touched]));
 }

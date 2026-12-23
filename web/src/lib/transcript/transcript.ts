@@ -18,6 +18,10 @@ import { isFiller, toPhrases } from '../ai/captions';
 import { mainTrack } from '../timeline-actions';
 import { mergeRanges, removeTimeRanges, restoreSource, timebase } from './ripple';
 
+function pruneSelection() {
+  editor.set((s) => ({ selection: s.selection.filter((id) => s.project.clips.some((c) => c.id === id)) }));
+}
+
 /** Handle kept around a cut so it doesn't clip a syllable (s). */
 export const HANDLE = 0.06;
 
@@ -331,6 +335,7 @@ export function deleteWords(indices: number[], label?: string): number {
     removed = r.removed;
     return r.project;
   });
+  pruneSelection();
   const time = editor.get().time;
   const shift = ranges.filter((r) => r.t1 <= time).reduce((a, r) => a + r.t1 - r.t0, 0);
   if (shift) seek(Math.max(0, time - shift));
@@ -376,6 +381,7 @@ export function restoreWords(indices: number[]): number {
   jobs.sort((a, b) => b.gap.at - a.gap.at);
   labelNext(`Restore ${count} word${count === 1 ? '' : 's'}`);
   setProject((p) => jobs.reduce((acc, j) => restoreSource(acc, j.gap.at, j.gap.a, j.gap.b, j.g0, j.g1), p));
+  pruneSelection();
   return count;
 }
 
@@ -426,6 +432,7 @@ export function shortenPauses(max: number): { count: number; removed: number } {
     removed = r.removed;
     return r.project;
   });
+  pruneSelection();
   return { count: ranges.length, removed };
 }
 
