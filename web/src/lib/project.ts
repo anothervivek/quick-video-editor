@@ -3,6 +3,8 @@
 // positions are normalized to the canvas (0..1, center of the layer).
 // Everything here is pure so the timeline, preview and exporter agree.
 
+import { DEFAULT_PARAMS, type GradeParams } from './grade';
+
 export type TrackType = 'media' | 'text' | 'audio' | 'effect';
 export type ClipKind = 'video' | 'image' | 'text' | 'audio' | 'sticker' | 'effect' | 'compound';
 
@@ -74,6 +76,11 @@ export interface ClipAdjust {
   brightness: number; contrast: number; saturation: number; exposure: number; temperature: number; tint: number;
   highlights: number; shadows: number; vibrance: number; hue: number; sharpen: number; fade: number; vignette: number;
   lut: { id: string | null; intensity: number };
+  // Color tools (round 3). Optional so older files and partial objects still type-check; normalizeProject fills them.
+  whites?: number; blacks?: number;
+  wheels?: GradeParams['wheels'];
+  curves?: GradeParams['curves'];
+  hsl?: GradeParams['hsl'];
 }
 /** One effect in a clip's audio rack (catalog in shared/audiofx.js). */
 export interface AudioFx { id: string; on: boolean; params: Record<string, number> }
@@ -111,6 +118,7 @@ export const DEFAULT_ADJUST: ClipAdjust = {
   brightness: 0, contrast: 0, saturation: 0, exposure: 0, temperature: 0, tint: 0,
   highlights: 0, shadows: 0, vibrance: 0, hue: 0, sharpen: 0, fade: 0, vignette: 0,
   lut: { id: null, intensity: 100 },
+  whites: 0, blacks: 0, wheels: DEFAULT_PARAMS.wheels, curves: DEFAULT_PARAMS.curves, hsl: DEFAULT_PARAMS.hsl,
 };
 export const DEFAULT_DUCK: AudioDuck = { on: false, amount: 12, attack: 0.4, release: 0.8 };
 export const DEFAULT_CLIP_AUDIO: ClipAudio = {
@@ -185,7 +193,18 @@ export interface Clip {
   disabled?: boolean; // skipped in the preview and the export
   color?: string; // color label id (track-tools.ts CLIP_COLORS)
   nest?: string; // kind 'compound': id of its sequence in project.compounds; in/out are times inside it
+
+  /** Part of a multicam clip (lib/multicam): which group, and which of its sources this piece shows / plays. */
+  mc?: { group: string; source: number };
 }
+
+/** A source of a multicam clip: its media and where its time 0 sits on the group's time (group time = source time + zero). */
+export interface MulticamSource { media: string; zero: number; label: string; kind: 'video' | 'audio' }
+/** A multicam clip: synced sources; video pieces show one angle each, audio pieces play `audio`. */
+export interface MulticamGroup { id: string; name: string; sources: MulticamSource[]; audio: number }
+/** Manual speaker tags of the transcript (lib/transcript): source-time ranges of a media file. */
+export interface SpeakerTag { media: string; t0: number; t1: number; speaker: number }
+export interface TranscriptMeta { speakers: SpeakerTag[]; names: string[] }
 
 /** The nested timeline of a compound clip. */
 export interface Sequence { id: string; name: string; tracks: Track[]; clips: Clip[] }
@@ -233,6 +252,10 @@ export interface Project {
   compounds?: Record<string, Sequence>;
   /** Set on the view of a compound clip opened in the timeline (lib/compound.ts): the id of its sequence. Never saved. */
   nestOf?: string;
+  /** Multicam clips (lib/multicam). */
+  multicams?: MulticamGroup[];
+  /** Transcript speaker tags and names (lib/transcript). */
+  transcript?: TranscriptMeta;
 }
 
 export const DEFAULT_CANVAS: Canvas = { w: 1920, h: 1080, fps: 30, background: '#000000', auto: true, bgMode: 'color', bgBlur: 50, bgImage: null };
@@ -464,6 +487,8 @@ export function normalizeProject(raw: Partial<Project> | undefined): Project {
     ...(raw?.name ? { name: String(raw.name) } : {}), canvas, tracks, clips, markers: raw?.markers ?? [], masterVolume: raw?.masterVolume ?? 0,
     ...(Object.keys(compounds).length ? { compounds } : {}),
     ...(Array.isArray(raw?.offline) && raw!.offline.length ? { offline: raw!.offline } : {}),
+    ...(raw?.multicams?.length ? { multicams: raw.multicams } : {}),
+    ...(raw?.transcript ? { transcript: { speakers: raw.transcript.speakers ?? [], names: raw.transcript.names ?? [] } } : {}),
   };
 }
 
@@ -478,7 +503,10 @@ function normalizeTracks(rawTracks: Track[] | undefined, rawClips: Clip[] | unde
         ...base, ...c,
         text: c.kind === 'text' ? { ...DEFAULT_TEXT, ...c.text } : undefined,
         crop: { ...DEFAULT_CROP, ...c.crop }, mask: { ...DEFAULT_MASK, ...c.mask }, chroma: { ...DEFAULT_CHROMA, ...c.chroma },
-        adjust: { ...DEFAULT_ADJUST, ...c.adjust, lut: { ...DEFAULT_ADJUST.lut, ...c.adjust?.lut } },
+        adjust: {
+          ...DEFAULT_ADJUST, ...c.adjust, lut: { ...DEFAULT_ADJUST.lut, ...c.adjust?.lut },
+          wheels: { ...DEFAULT_PARAMS.wheels, ...c.adjust?.wheels }, curves: { ...DEFAULT_PARAMS.curves, ...c.adjust?.curves }, hsl: { ...DEFAULT_PARAMS.hsl, ...c.adjust?.hsl },
+        },
         audio: { ...DEFAULT_CLIP_AUDIO, ...c.audio, duck: { ...DEFAULT_DUCK, ...c.audio?.duck }, fx: c.audio?.fx ?? [] }, kf: c.kf ?? {}, anim: c.anim ?? {}, effects: c.effects ?? [],
       };
     });

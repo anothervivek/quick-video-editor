@@ -4,13 +4,16 @@ import { updateClip } from '../../lib/actions';
 import { Clip, ClipAdjust, DEFAULT_ADJUST } from '../../lib/project';
 import { Section, Slider } from '../Controls';
 import { KfSlider, KeyframeStrip } from './keyframes';
+import { CurvesSection, HslSection, WheelsSection } from '../color/GradeControls';
+import { OneClickColor } from '../color/OneClickColor';
+import { PanelScopes } from '../color/ScopesPanel';
 
-type Num = Exclude<keyof ClipAdjust, 'lut'>;
-const isDefault = (a: ClipAdjust) => JSON.stringify(a) === JSON.stringify(DEFAULT_ADJUST);
+type Num = 'brightness' | 'contrast' | 'saturation' | 'exposure' | 'temperature' | 'tint' | 'highlights' | 'shadows' | 'vibrance' | 'hue' | 'sharpen' | 'fade' | 'vignette' | 'whites' | 'blacks';
+const isDefault = (a: ClipAdjust) => JSON.stringify({ ...DEFAULT_ADJUST, ...a }) === JSON.stringify(DEFAULT_ADJUST);
 const kfPath = (k: Num) => `adjust.${k}`;
-const groupDirty = (c: Clip, a: ClipAdjust, keys: Num[]) => keys.some((k) => a[k] !== DEFAULT_ADJUST[k] || !!c.kf?.[kfPath(k)]?.length);
+const groupDirty = (c: Clip, a: ClipAdjust, keys: Num[]) => keys.some((k) => (a[k] ?? 0) !== DEFAULT_ADJUST[k] || !!c.kf?.[kfPath(k)]?.length);
 
-const LIGHT: Num[] = ['exposure', 'brightness', 'contrast', 'highlights', 'shadows'];
+const LIGHT: Num[] = ['exposure', 'brightness', 'contrast', 'highlights', 'shadows', 'whites', 'blacks'];
 const COLOR: Num[] = ['temperature', 'tint', 'hue', 'saturation', 'vibrance'];
 const FINISH: Num[] = ['fade', 'vignette'];
 
@@ -29,7 +32,7 @@ export function ScopeSwitch({ scope }: { scope: 'clip' | 'edit' }) {
 }
 
 export function AdjustTab({ clip }: { clip: Clip }) {
-  const a = clip.adjust ?? DEFAULT_ADJUST;
+  const a = { ...DEFAULT_ADJUST, ...clip.adjust };
   const set = (patch: Partial<ClipAdjust>) => updateClip(clip.id, { adjust: { ...a, ...patch } }, `adjust:${clip.id}`);
   // Resetting a group also drops its keyframes.
   const reset = (keys: Num[]) => {
@@ -50,7 +53,9 @@ export function AdjustTab({ clip }: { clip: Clip }) {
 
   return (
     <>
+      <PanelScopes />
       <ScopeSwitch scope="clip" />
+      <OneClickColor ids={[clip.id]} />
       <ClipFilter clip={clip} />
       <Section id="adj-light" title="Light" dirty={groupDirty(clip, a, LIGHT)} onReset={() => reset(LIGHT)}>
         {s('exposure', 'Exposure', { format: (v) => (v / 50).toFixed(2) + ' EV', display: [(v) => v / 50, (n) => n * 50] })}
@@ -58,6 +63,8 @@ export function AdjustTab({ clip }: { clip: Clip }) {
         {s('contrast', 'Contrast')}
         {s('highlights', 'Highlights')}
         {s('shadows', 'Shadows')}
+        {s('whites', 'Whites')}
+        {s('blacks', 'Blacks')}
       </Section>
       <Section id="adj-color" title="Color" dirty={groupDirty(clip, a, COLOR)} onReset={() => reset(COLOR)}>
         {s('temperature', 'Temperature')}
@@ -70,6 +77,9 @@ export function AdjustTab({ clip }: { clip: Clip }) {
         {s('fade', 'Fade', { min: 0 })}
         {s('vignette', 'Vignette', { min: 0 })}
       </Section>
+      <CurvesSection id="adj-curves" value={a.curves} onChange={(curves) => set({ curves })} />
+      <WheelsSection id="adj-wheels" value={a.wheels} onChange={(wheels) => set({ wheels })} />
+      <HslSection id="adj-hsl" value={a.hsl} onChange={(hsl) => set({ hsl })} />
       <KeyframeStrip clip={clip} paths={[...LIGHT, ...COLOR, ...FINISH].map(kfPath)} title="Adjustment keyframes" />
       <div className="row adj-actions">
         <button className="btn sm grow" onClick={applyAll} disabled={!others} title="Give every video and photo clip these adjustments"><CopyCheck size={13} /> Apply to all clips</button>

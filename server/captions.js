@@ -111,7 +111,7 @@ export function startCaptions(body = {}) {
   if (!/^[a-z]{2,3}$|^auto$/.test(language)) throw fail(400, 'Unknown language');
   const task = body.task === 'translate' ? 'translate' : 'transcribe';
   const stat = fs.statSync(file);
-  const key = [WHISPER.id, name, stat.size, Math.round(stat.mtimeMs), t0.toFixed(3), t1.toFixed(3), language, ...(task === 'translate' ? ['translate'] : [])].join('|');
+  const key = [WHISPER.id, ...(task === 'translate' ? [] : ['snap1']), name, stat.size, Math.round(stat.mtimeMs), t0.toFixed(3), t1.toFixed(3), language, ...(task === 'translate' ? ['translate'] : [])].join('|');
 
   // Same request still running? Share it.
   for (const j of jobs.values()) if (j._key === key && (j.state === 'queued' || j.state === 'running' || j.state === 'download')) return publicJob(j);
@@ -123,6 +123,8 @@ export function startCaptions(body = {}) {
     jobs.set(id, job);
     return publicJob(job);
   } catch { /* not cached */ }
+  // Only asking whether a transcript is on disk (the transcript panel opening): don't start one.
+  if (body.cachedOnly) return { id: null, media: name, state: 'none', progress: 0, segments: [] };
 
   ensureModelsDir();
   const job = {

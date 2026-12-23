@@ -75,6 +75,11 @@ export const ACTIONS: ActionDef[] = [
   { id: 'compare', label: 'Before / after split view', group: 'View', keys: ['C'] },
   { id: 'bypass', label: 'Show the original (hold)', group: 'View', keys: ['\\'], hold: true },
   { id: 'grid', label: 'Grid on / off', group: 'View', keys: ['G'] },
+  { id: 'scopes', label: 'Video scopes on / off', group: 'View', keys: ['Mod+Alt+S'] },
+  { id: 'falseColor', label: 'False color exposure check', group: 'View', keys: ['Mod+Alt+F'] },
+  { id: 'autoColor', label: 'Auto color for the selected clips', group: 'Editing', keys: ['Mod+Alt+A'] },
+  { id: 'copyColor', label: 'Copy color', group: 'Editing', keys: ['Mod+Alt+C'] },
+  { id: 'pasteColor', label: 'Paste color', group: 'Editing', keys: ['Mod+Alt+V'] },
 
   { id: 'export', label: 'Export', group: 'File', keys: ['Mod+E'] },
   { id: 'saveFrame', label: 'Save the frame as PNG', group: 'File', keys: ['Mod+Shift+E'] },
@@ -84,6 +89,15 @@ export const ACTIONS: ActionDef[] = [
   { id: 'import', label: 'Import media', group: 'File', keys: ['Mod+I'] },
   { id: 'settings', label: 'Settings', group: 'File', keys: ['Mod+,'] },
   { id: 'help', label: 'Keyboard shortcuts', group: 'File', keys: ['?'] },
+  { id: 'camera1', label: 'Multicam: cut to camera 1', group: 'Editing', keys: ['1'] },
+  { id: 'camera2', label: 'Multicam: cut to camera 2', group: 'Editing', keys: ['2'] },
+  { id: 'camera3', label: 'Multicam: cut to camera 3', group: 'Editing', keys: ['3'] },
+  { id: 'camera4', label: 'Multicam: cut to camera 4', group: 'Editing', keys: ['4'] },
+  { id: 'camera5', label: 'Multicam: cut to camera 5', group: 'Editing', keys: ['5'] },
+  { id: 'camera6', label: 'Multicam: cut to camera 6', group: 'Editing', keys: ['6'] },
+  { id: 'camera7', label: 'Multicam: cut to camera 7', group: 'Editing', keys: ['7'] },
+  { id: 'camera8', label: 'Multicam: cut to camera 8', group: 'Editing', keys: ['8'] },
+  { id: 'camera9', label: 'Multicam: cut to camera 9', group: 'Editing', keys: ['9'] },
   { id: 'palette', label: 'Command palette', group: 'File', keys: ['Mod+K'] },
 ];
 

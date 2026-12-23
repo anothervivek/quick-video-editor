@@ -7,10 +7,10 @@ import { DEFAULT_PARAMS, GradeParams, normalizeParams } from './grade';
 import { Lut3D, decodeImage, lutFromImage, parseCube, sampleLut } from './lut';
 import { EMPTY_PROJECT, Project, newClip, newTrack, normalizeProject, sortOffline } from './project';
 
-export type LeftTab = 'media' | 'audio' | 'text' | 'stickers' | 'effects' | 'transitions' | 'captions' | 'filters';
+export type LeftTab = 'media' | 'audio' | 'text' | 'stickers' | 'effects' | 'transitions' | 'captions' | 'transcript' | 'multicam' | 'filters';
 /** 'clip' shows the selected clip, or the project settings when nothing is selected. */
 export type RightTab = 'clip' | 'color';
-export type ColorSection = 'basic' | 'curves' | 'wheels' | 'effects';
+export type ColorSection = 'basic' | 'curves' | 'wheels' | 'hsl' | 'effects';
 
 export interface LutInfo { layout?: string; error?: string; thumb?: string }
 
