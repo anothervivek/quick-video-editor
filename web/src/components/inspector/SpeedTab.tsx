@@ -3,6 +3,7 @@ import { useEditor } from '../../lib/editor';
 import { updateClip } from '../../lib/actions';
 import { sourceTimeAt } from '../../lib/anim';
 import { revOf } from '../../lib/reverse';
+import { SmoothSlowMoSection } from './SmoothSlowMo';
 import { Clip, SpeedPoint, avgSpeed, clipDur } from '../../lib/project';
 import { Section, Segmented, Slider, Switch } from '../Controls';
 import { retime } from './retime';
@@ -78,6 +79,8 @@ export function SpeedTab({ clip, hasAudio }: { clip: Clip; hasAudio: boolean }) 
       ) : (
         <CurveSection clip={clip} apply={apply} />
       )}
+
+      <SmoothSlowMoSection clip={clip} />
 
       <Section id="speed-options" title="Options">
         <label className="switch-row" title="Shift the clips after this one when its length changes">

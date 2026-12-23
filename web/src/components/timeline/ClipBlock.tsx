@@ -8,6 +8,7 @@ import { keyframeTimes, sourceTimeAt } from '../../lib/anim';
 import { loadSticker, stickerById, stickerCanvas } from '../../lib/stickers';
 import { effectName } from '../../lib/timeline-actions';
 import { stabOf } from '../../lib/stabilize';
+import { SmoothBadge } from '../inspector/SmoothSlowMo';
 import { fmtTime } from '../Controls';
 import { Stabilize } from '../Icons';
 import { Waveform } from './Waveform';
@@ -82,7 +83,7 @@ export const ClipBlock = memo(function ClipBlock({ clip, pps, selected, focus, i
         {clip.kind === 'effect' && <Sparkles size={11} strokeWidth={2} />}
         {label}
       </span>
-      {!narrow && (speedBadge || clip.reverse || clip.freeze || st || audioOf(clip).mute || audioOf(clip).fx.length > 0) && (
+      {!narrow && (speedBadge || clip.reverse || clip.freeze || st || (clip.smooth && clip.smooth !== 'off') || audioOf(clip).mute || audioOf(clip).fx.length > 0) && (
         <span className="tlx-badges">
           {audioOf(clip).mute && <span className="tlx-badge" title="Clip muted"><VolumeX size={10} strokeWidth={2.2} /></span>}
           {audioOf(clip).fx.some((e) => e.on) && <span className="tlx-badge ax-fx-badge" title={'Audio effects: ' + audioOf(clip).fx.filter((e) => e.on).map((e) => fxDef(e.id)?.name ?? e.id).join(', ')}><AudioLines size={10} strokeWidth={2.2} /></span>}
@@ -95,6 +96,7 @@ export const ClipBlock = memo(function ClipBlock({ clip, pps, selected, focus, i
               {rev?.state === 'running' && <span className="num">{Math.round(rev.progress * 100)}%</span>}
             </span>
           )}
+          <SmoothBadge clip={clip} />
           {st && (
             <span className={'tlx-badge' + (st.state === 'error' ? ' bad' : '')} title={st.state === 'done' ? 'Stabilized' : st.state === 'error' ? 'Stabilization failed' : 'Stabilizing…'}>
               <Stabilize width={10} height={10} />

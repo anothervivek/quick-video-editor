@@ -8,6 +8,7 @@ import { KfSlider, KeyframeStrip, setValuesNow, valueAt, localTime } from './key
 import { StabilizeSection } from './Stabilize';
 import { BackgroundSection } from './Background';
 import { startCrop } from '../viewer/CropOverlay';
+import { ReframeSection, TrackSection } from './VisionSections';
 
 const pct = (v: number) => `${v.toFixed(1)}%`;
 const toPct: [(v: number) => number, (n: number) => number] = [(v) => Math.round(v * 1000) / 10, (n) => n / 100];
@@ -150,6 +151,8 @@ export function BasicTab({ clip }: { clip: Clip }) {
       <KeyframeStrip clip={clip} paths={TRANSFORM_PATHS} />
       <TransformSection clip={clip} />
       <BlendSection clip={clip} />
+      {media && <ReframeSection clip={clip} />}
+      <TrackSection clip={clip} />
       {media && <CropSection clip={clip} />}
       {clip.kind === 'video' && <StabilizeSection clip={clip} />}
       {media && <BackgroundSection id="clip-canvas-bg" defaultOpen={false} />}

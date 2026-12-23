@@ -8,6 +8,7 @@ import { Plus } from './Icons';
 import { LayerHandles } from './viewer/LayerHandles';
 import { CropBar, CropOverlay, useCropMode } from './viewer/CropOverlay';
 import { GuideOverlay } from './viewer/Overlays';
+import { VisionOverlay } from './viewer/VisionOverlay';
 import { Transport } from './viewer/Transport';
 import { useViewerKeys } from './viewer/keys';
 import { useView, view } from './viewer/viewState';
@@ -175,6 +176,7 @@ export function Viewer() {
           <canvas ref={canvasRef} />
           <GuideOverlay />
           {cropping ? <CropOverlay scale={scale} /> : <LayerHandles scale={scale} />}
+          {!cropping && <VisionOverlay scale={scale} />}
           {split !== null && !cropping && (
             <>
               <div className="split-line" style={{ left: `${split * 100}%` }} onPointerDown={dragSplit}><span /></div>

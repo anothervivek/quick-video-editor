@@ -4,6 +4,7 @@ import { editor, updateProject } from '../../lib/editor';
 import { updateClip } from '../../lib/actions';
 import { Chroma, Clip, DEFAULT_CHROMA } from '../../lib/project';
 import { Section, Slider, Switch, ColorField } from '../Controls';
+import { ObjectCutoutSection } from './VisionSections';
 
 const hex = (r: number, g: number, b: number) => '#' + [r, g, b].map((v) => Math.round(v).toString(16).padStart(2, '0')).join('');
 
@@ -104,6 +105,7 @@ export function CutoutTab({ clip }: { clip: Clip }) {
           <p className="hint">Finds the people in the shot and hides everything behind them. Runs with on-device AI, so your video never leaves this Mac. Works best on people.</p>
         </div>
       </Section>
+      <ObjectCutoutSection clip={clip} />
       {drop.hover && (
         <div className="eyedropper-loupe" style={{ left: drop.hover.x + 14, top: drop.hover.y + 14 }}>
           <i style={{ background: drop.hover.color }} />

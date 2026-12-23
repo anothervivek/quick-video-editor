@@ -14,6 +14,7 @@ import { effectById } from './effects';
 import type { AnimOffset } from './animations';
 import type { EffectPass, FrameBackground, FrameDesc, FrameItem, LayerDesc, Renderer } from './renderer';
 import { stickerCanvas } from './stickers';
+import { needsMatte } from './matte';
 
 export interface SourceProvider {
   /** Upload the video frame for source time `src` (original media time) and return its texture key, or null if not ready. */
@@ -176,7 +177,7 @@ export function resolveLayer(c: Clip, t: number, st: ComposeState, r: Renderer, 
     clipLut: c.kind === 'video' || c.kind === 'image' ? clipLutKey(rc, r, st.getLut) : null,
     chroma: rc.chroma?.on ? rc.chroma : null,
     mask: rc.mask?.shape && rc.mask.shape !== 'none' ? rc.mask : null,
-    matte: rc.removeBg && src.matte ? src.matte(c, key, r) : null,
+    matte: needsMatte(rc) && src.matte ? src.matte(c, key, r) : null,
     wipe: off.wipe,
     effects,
   };

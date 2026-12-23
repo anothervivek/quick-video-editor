@@ -53,7 +53,7 @@ function changed(c: Clip, t: SubTab): boolean {
     case 'animation': return !!(c.anim?.in || c.anim?.out || c.anim?.loop) || c.fadeIn > 0 || c.fadeOut > 0;
     case 'adjust': return !!c.adjust && JSON.stringify(c.adjust) !== JSON.stringify(DEFAULT_ADJUST);
     case 'mask': return !!c.mask && c.mask.shape !== 'none';
-    case 'cutout': return !!c.chroma?.on || c.removeBg;
+    case 'cutout': return !!c.chroma?.on || c.removeBg || !!c.cutout?.on;
     case 'effects': return (c.effects?.length ?? 0) > 0;
     case 'audio': return audioChanged(c);
     default: return false;

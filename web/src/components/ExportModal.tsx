@@ -12,6 +12,7 @@ import { enqueueExport, useQueue } from '../lib/exportQueue';
 import { chaptersFrom, chaptersProblem, chaptersText } from '../lib/chapters';
 import { pendingStab } from '../lib/stabilize';
 import { pendingReverse } from '../lib/reverse';
+import { pendingSmooth, useSmoothMap } from '../lib/ai/smooth';
 import { Segmented, Switch, fmtTime } from './Controls';
 import { Close } from './Icons';
 import { BITRATE_LABEL, Bitrate, ExportPreset, FORMAT_LABEL, PRESETS, presetFps, presetSize, shapeMismatch } from './export/presets';
@@ -55,7 +56,8 @@ export function ExportModal() {
   const stab = useEditor((s) => s.stab);
   const rev = useEditor((s) => s.rev);
   const queued = useQueue((s) => s.items);
-  const waiting = [...pendingStab(project.clips, stab), ...pendingReverse(project.clips, rev)];
+  useSmoothMap();
+  const waiting = [...pendingStab(project.clips, stab), ...pendingReverse(project.clips, rev), ...pendingSmooth(project.clips)];
   const stabPct = waiting.length ? Math.round((waiting.reduce((a, c) => a + (stab[`${c.media}|${c.stabilize}`]?.progress ?? 0), 0) / waiting.length) * 100) : 100;
   const duration = projectDuration(project);
   const hasEdit = duration > 0;

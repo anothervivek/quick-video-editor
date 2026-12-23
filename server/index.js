@@ -23,6 +23,7 @@ import { silences, scenes, pcm } from './smart.js';
 import { modelStatus, ensureSegmenter, mediapipeWasmDir } from './models.js';
 import { SFX_DIR, listSfx, useSfx } from './sfx.js';
 import { extractAudio, saveRecording } from './extract.js';
+import { registerVision } from './vision.js';
 
 /**
  * Start the editor's local server. `dev` serves the UI through Vite with hot
@@ -140,6 +141,9 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1' 
   app.get('/api/ai/pcm', h(pcm));
   const wasmDir = mediapipeWasmDir();
   if (wasmDir) app.use('/ai/mediapipe/wasm', express.static(wasmDir, { maxAge: '1d', fallthrough: false }));
+
+  // ---------- Vision tools (reframe, tracking, object cutout models; smooth slow motion) ----------
+  registerVision(app, h);
 
   // ---------- Stabilization ----------
   app.get('/api/media/:name/stabilize', h(async (req, res) => res.json(await stabilizeStatus(req.params.name, String(req.query.level)))));
