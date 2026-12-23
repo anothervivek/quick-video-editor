@@ -2,7 +2,7 @@
 // in a native window. Media, LUTs, presets and exports live in
 // ~/Documents/Quick Video Editor so they're easy to find in Finder.
 
-import { app, BrowserWindow, Menu, dialog, shell, session, systemPreferences } from 'electron';
+import { app, BrowserWindow, Menu, dialog, nativeImage, shell, session, systemPreferences } from 'electron';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -33,12 +33,76 @@ function openExternalSafe(url) {
 const feedbackUrl = () => `mailto:${FEEDBACK_EMAIL}?subject=${encodeURIComponent(`Quick Video Editor ${app.getVersion()} feedback`)}`;
 
 function setAboutPanel() {
+  // Used only where our own About window isn't (e.g. the Dock's app menu on some systems).
   app.setAboutPanelOptions({
     applicationName: 'Quick Video Editor',
     applicationVersion: app.getVersion(),
-    credits: `Made with ❤️ by @anothervivek\nFeedback and anything else: ${FEEDBACK_EMAIL}\nanothervivek.com`,
+    version: '',
+    credits: `Made with ❤️ by @anothervivek · ${FEEDBACK_EMAIL}`,
+    copyright: '© 2026 anothervivek',
     website: SITE_URL,
   });
+}
+
+let aboutWin = null;
+
+async function appIconDataUrl() {
+  try {
+    const img = app.isPackaged
+      ? await app.getFileIcon(path.resolve(process.execPath, '../../..'), { size: 'large' })
+      : nativeImage.createFromPath(path.join(ROOT, 'build', 'icon.png'));
+    return img.isEmpty() ? '' : img.resize({ width: 192, height: 192 }).toDataURL();
+  } catch {
+    return '';
+  }
+}
+
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+
+/** Our own About window: centered, in the app's style, with working links. */
+async function showAbout() {
+  if (aboutWin) { aboutWin.show(); aboutWin.focus(); return; }
+  const icon = await appIconDataUrl();
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>About Quick Video Editor</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>
+  html, body { margin: 0; height: 100%; background: #17171a; color: #ececf1; font: 13px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; -webkit-user-select: none; cursor: default; }
+  body { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 34px 28px 20px; box-sizing: border-box; -webkit-app-region: drag; }
+  img { width: 88px; height: 88px; margin-bottom: 14px; }
+  h1 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
+  .ver { margin-top: 3px; color: #9b9ba4; font-size: 12px; font-variant-numeric: tabular-nums; }
+  hr { width: 100%; border: 0; border-top: 1px solid rgba(255,255,255,0.08); margin: 20px 0 16px; }
+  .made { font-size: 13px; }
+  .label { margin-top: 14px; color: #9b9ba4; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; }
+  .links { margin-top: 4px; display: flex; flex-direction: column; gap: 2px; }
+  a { color: #20d0da; text-decoration: none; -webkit-app-region: no-drag; cursor: pointer; }
+  a:hover { text-decoration: underline; }
+  .foot { margin-top: auto; color: #6f6f78; font-size: 11px; }
+</style></head><body>
+  ${icon ? `<img src="${icon}" alt="">` : ''}
+  <h1>Quick Video Editor</h1>
+  <div class="ver">Version ${esc(app.getVersion())}</div>
+  <hr>
+  <div class="made">Made with ❤️ by <a href="${SITE_URL}">@anothervivek</a></div>
+  <div class="label">Feedback and anything else</div>
+  <div class="links">
+    <a href="${esc(feedbackUrl())}">${FEEDBACK_EMAIL}</a>
+    <a href="${SITE_URL}">anothervivek.com</a>
+  </div>
+  <div class="foot">© 2026 anothervivek</div>
+  <script>addEventListener('keydown', (e) => { if (e.key === 'Escape' || ((e.metaKey || e.ctrlKey) && e.key === 'w')) window.close(); });</script>
+</body></html>`;
+  aboutWin = new BrowserWindow({
+    width: 340, height: 376, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
+    title: 'About Quick Video Editor', titleBarStyle: 'hiddenInset', backgroundColor: '#17171a', show: false,
+    parent: undefined, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+  });
+  aboutWin.setMenuBarVisibility(false);
+  aboutWin.webContents.setWindowOpenHandler(({ url }) => { openExternalSafe(url); return { action: 'deny' }; });
+  aboutWin.webContents.on('will-navigate', (e, url) => { e.preventDefault(); openExternalSafe(url); });
+  aboutWin.on('closed', () => { aboutWin = null; });
+  aboutWin.once('ready-to-show', () => aboutWin?.show());
+  await aboutWin.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
 }
 
 /**
@@ -72,7 +136,7 @@ function buildMenu() {
     ...(isMac ? [{
       label: app.name,
       submenu: [
-        { role: 'about', label: 'About Quick Video Editor' },
+        { label: 'About Quick Video Editor', click: () => showAbout() },
         { label: 'Check for Updates…', click: () => checkForUpdates() },
         { type: 'separator' },
         { label: 'Settings…', accelerator: 'CmdOrCtrl+,', ...editorKey, click: send('settings()') },
@@ -137,7 +201,7 @@ function buildMenu() {
         { label: 'Visit anothervivek.com', click: () => openExternalSafe(SITE_URL) },
         { type: 'separator' },
         { label: 'Check for Updates…', click: () => checkForUpdates() },
-        ...(isMac ? [] : [{ label: 'About Quick Video Editor', click: () => app.showAboutPanel() }]),
+        ...(isMac ? [] : [{ label: 'About Quick Video Editor', click: () => showAbout() }]),
       ],
     },
   ]));
@@ -182,6 +246,12 @@ function createWindow() {
       }
       await new Promise((r) => setTimeout(r, Number(process.env.QVE_SNAPSHOT_WAIT) || 1500));
       await writeFile(process.env.QVE_SNAPSHOT, (await win.webContents.capturePage()).toPNG());
+      // QVE_SNAPSHOT_ABOUT=/path/about.png also saves the About window.
+      if (process.env.QVE_SNAPSHOT_ABOUT) {
+        await showAbout();
+        await new Promise((r) => setTimeout(r, 800));
+        if (aboutWin) await writeFile(process.env.QVE_SNAPSHOT_ABOUT, (await aboutWin.webContents.capturePage()).toPNG());
+      }
       app.quit();
     }, 2500));
   }
