@@ -25,15 +25,17 @@ The desktop app keeps your files in **~/Documents/Quick Video Editor** (File ›
 ## Features at a glance
 | Area | What you get |
 | --- | --- |
-| Timeline | Multi-track layers, speed-aware trim/split, markers, multi-select + marquee, copy/paste, magnet, linkage, hover preview, keyframe diamonds |
-| Motion | Keyframes on position/scale/rotation/opacity/volume/mask/color adjustments with easing; 25 in/out/loop animations |
-| Time | Speed 0.1–10×, speed curves (7 presets + editable graph), reverse, freeze frame, keep pitch |
-| Look | Blend modes (15), masks (7 shapes, feather, invert), crop, chroma key with eyedropper, remove background (on-device AI), per-clip color + filter, global grade |
-| Library | 30 effects, 22 transitions, ~200 stickers, 36 text looks + titles, 18 sound effects, voiceover recording, extract audio |
-| AI (on your Mac) | Auto captions with word highlight (Whisper), remove background (MediaPipe), remove silences, cut filler words, split scenes, beat markers |
-| Export | MP4 H.264/HEVC, MOV ProRes, GIF, MP3/WAV; 480p–4K, 24–60 fps, bit-rate choice; captions as SRT; save frame as PNG; projects save/open |
+| Timeline | Multi-track layers, speed-aware trim/split, markers, multi-select + marquee, copy/paste, magnet, linkage (linked clips stay on the same footage moment), hover preview, keyframe diamonds, waveforms |
+| Motion | Keyframes on position/scale/rotation/opacity/volume/pan/mask/color adjustments; keyframe curve editor with bezier easing; 25 in/out/loop animations; motion tracking; auto reframe |
+| Time | Speed 0.1–10×, speed curves, reverse, freeze frame, keep pitch, smooth slow motion (frame blending / optical flow) |
+| Look | Blend modes (15), masks (7 shapes), crop, chroma key, remove background and click-to-cut-out any object (on-device AI), per-clip color + filter, global grade, split-screen / picture-in-picture layouts (11) |
+| Audio | Right-click › Audio (gain, normalize, mute, fades, detach/link, presets); effects rack: EQ with draggable curve, high/low cut, compressor, limiter, gate, de-esser, de-hum, noise reduction, voice isolation, reverb, delay, pitch, stereo tools; Dialogue/Music/SFX/Ambience quick fixes; mixer with meters, solo and mute; loudness targets; auto-ducking; cut to the beat. The player sounds exactly like the export. |
+| Library | 35 effects, 22 transitions, ~200 stickers, 36 text looks, 28 animated text templates, 18 sound effects, voiceover recording, extract audio |
+| AI (on your Mac) | Auto captions (any spoken language, or translated to English) with 16 looks and karaoke modes, remove background, object cutout, auto reframe, motion tracking, remove silences, cut filler words, split scenes, beat markers, voice isolation |
+| Export | Presets for TikTok, Reels, Shorts, YouTube, Instagram, X; MP4 H.264/HEVC, MOV ProRes, GIF, MP3/WAV; 480p–4K; export queue (keep editing while it renders); range export; YouTube chapters from markers; captions as SRT |
+| App | Home screen with recent projects, settings (⌘,) with custom shortcuts, lightweight previews for 4K footage, guided tour, About and feedback |
 
-The AI models download once on first use into `.cache/models` (Whisper base ≈135 MB, MIT; selfie segmenter 250 KB, Apache-2.0). Your videos never leave the Mac.
+The AI models download once on first use into `.cache/models` (Whisper base ≈135 MB, MIT; MediaPipe segmenters and detectors, Apache-2.0; RNNoise voice isolation, BSD). Your videos never leave the Mac.
 
 ## Stabilization
 Select a video and turn on **Stabilize** (right panel, or the timeline toolbar). Pick a strength:
@@ -88,3 +90,6 @@ The preview and the export use the same WebGL compositor (`web/src/lib/renderer.
 | ? | Show all shortcuts |
 
 `npm run samples` regenerates the example LUTs in `luts/Examples`.
+
+---
+Made with ❤️ by [@anothervivek](https://anothervivek.com). Feedback and anything else: hello@anothervivek.com
