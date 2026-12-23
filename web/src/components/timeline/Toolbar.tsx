@@ -12,6 +12,7 @@ import {
 import { Switch, fmtTime } from '../Controls';
 import { Stabilize } from '../Icons';
 import { Anchor, Popover, anchorOf } from './Popover';
+import { AudioToolbar } from '../audio/AudioToolbar';
 import './Timeline.css';
 
 /** Icon button with a tooltip that names the tool and its shortcut. */
@@ -104,6 +105,8 @@ export function Toolbar({ pps, fitted, onZoom, onFit, hoverScrub, setHoverScrub,
             onClick={() => editor.set({ linkage: !linkage })}
           />
         </div>
+        <span className="tl-sep" />
+        <AudioToolbar />
         <span className="tl-sep" />
         <PlayTime fps={project.canvas.fps} duration={duration} />
         <span className="tl-sep" />

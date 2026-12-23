@@ -1,0 +1,487 @@
+// Single source of truth for clip audio processing.
+//
+// The client builds a "spec" from a clip's audio settings (the effect rack,
+// classic noise reduction and voice effect); the server turns the same spec
+// into one ffmpeg filter chain. That chain renders the processed copy the
+// preview plays (server/audiofx.js), and the export cuts the very same copy
+// (server/audio.js), so what you hear while editing is what you export.
+//
+// Effects: {id, on, params}. Only enabled effects that change the sound end up
+// in the spec; normalizeSpec() makes equal settings produce equal keys.
+
+const RATE = 48000;
+
+const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const r3 = (v) => Math.round(v * 1000) / 1000;
+const f6 = (v) => num(v).toFixed(6);
+
+/** @typedef {{key: string, label: string, min: number, max: number, step?: number, def: number, unit?: string, hint?: string, options?: {value: number, label: string}[]}} Param */
+/** @typedef {{id: string, name: string, group: string, hint: string, params: Param[]}} EffectDef */
+
+// ---------------------------------------------------------------- equalizer bands
+
+/** Parametric EQ: low shelf, four bells, high shelf. Keys f1/g1/q1 ... f6/g6/q6. */
+export const EQ_BANDS = [
+  { n: 1, type: 'lowshelf', label: 'Low', f: 100 },
+  { n: 2, type: 'bell', label: 'Low mid', f: 300 },
+  { n: 3, type: 'bell', label: 'Mid', f: 1000 },
+  { n: 4, type: 'bell', label: 'High mid', f: 3500 },
+  { n: 5, type: 'bell', label: 'Air', f: 8000 },
+  { n: 6, type: 'highshelf', label: 'High', f: 10000 },
+];
+
+const eqParams = EQ_BANDS.flatMap((b) => [
+  { key: `f${b.n}`, label: `${b.label} frequency`, min: 20, max: 20000, def: b.f, unit: 'Hz' },
+  { key: `g${b.n}`, label: `${b.label} gain`, min: -18, max: 18, step: 0.1, def: 0, unit: 'dB' },
+  { key: `q${b.n}`, label: `${b.label} width (Q)`, min: 0.2, max: 12, step: 0.01, def: b.type === 'bell' ? 1 : 0.71 },
+]);
+
+/** @type {Record<string, EffectDef>} */
+export const AUDIO_EFFECTS = {
+  eq: { id: 'eq', name: 'Equalizer', group: 'Tone', hint: 'Shape the tone with six bands; drag the points', params: eqParams },
+  cut: {
+    id: 'cut', name: 'Low / high cut', group: 'Tone', hint: 'Remove rumble below and hiss above a frequency',
+    params: [
+      { key: 'hp', label: 'Low cut', min: 0, max: 1000, def: 80, unit: 'Hz', hint: '0 = off' },
+      { key: 'lp', label: 'High cut', min: 0, max: 20000, step: 10, def: 0, unit: 'Hz', hint: '0 = off' },
+      { key: 'slope', label: 'Slope', min: 12, max: 24, step: 12, def: 24, unit: 'dB/oct', options: [{ value: 12, label: 'Gentle' }, { value: 24, label: 'Steep' }] },
+    ],
+  },
+  comp: {
+    id: 'comp', name: 'Compressor', group: 'Dynamics', hint: 'Evens out loud and quiet moments',
+    params: [
+      { key: 'threshold', label: 'Threshold', min: -60, max: 0, step: 0.5, def: -20, unit: 'dB' },
+      { key: 'ratio', label: 'Ratio', min: 1, max: 20, step: 0.1, def: 3, unit: ':1' },
+      { key: 'attack', label: 'Attack', min: 0.1, max: 200, step: 0.1, def: 10, unit: 'ms' },
+      { key: 'release', label: 'Release', min: 10, max: 2000, def: 150, unit: 'ms' },
+      { key: 'makeup', label: 'Makeup gain', min: 0, max: 24, step: 0.5, def: 3, unit: 'dB' },
+      { key: 'knee', label: 'Knee', min: 1, max: 8, step: 0.1, def: 2.8 },
+    ],
+  },
+  limit: {
+    id: 'limit', name: 'Limiter', group: 'Dynamics', hint: 'Stops peaks from going over a ceiling',
+    params: [
+      { key: 'ceiling', label: 'Ceiling', min: -24, max: 0, step: 0.1, def: -1, unit: 'dB' },
+      { key: 'release', label: 'Release', min: 1, max: 1000, def: 60, unit: 'ms' },
+    ],
+  },
+  gate: {
+    id: 'gate', name: 'Noise gate', group: 'Dynamics', hint: 'Silences the gaps between words',
+    params: [
+      { key: 'threshold', label: 'Threshold', min: -80, max: -10, step: 0.5, def: -45, unit: 'dB' },
+      { key: 'reduction', label: 'Reduction', min: 0, max: 60, step: 1, def: 24, unit: 'dB' },
+      { key: 'attack', label: 'Attack', min: 0.1, max: 100, step: 0.1, def: 5, unit: 'ms' },
+      { key: 'release', label: 'Release', min: 10, max: 1500, def: 200, unit: 'ms' },
+    ],
+  },
+  deess: {
+    id: 'deess', name: 'De-esser', group: 'Repair', hint: 'Softens harsh "s" and "sh" sounds',
+    params: [
+      { key: 'amount', label: 'Amount', min: 0, max: 100, def: 50, unit: '%' },
+      { key: 'freq', label: 'Keep highs', min: 0, max: 100, def: 50, unit: '%' },
+    ],
+  },
+  dehum: {
+    id: 'dehum', name: 'De-hum', group: 'Repair', hint: 'Removes electrical hum and its harmonics',
+    params: [
+      { key: 'freq', label: 'Mains', min: 50, max: 60, step: 10, def: 50, unit: 'Hz', options: [{ value: 50, label: '50 Hz' }, { value: 60, label: '60 Hz' }] },
+      { key: 'harmonics', label: 'Harmonics', min: 1, max: 8, def: 4 },
+      { key: 'width', label: 'Notch width', min: 1, max: 20, step: 0.5, def: 4, unit: 'Hz' },
+    ],
+  },
+  denoise: {
+    id: 'denoise', name: 'Noise reduction', group: 'Repair', hint: 'Lowers steady hiss and background noise',
+    params: [
+      { key: 'amount', label: 'Amount', min: 0, max: 100, def: 40, unit: '%' },
+      { key: 'auto', label: 'Find the noise level automatically', min: 0, max: 1, def: 1 },
+      { key: 'floor', label: 'Noise level', min: -80, max: -20, def: -45, unit: 'dB' },
+    ],
+  },
+  isolate: {
+    id: 'isolate', name: 'Voice isolation', group: 'Repair', hint: 'Keeps the voice, removes background noise and music (on-device neural net)',
+    params: [{ key: 'amount', label: 'Amount', min: 0, max: 100, def: 100, unit: '%' }],
+  },
+  reverb: {
+    id: 'reverb', name: 'Reverb', group: 'Space', hint: 'Places the sound in a room',
+    params: [
+      { key: 'size', label: 'Room size', min: 0.2, max: 6, step: 0.05, def: 1.4, unit: 's' },
+      { key: 'mix', label: 'Amount', min: 0, max: 100, def: 25, unit: '%' },
+      { key: 'predelay', label: 'Pre-delay', min: 0, max: 120, def: 15, unit: 'ms' },
+      { key: 'tone', label: 'Brightness', min: 0, max: 100, def: 55, unit: '%' },
+    ],
+  },
+  delay: {
+    id: 'delay', name: 'Echo', group: 'Space', hint: 'Repeats the sound',
+    params: [
+      { key: 'time', label: 'Time', min: 20, max: 1500, def: 320, unit: 'ms' },
+      { key: 'feedback', label: 'Repeats', min: 0, max: 90, def: 35, unit: '%' },
+      { key: 'mix', label: 'Amount', min: 0, max: 100, def: 35, unit: '%' },
+    ],
+  },
+  pitch: {
+    id: 'pitch', name: 'Pitch shift', group: 'Creative', hint: 'Higher or lower voice, same length',
+    params: [{ key: 'semitones', label: 'Semitones', min: -12, max: 12, step: 0.5, def: 3, unit: 'st' }],
+  },
+  stereo: {
+    id: 'stereo', name: 'Stereo', group: 'Space', hint: 'Width, mono, channel swap, one-sided mics',
+    params: [
+      { key: 'width', label: 'Width', min: 0, max: 200, def: 100, unit: '%', hint: '0 = mono' },
+      { key: 'source', label: 'Use', min: 0, max: 2, def: 0, options: [{ value: 0, label: 'Both' }, { value: 1, label: 'Left only' }, { value: 2, label: 'Right only' }] },
+      { key: 'swap', label: 'Swap left and right', min: 0, max: 1, def: 0 },
+    ],
+  },
+};
+
+export const EFFECT_ORDER = ['isolate', 'denoise', 'dehum', 'cut', 'gate', 'eq', 'deess', 'comp', 'pitch', 'delay', 'reverb', 'stereo', 'limit'];
+
+/** Default params of an effect. */
+export function defaultFxParams(id) {
+  const def = AUDIO_EFFECTS[id];
+  const out = {};
+  if (def) for (const p of def.params) out[p.key] = p.def;
+  return out;
+}
+
+/** Classic "Reduce noise" switch (round 1): same strength as before. */
+export const CLASSIC_DENOISE = { amount: 32, auto: 0, floor: -40 };
+
+// ---------------------------------------------------------------- spec
+
+function cleanParams(id, params) {
+  const def = AUDIO_EFFECTS[id];
+  const out = {};
+  for (const p of def.params) out[p.key] = r3(clamp(num(params?.[p.key], p.def), p.min, p.max));
+  return out;
+}
+
+/** Does an effect with these params change the sound at all? */
+function audible(id, p) {
+  switch (id) {
+    case 'eq': return EQ_BANDS.some((b) => Math.abs(p[`g${b.n}`]) >= 0.05);
+    case 'cut': return p.hp >= 20 || (p.lp > 0 && p.lp < 20000);
+    case 'comp': return p.ratio > 1.01 || p.makeup > 0;
+    case 'limit': return true;
+    case 'gate': return p.reduction > 0;
+    case 'deess': return p.amount > 0;
+    case 'dehum': return true;
+    case 'denoise': return p.amount > 0;
+    case 'isolate': return p.amount > 0;
+    case 'reverb': return p.mix > 0;
+    case 'delay': return p.mix > 0 && p.feedback >= 0;
+    case 'pitch': return Math.abs(p.semitones) >= 0.01;
+    case 'stereo': return p.width !== 100 || p.source !== 0 || p.swap !== 0;
+    default: return false;
+  }
+}
+
+/**
+ * The canonical processing spec of a clip's audio settings, or null when the
+ * clip plays its own sound. `a` is ClipAudio (web/src/lib/project.ts).
+ */
+export function specOf(a, voices) {
+  if (!a) return null;
+  const fx = [];
+  const rack = Array.isArray(a.fx) ? a.fx : [];
+  if (a.denoise && !rack.some((e) => e && e.id === 'denoise' && e.on !== false)) fx.push({ id: 'denoise', params: cleanParams('denoise', CLASSIC_DENOISE) });
+  for (const e of rack) {
+    if (!e || e.on === false || !AUDIO_EFFECTS[e.id]) continue;
+    const params = cleanParams(e.id, e.params);
+    if (audible(e.id, params)) fx.push({ id: e.id, params });
+  }
+  const voice = a.voice && a.voice !== 'none' && (!voices || voices[a.voice]) ? String(a.voice) : null;
+  if (!fx.length && !voice) return null;
+  return voice ? { fx, voice } : { fx };
+}
+
+/** Re-validate a spec that came over the wire. */
+export function normalizeSpec(raw, voices) {
+  if (!raw || typeof raw !== 'object') return null;
+  const fx = [];
+  for (const e of Array.isArray(raw.fx) ? raw.fx : []) {
+    if (!e || !AUDIO_EFFECTS[e.id]) continue;
+    const params = cleanParams(e.id, e.params);
+    if (audible(e.id, params)) fx.push({ id: e.id, params });
+  }
+  const voice = raw.voice && voices?.[raw.voice] && raw.voice !== 'none' ? String(raw.voice) : null;
+  if (!fx.length && !voice) return null;
+  return voice ? { fx, voice } : { fx };
+}
+
+/** Stable string for a spec (equal settings, equal string). */
+export const specString = (spec) => (spec ? JSON.stringify(spec) : '');
+
+/** Small, stable hash (FNV-1a, 52 bits as base36) for cache keys. */
+export function hashString(s) {
+  let h1 = 0x811c9dc5, h2 = 0x01000193;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 16777619) >>> 0;
+    h2 = Math.imul(h2 ^ (c + i), 2246822519) >>> 0;
+  }
+  return h1.toString(36) + (h2 & 0xfffff).toString(36);
+}
+
+// ---------------------------------------------------------------- ffmpeg
+
+/** atempo factors (each within 0.5..2) whose product is `f`. */
+export function tempoChain(f) {
+  const out = [];
+  while (f > 2) { out.push(2); f /= 2; }
+  while (f < 0.5) { out.push(0.5); f /= 0.5; }
+  if (Math.abs(f - 1) > 1e-4) out.push(f);
+  return out.map((x) => `atempo=${f6(x)}`);
+}
+
+/** Shift the pitch by `ratio` (2 = an octave up) without changing the length. */
+export const pitchFilters = (ratio) => [`asetrate=${Math.round(RATE * ratio)}`, `aresample=${RATE}`, ...tempoChain(1 / ratio)];
+
+const lin = (db) => Math.pow(10, db / 20);
+
+/** Escape a file path for use as a filter option value inside a filtergraph. */
+export function graphPath(p) {
+  const opt = String(p).replace(/\\/g, '\\\\').replace(/:/g, '\\:').replace(/'/g, "\\'");
+  return `'${opt.replace(/'/g, "'\\''")}'`;
+}
+
+/** Plain filters for one effect (everything except reverb, which needs a second input). */
+function simpleFilters(id, p, ctx) {
+  switch (id) {
+    case 'eq': {
+      const out = [];
+      for (const b of EQ_BANDS) {
+        const g = p[`g${b.n}`];
+        if (Math.abs(g) < 0.05) continue;
+        const f = clamp(p[`f${b.n}`], 20, 20000), q = p[`q${b.n}`];
+        if (b.type === 'bell') out.push(`equalizer=f=${f}:t=q:w=${q}:g=${g}`);
+        else out.push(`${b.type}=f=${f}:t=q:w=${q}:g=${g}`);
+      }
+      return out;
+    }
+    case 'cut': {
+      const out = [];
+      const n = p.slope >= 24 ? 2 : 1;
+      for (let i = 0; i < n; i++) {
+        if (p.hp >= 20) out.push(`highpass=f=${p.hp}:t=q:w=0.707`);
+        if (p.lp > 0 && p.lp < 20000) out.push(`lowpass=f=${Math.max(200, p.lp)}:t=q:w=0.707`);
+      }
+      return out;
+    }
+    case 'comp':
+      return [`acompressor=threshold=${f6(lin(p.threshold))}:ratio=${p.ratio}:attack=${p.attack}:release=${p.release}:makeup=${f6(Math.max(1, lin(p.makeup)))}:knee=${p.knee}:detection=rms`];
+    case 'limit':
+      return [`alimiter=limit=${f6(clamp(lin(p.ceiling), 0.0625, 1))}:attack=5:release=${p.release}:level=0:latency=1`];
+    case 'gate':
+      return [`agate=threshold=${f6(lin(p.threshold))}:range=${f6(clamp(lin(-p.reduction), 0, 1))}:attack=${p.attack}:release=${p.release}:ratio=4:knee=2`];
+    case 'deess':
+      return [`deesser=i=${f6(p.amount / 100)}:m=0.6:f=${f6(clamp(p.freq / 100, 0, 1))}`];
+    case 'dehum': {
+      const out = [];
+      for (let k = 1; k <= p.harmonics; k++) out.push(`bandreject=f=${p.freq * k}:t=h:w=${p.width}`);
+      return out;
+    }
+    case 'denoise':
+      // The noise floor matters most: measured from the quietest moments unless set by hand.
+      return [`afftdn=nr=${f6(2 + (p.amount / 100) * 38)}:nf=${p.auto ? clamp(Math.round(num(ctx.noiseFloor, -45)), -80, -20) : p.floor}`];
+    case 'isolate':
+      if (!ctx.model) throw new Error('The voice isolation model is not available');
+      // RNNoise works on 48 kHz; mix blends the cleaned voice with the original.
+      return [`arnndn=m=${graphPath(ctx.model)}:mix=${f6(p.amount / 100)}`];
+    case 'delay': {
+      const taps = [], decays = [];
+      const mix = p.mix / 100, fb = p.feedback / 100;
+      for (let k = 1; k <= 12; k++) {
+        const d = mix * Math.pow(fb, k - 1);
+        if (k > 1 && d < 0.01) break;
+        taps.push(Math.round(p.time * k));
+        decays.push(r3(d));
+      }
+      return [`aecho=1:1:${taps.join('|')}:${decays.join('|')}`];
+    }
+    case 'pitch':
+      return pitchFilters(Math.pow(2, p.semitones / 12));
+    case 'stereo': {
+      const out = [];
+      if (p.source === 1) out.push('pan=stereo|c0=c0|c1=c0');
+      else if (p.source === 2) out.push('pan=stereo|c0=c1|c1=c1');
+      if (p.width !== 100) out.push(`extrastereo=m=${f6(p.width / 100)}:c=0`);
+      if (p.swap) out.push('pan=stereo|c0=c1|c1=c0');
+      return out;
+    }
+    default:
+      return [];
+  }
+}
+
+/**
+ * The processing chain as filter_complex statements, from `inLabel` to
+ * `outLabel`. ctx: {voices, model (RNNoise file), ir(params) -> input label}.
+ */
+export function chainGraph(spec, inLabel, outLabel, ctx) {
+  const stmts = [];
+  let cur = inLabel;
+  let filters = [];
+  let n = 0;
+  const label = () => `[fx${n++}]`;
+  const flush = () => {
+    if (!filters.length) return;
+    const next = label();
+    stmts.push(`${cur}${filters.join(',')}${next}`);
+    cur = next;
+    filters = [];
+  };
+  for (const e of spec?.fx ?? []) {
+    if (e.id === 'reverb') {
+      flush();
+      const ir = ctx.ir(e.params);
+      const d = label(), w = label(), wr = label(), dd = label(), ww = label(), out = label();
+      const m = e.params.mix / 100;
+      stmts.push(`${cur}asplit=2${d}${w}`);
+      stmts.push(`${w}${ir}afir=gtype=none:dry=1:wet=1:irfmt=input:maxir=8${wr}`);
+      stmts.push(`${d}volume=${f6(Math.cos((m * Math.PI) / 2))}${dd}`);
+      stmts.push(`${wr}volume=${f6(Math.sin((m * Math.PI) / 2))}${ww}`);
+      stmts.push(`${dd}${ww}amix=inputs=2:normalize=0:duration=first${out}`);
+      cur = out;
+    } else {
+      filters.push(...simpleFilters(e.id, e.params, ctx));
+      // Filters that change the channel layout or rate: bring it back to 48 kHz stereo.
+      if (e.id === 'isolate' || e.id === 'pitch') filters.push(`aresample=${RATE}`, 'aformat=sample_fmts=fltp:channel_layouts=stereo');
+    }
+  }
+  if (spec?.voice && ctx.voices?.[spec.voice]) filters.push(...ctx.voices[spec.voice].filters);
+  filters.push('anull');
+  stmts.push(`${cur}${filters.join(',')}${outLabel}`);
+  return stmts;
+}
+
+// ---------------------------------------------------------------- frequency response (for drawing)
+
+/** Magnitude (dB) of an RBJ biquad at frequency f (same formulas as ffmpeg's biquads). */
+function biquadDb(type, f0, q, g, f, rate = RATE) {
+  const A = Math.pow(10, g / 40);
+  const w0 = (2 * Math.PI * Math.min(f0, rate / 2 - 1)) / rate;
+  const cw = Math.cos(w0), sw = Math.sin(w0);
+  const alpha = sw / (2 * q);
+  let b0, b1, b2, a0, a1, a2;
+  if (type === 'bell') {
+    b0 = 1 + alpha * A; b1 = -2 * cw; b2 = 1 - alpha * A;
+    a0 = 1 + alpha / A; a1 = -2 * cw; a2 = 1 - alpha / A;
+  } else if (type === 'lowshelf') {
+    const s = 2 * Math.sqrt(A) * alpha;
+    b0 = A * ((A + 1) - (A - 1) * cw + s); b1 = 2 * A * ((A - 1) - (A + 1) * cw); b2 = A * ((A + 1) - (A - 1) * cw - s);
+    a0 = (A + 1) + (A - 1) * cw + s; a1 = -2 * ((A - 1) + (A + 1) * cw); a2 = (A + 1) + (A - 1) * cw - s;
+  } else if (type === 'highshelf') {
+    const s = 2 * Math.sqrt(A) * alpha;
+    b0 = A * ((A + 1) + (A - 1) * cw + s); b1 = -2 * A * ((A - 1) + (A + 1) * cw); b2 = A * ((A + 1) + (A - 1) * cw - s);
+    a0 = (A + 1) - (A - 1) * cw + s; a1 = 2 * ((A - 1) - (A + 1) * cw); a2 = (A + 1) - (A - 1) * cw - s;
+  } else if (type === 'highpass') {
+    b0 = (1 + cw) / 2; b1 = -(1 + cw); b2 = (1 + cw) / 2;
+    a0 = 1 + alpha; a1 = -2 * cw; a2 = 1 - alpha;
+  } else { // lowpass
+    b0 = (1 - cw) / 2; b1 = 1 - cw; b2 = (1 - cw) / 2;
+    a0 = 1 + alpha; a1 = -2 * cw; a2 = 1 - alpha;
+  }
+  const w = (2 * Math.PI * f) / rate;
+  const c1 = Math.cos(w), s1 = Math.sin(w), c2 = Math.cos(2 * w), s2 = Math.sin(2 * w);
+  const nr = b0 + b1 * c1 + b2 * c2, ni = -(b1 * s1 + b2 * s2);
+  const dr = a0 + a1 * c1 + a2 * c2, di = -(a1 * s1 + a2 * s2);
+  return 10 * Math.log10((nr * nr + ni * ni) / (dr * dr + di * di));
+}
+
+/** EQ response (dB) at each frequency in `freqs`; `band` limits it to one band. */
+export function eqResponse(params, freqs, band) {
+  const p = cleanParams('eq', params);
+  return freqs.map((f) => {
+    let db = 0;
+    for (const b of EQ_BANDS) {
+      if (band && b.n !== band) continue;
+      const g = p[`g${b.n}`];
+      if (Math.abs(g) < 0.05) continue;
+      db += biquadDb(b.type, p[`f${b.n}`], p[`q${b.n}`], g, f);
+    }
+    return db;
+  });
+}
+
+/** Low / high cut response (dB). */
+export function cutResponse(params, freqs) {
+  const p = cleanParams('cut', params);
+  const n = p.slope >= 24 ? 2 : 1;
+  return freqs.map((f) => {
+    let db = 0;
+    if (p.hp >= 20) db += n * biquadDb('highpass', p.hp, 0.707, 0, f);
+    if (p.lp > 0 && p.lp < 20000) db += n * biquadDb('lowpass', Math.max(200, p.lp), 0.707, 0, f);
+    return db;
+  });
+}
+
+// ---------------------------------------------------------------- presets
+
+/** Equalizer presets (gains only; frequencies and widths as listed). */
+export const EQ_PRESETS = [
+  { id: 'flat', name: 'Flat', params: {} },
+  { id: 'clarity', name: 'Voice clarity', params: { f1: 120, g1: -2, f2: 300, g2: -2.5, q2: 1.2, f4: 3500, g4: 4, q4: 1, f6: 10000, g6: 2 } },
+  { id: 'warm', name: 'Warm voice', params: { f1: 150, g1: 3, f2: 400, g2: -1.5, f4: 3000, g4: 1.5, f6: 9000, g6: -2 } },
+  { id: 'bass', name: 'Bass boost', params: { f1: 90, g1: 6, f2: 250, g2: -1 } },
+  { id: 'basscut', name: 'Less bass', params: { f1: 150, g1: -8 } },
+  { id: 'treble', name: 'Bright', params: { f5: 6000, g5: 3, f6: 11000, g6: 5 } },
+  { id: 'demud', name: 'De-mud', params: { f2: 350, g2: -5, q2: 1.4 } },
+  { id: 'telephone', name: 'Telephone', params: { f1: 400, g1: -18, f2: 1700, g2: 6, q2: 0.8, f6: 3400, g6: -18 } },
+  { id: 'smile', name: 'Loudness smile', params: { f1: 80, g1: 5, f3: 1200, g3: -2, q3: 0.7, f6: 9000, g6: 4 } },
+];
+
+/** Whole-clip presets: a type, an effect rack and loudness. */
+export const AUDIO_PRESETS = [
+  {
+    id: 'clear-voice', name: 'Clear voice', role: 'dialogue', hint: 'Cleaner, clearer speech',
+    fx: [['cut', { hp: 80, lp: 0 }], ['denoise', { amount: 35 }], ['eq', EQ_PRESETS[1].params], ['comp', { threshold: -22, ratio: 3, makeup: 3 }], ['deess', { amount: 30 }]],
+    normalize: -16,
+  },
+  {
+    id: 'podcast', name: 'Podcast voice', role: 'dialogue', hint: 'Close, warm and even',
+    fx: [['cut', { hp: 90 }], ['denoise', { amount: 40 }], ['eq', { f1: 120, g1: 2, f2: 350, g2: -3, q2: 1.2, f4: 4000, g4: 4, f6: 11000, g6: 1.5 }],
+      ['comp', { threshold: -26, ratio: 4, attack: 8, release: 120, makeup: 5 }], ['deess', { amount: 40 }], ['limit', { ceiling: -1 }]],
+    normalize: -16,
+  },
+  {
+    id: 'noisy-location', name: 'Noisy location', role: 'dialogue', hint: 'Isolates the voice from noise and music',
+    fx: [['isolate', { amount: 90 }], ['cut', { hp: 100 }], ['eq', { f4: 3500, g4: 3 }], ['comp', { threshold: -24, ratio: 3, makeup: 3 }]],
+    normalize: -16,
+  },
+  {
+    id: 'radio', name: 'Radio host', role: 'dialogue', hint: 'Punchy, dense broadcast sound',
+    fx: [['cut', { hp: 110 }], ['eq', { f1: 110, g1: 3, f2: 300, g2: -3, f4: 3800, g4: 5, f6: 10000, g6: 3 }],
+      ['comp', { threshold: -30, ratio: 6, attack: 3, release: 90, makeup: 7 }], ['limit', { ceiling: -1 }]],
+    normalize: -14,
+  },
+  {
+    id: 'phone', name: 'Phone call', role: 'dialogue', hint: 'Narrow, lo-fi phone line',
+    fx: [['cut', { hp: 400, lp: 3200, slope: 24 }], ['eq', { f3: 1700, g3: 5, q3: 0.9 }], ['comp', { threshold: -24, ratio: 6, makeup: 4 }]],
+    normalize: -18,
+  },
+  {
+    id: 'music-bed', name: 'Music under voice', role: 'music', hint: 'Quieter music that ducks under speech',
+    fx: [['eq', { f2: 400, g2: -2, q2: 0.8, f4: 3000, g4: -3, q4: 0.8 }]],
+    normalize: -22, duck: { on: true, amount: 12 },
+  },
+  {
+    id: 'music-punch', name: 'Punchy music', role: 'music', hint: 'More bass and sparkle, louder',
+    fx: [['eq', EQ_PRESETS[8].params], ['comp', { threshold: -18, ratio: 2.5, attack: 20, release: 200, makeup: 2 }], ['limit', { ceiling: -1 }]],
+    normalize: -14,
+  },
+  {
+    id: 'lofi', name: 'Lo-fi', role: 'music', hint: 'Warm, narrow and soft',
+    fx: [['cut', { hp: 180, lp: 5000, slope: 12 }], ['stereo', { width: 60 }], ['reverb', { size: 0.8, mix: 15, tone: 30 }]],
+    normalize: -18,
+  },
+  {
+    id: 'big-room', name: 'Big room', role: 'sfx', hint: 'Large hall reverb',
+    fx: [['reverb', { size: 3.2, mix: 35, predelay: 30, tone: 50 }]],
+    normalize: null,
+  },
+  {
+    id: 'ambience', name: 'Background ambience', role: 'ambience', hint: 'Wide, low and out of the way',
+    fx: [['cut', { hp: 60 }], ['stereo', { width: 140 }]],
+    normalize: -28, duck: { on: true, amount: 6 },
+  },
+];

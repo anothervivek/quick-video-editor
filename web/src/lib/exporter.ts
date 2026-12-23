@@ -4,11 +4,12 @@
 // Video frames come decoded by ffmpeg from GET /api/frames, so the source is
 // frame-exact (no <video> seeking).
 
+import { exportAudioClips } from './audio/mix';
 import { api, ExportJob, MediaItem } from './api';
 import { editor, getLut } from './editor';
 import { GradeParams, bakeGrade, finishUniforms } from './grade';
 import {
-  Clip, Project, avgSpeed, clipDur, clipEnd, hasSource, projectDuration, transitionPads, visibleAt,
+  Clip, Project, clipDur, clipEnd, hasSource, projectDuration, transitionPads, visibleAt,
 } from './project';
 import { sourceTimeAt } from './anim';
 import { SourceProvider, composeFrame } from './compose';
@@ -82,46 +83,8 @@ export function outputSize(canvas: { w: number; h: number }, resolution: 'source
 
 // ---------------------------------------------------------------- audio
 
-/** Audio clips for the server's mixer (AudioClip in docs/ARCHITECTURE.md), cut to `range` and shifted to start at 0. */
-export function audioClips(snap: ExportSnapshot = snapshotEdit(), range?: { from: number; to: number }): unknown[] {
-  const p = snap.project;
-  const all = p.clips
-    .filter((c) => {
-      const track = p.tracks.find((t) => t.id === c.track);
-      if (!track || track.muted || c.freeze || !c.media) return false;
-      if ((c.volume <= 0) && !c.kf?.volume?.length) return false;
-      if (c.kind === 'audio') return true;
-      return c.kind === 'video' && !!snap.media.find((m) => m.name === c.media)?.hasAudio;
-    })
-    .map((c) => ({
-      // Reversed clips: `in` is on the reversed copy's timeline (duration - source end).
-      media: c.media, in: c.reverse ? Math.max(0, (snap.media.find((m) => m.name === c.media)?.duration ?? c.out) - c.out) : c.in,
-      start: c.start, dur: clipDur(c),
-      volume: c.volume, fadeIn: c.fadeIn, fadeOut: c.fadeOut,
-      speed: avgSpeed(c), reverse: c.reverse, preservePitch: c.preservePitch,
-      volumeKeys: c.kf?.volume?.length ? c.kf.volume.map((k) => ({ t: k.t, v: k.v })) : undefined,
-      denoise: c.audio?.denoise, normalize: c.audio?.normalize, voice: c.audio?.voice,
-      stab: c.kind === 'video' && c.stabilize !== 'off' ? c.stabilize : undefined,
-    }));
-  if (!range) return all;
-  const out: typeof all = [];
-  for (const a of all) {
-    const end = a.start + a.dur;
-    if (end <= range.from + 1e-4 || a.start >= range.to - 1e-4) continue;
-    const head = Math.max(0, range.from - a.start); // timeline seconds cut from the front
-    const tail = Math.max(0, end - range.to); // and from the back
-    out.push({
-      ...a,
-      in: a.in + head * a.speed,
-      start: Math.max(0, a.start - range.from),
-      dur: a.dur - head - tail,
-      fadeIn: Math.max(0, a.fadeIn - head),
-      fadeOut: Math.max(0, a.fadeOut - tail),
-      volumeKeys: a.volumeKeys?.map((k) => ({ t: k.t - head, v: k.v })),
-    });
-  }
-  return out;
-}
+/** Audio clips for the server's mixer (AudioClip in server/audio.js; built in lib/audio/mix.ts), cut to `range` and shifted to start at 0. */
+export const audioClips = (snap: ExportSnapshot = snapshotEdit(), range?: { from: number; to: number }) => exportAudioClips(snap, range);
 
 // ---------------------------------------------------------------- source frames
 
@@ -242,7 +205,7 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
   const job = await api.renderExport({
     canvas: { w: W, h: H, fps },
     duration,
-    audio: opts.mute ? [] : audioClips(snap, ranged ? exportRange(p, opts.range) : undefined),
+    audio: opts.mute ? [] : await audioClips(snap, ranged ? exportRange(p, opts.range) : undefined),
     output: { name: opts.name, format: opts.format, quality: opts.quality, bitrate: opts.bitrate, mute: opts.mute },
   });
 

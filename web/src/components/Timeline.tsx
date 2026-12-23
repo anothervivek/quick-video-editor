@@ -19,10 +19,13 @@ import { CutLayer, TransitionPicker } from './timeline/Transitions';
 import { MarkerEditor, MarkerFlags, MarkerLines } from './timeline/Markers';
 import { ContextMenu, MenuState } from './timeline/ContextMenu';
 import { Anchor } from './timeline/Popover';
+import { MixerPanel } from './audio/Mixer';
+import { useAudioView } from '../lib/audio/actions';
 import './timeline/Timeline.css';
 
 const HEAD = 176;
-const TRACK_H: Record<Track['type'], number> = { media: 58, text: 34, audio: 46, effect: 32 };
+const TRACK_H_NORMAL: Record<Track['type'], number> = { media: 58, text: 34, audio: 46, effect: 32 };
+const TRACK_H_TALL: Record<Track['type'], number> = { media: 78, text: 34, audio: 92, effect: 32 };
 const NEW_ROW_H = 40;
 const MIN_PPS = 2;
 const MAX_PPS = 600;
@@ -115,6 +118,9 @@ export function Timeline() {
   const ppsSetting = useEditor((s) => s.pps);
   const media = useEditor((s) => s.media);
   const height = useEditor((s) => s.timelineHeight);
+  const tall = useAudioView((s) => s.tall);
+  const mixerOpen = useAudioView((s) => s.mixer);
+  const TRACK_H = tall ? TRACK_H_TALL : TRACK_H_NORMAL;
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const rulerRef = useRef<HTMLDivElement>(null);
@@ -575,6 +581,7 @@ export function Timeline() {
         duration={duration}
       />
 
+      <div className="ax-tl-body">
       <div className="tl-scroll" ref={scrollRef} onWheel={onWheel} onPointerMove={onHover} onPointerLeave={hideHover}>
         <div className="tl-grid" ref={gridRef} style={{ width: HEAD + contentW }}>
           <div className="tl-row tl-ruler-row">
@@ -643,6 +650,8 @@ export function Timeline() {
           {snapLine !== null && <div className="tl-snap" style={{ left: HEAD + snapLine * pps }} />}
           {marquee && <div className="tlx-marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }} />}
         </div>
+      </div>
+      {mixerOpen && <MixerPanel />}
       </div>
       {picker && <TransitionPicker clipId={picker.clip} anchor={picker.anchor} onClose={closePicker} />}
       {markerEdit && <MarkerEditor id={markerEdit.id} anchor={markerEdit.anchor} onClose={closeMarker} />}

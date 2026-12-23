@@ -75,7 +75,24 @@ export interface ClipAdjust {
   highlights: number; shadows: number; vibrance: number; hue: number; sharpen: number; fade: number; vignette: number;
   lut: { id: string | null; intensity: number };
 }
-export interface ClipAudio { denoise: boolean; normalize: boolean; voice: string }
+/** One effect in a clip's audio rack (catalog in shared/audiofx.js). */
+export interface AudioFx { id: string; on: boolean; params: Record<string, number> }
+export type AudioRole = 'auto' | 'dialogue' | 'music' | 'sfx' | 'ambience';
+export interface AudioDuck { on: boolean; amount: number; attack: number; release: number } // dB, s, s
+export interface ClipAudio {
+  denoise: boolean; // classic noise reduction switch (round 1)
+  normalize: boolean; // level to `lufs` (or `peak`), measured and applied as gain
+  voice: string;
+  gain: number; // dB, on top of volume
+  pan: number; // -100 (left) .. 100 (right); keyframe path 'audio.pan'
+  mute: boolean;
+  role: AudioRole;
+  fx: AudioFx[];
+  normMode: 'loudness' | 'peak';
+  lufs: number; // loudness target
+  peak: number; // peak target, dBFS
+  duck: AudioDuck; // music / ambience: quieter under dialogue
+}
 
 export const DEFAULT_MASK: Mask = { shape: 'none', cx: 0.5, cy: 0.5, w: 0.5, h: 0.5, rot: 0, feather: 0, round: 0, invert: false };
 export const DEFAULT_CHROMA: Chroma = { on: false, color: '#00ff00', strength: 40, shadow: 20 };
@@ -85,7 +102,11 @@ export const DEFAULT_ADJUST: ClipAdjust = {
   highlights: 0, shadows: 0, vibrance: 0, hue: 0, sharpen: 0, fade: 0, vignette: 0,
   lut: { id: null, intensity: 100 },
 };
-export const DEFAULT_CLIP_AUDIO: ClipAudio = { denoise: false, normalize: false, voice: 'none' };
+export const DEFAULT_DUCK: AudioDuck = { on: false, amount: 12, attack: 0.4, release: 0.8 };
+export const DEFAULT_CLIP_AUDIO: ClipAudio = {
+  denoise: false, normalize: false, voice: 'none', gain: 0, pan: 0, mute: false, role: 'auto', fx: [],
+  normMode: 'loudness', lufs: -16, peak: -1, duck: DEFAULT_DUCK,
+};
 
 export interface Marker { id: string; t: number; color: string; note: string }
 
@@ -154,6 +175,9 @@ export interface Track {
   name: string;
   hidden: boolean;
   muted: boolean;
+  volume?: number; // dB fader (0 = unchanged)
+  pan?: number; // -100..100
+  solo?: boolean;
 }
 
 export interface Canvas {
@@ -173,6 +197,8 @@ export interface Project {
   tracks: Track[];
   clips: Clip[];
   markers: Marker[];
+  /** Master fader, dB. */
+  masterVolume?: number;
 }
 
 export const DEFAULT_CANVAS: Canvas = { w: 1920, h: 1080, fps: 30, background: '#000000', auto: true, bgMode: 'color', bgBlur: 50, bgImage: null };
@@ -394,7 +420,7 @@ export function newClip(kind: ClipKind, track: string, start: number, dur: numbe
 /** Fill in anything missing from a saved project. */
 export function normalizeProject(raw: Partial<Project> | undefined): Project {
   const canvas = { ...DEFAULT_CANVAS, ...raw?.canvas };
-  const tracks: Track[] = (raw?.tracks ?? []).map((t) => ({ ...t, hidden: !!t.hidden, muted: !!t.muted }));
+  const tracks: Track[] = (raw?.tracks ?? []).map((t) => ({ ...t, hidden: !!t.hidden, muted: !!t.muted, volume: t.volume ?? 0, pan: t.pan ?? 0, solo: !!t.solo }));
   const ids = new Set(tracks.map((t) => t.id));
   const clips = (raw?.clips ?? [])
     .filter((c) => ids.has(c.track))
@@ -405,8 +431,8 @@ export function normalizeProject(raw: Partial<Project> | undefined): Project {
         text: c.kind === 'text' ? { ...DEFAULT_TEXT, ...c.text } : undefined,
         crop: { ...DEFAULT_CROP, ...c.crop }, mask: { ...DEFAULT_MASK, ...c.mask }, chroma: { ...DEFAULT_CHROMA, ...c.chroma },
         adjust: { ...DEFAULT_ADJUST, ...c.adjust, lut: { ...DEFAULT_ADJUST.lut, ...c.adjust?.lut } },
-        audio: { ...DEFAULT_CLIP_AUDIO, ...c.audio }, kf: c.kf ?? {}, anim: c.anim ?? {}, effects: c.effects ?? [],
+        audio: { ...DEFAULT_CLIP_AUDIO, ...c.audio, duck: { ...DEFAULT_DUCK, ...c.audio?.duck }, fx: c.audio?.fx ?? [] }, kf: c.kf ?? {}, anim: c.anim ?? {}, effects: c.effects ?? [],
       };
     });
-  return { ...(raw?.name ? { name: String(raw.name) } : {}), canvas, tracks, clips, markers: raw?.markers ?? [] };
+  return { ...(raw?.name ? { name: String(raw.name) } : {}), canvas, tracks, clips, markers: raw?.markers ?? [], masterVolume: raw?.masterVolume ?? 0 };
 }
