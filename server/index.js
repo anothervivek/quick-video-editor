@@ -11,7 +11,7 @@ import { startExport } from './export.js';
 import { getJob, cancelJob } from './jobs.js';
 import { startStabilize, stabilizeStatus } from './stabilize.js';
 import { startReverse, reverseStatus } from './reverse.js';
-import { startAudioFx, audioFxStatus } from './audiofx.js';
+import { startAudioFx, audioFxStatus, measureAudio, speechRanges, finePeaks } from './audiofx.js';
 import { streamFrames } from './frames.js';
 import { startRenderExport, postFrames, finishRender, warmEncoders } from './render-export.js';
 import { listVoices, makeSpeech, previewSpeech } from './tts.js';
@@ -113,6 +113,9 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1' 
   // ---------- Processed sound for the preview (noise reduction, voice effects) ----------
   app.get('/api/media/:name/afx', h(async (req, res) => res.json(await audioFxStatus(req.params.name, req.query))));
   app.post('/api/media/:name/afx', h(async (req, res) => res.json(await startAudioFx(req.params.name, req.query))));
+  app.get('/api/media/:name/loudness', h(async (req, res) => res.json(await measureAudio(req.params.name, req.query))));
+  app.get('/api/media/:name/speech', h(async (req, res) => res.json(await speechRanges(req.params.name, req.query))));
+  app.get('/api/media/:name/peaks', h(async (req, res) => res.json(await finePeaks(req.params.name, req.query.rate))));
 
   // ---------- Sound effects, extracted audio, voiceover ----------
   app.get('/api/sfx', h(async (req, res) => res.json(await listSfx())));
