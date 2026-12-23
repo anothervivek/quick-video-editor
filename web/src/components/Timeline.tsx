@@ -441,7 +441,7 @@ export function Timeline() {
         : { ...p0, clips: p0.clips.map((c) => (ids.has(c.id) ? trimClip(c, side, edge) : c)) };
       changed = Math.abs(edge - edge0) > 1e-6;
       setSnapLine(line);
-      setTrimTip({ x: ev.clientX, y: ev.clientY, text: `${edge - edge0 >= 0 ? '+' : '−'}${fmtTime(Math.abs(edge - edge0), project.canvas.fps)}${targets.length > 1 ? ` · ${targets.length} clips` : ''}` });
+      setTrimTip({ x: ev.clientX, y: ev.clientY, text: `${edge - edge0 >= 0 ? '+' : '−'}${Math.abs(edge - edge0).toFixed(2)} s${targets.length > 1 ? ` · ${targets.length} clips` : ''}` });
       updateProject(() => p);
     };
     const up = () => {
@@ -491,7 +491,7 @@ export function Timeline() {
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
   };
-  const sign = (v: number) => `${v >= 0 ? '+' : '−'}${fmtTime(Math.abs(v), project.canvas.fps)}`;
+  const sign = (v: number) => `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(2)} s`;
   const nameOf = (c: Clip) => (c.kind === 'text' ? c.text?.content.split('\n')[0] || 'Text' : c.media ?? c.kind);
 
   const startRipple = (e: React.PointerEvent, clip: Clip, side: 'l' | 'r') => {

@@ -120,15 +120,22 @@ export function score(q: string, text: string): number {
   for (const w of words) {
     const i = t.indexOf(w);
     if (i >= 0) { total += 100 - Math.min(60, i) + (i === 0 || /[\s:(]/.test(t[i - 1]) ? 40 : 0); continue; }
-    // Letters in order (initials and typos with gaps).
-    let j = 0, gaps = 0, last = -1;
-    for (const ch of w) {
-      const k = t.indexOf(ch, last + 1);
-      if (k < 0) return -1;
-      if (last >= 0 && k > last + 1) gaps++;
-      last = k;
-      j++;
-    }
+    // Initials ("mcc" = Make compound clip) or letters in order inside one word (with at most two gaps).
+    const tokens = t.split(/[^a-z0-9]+/).filter(Boolean);
+    const initials = tokens.map((x) => x[0]).join('');
+    let gaps = 0;
+    if (initials.includes(w)) { total += 45; continue; }
+    const inWord = tokens.some((tok) => {
+      let last = -1; gaps = 0;
+      for (const ch of w) {
+        const k = tok.indexOf(ch, last + 1);
+        if (k < 0) return false;
+        if (last >= 0 && k > last + 1) gaps++;
+        last = k;
+      }
+      return gaps <= 2;
+    });
+    if (!inWord) return -1;
     total += Math.max(1, 40 - gaps * 8);
   }
   return total;
