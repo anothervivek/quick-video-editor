@@ -5,7 +5,7 @@ import { createStore, useStore } from './store';
 import { api, LutEntry, MediaItem, Preset, StabStatus } from './api';
 import { DEFAULT_PARAMS, GradeParams, normalizeParams } from './grade';
 import { Lut3D, decodeImage, lutFromImage, parseCube, sampleLut } from './lut';
-import { EMPTY_PROJECT, Project, newClip, newTrack, normalizeProject } from './project';
+import { EMPTY_PROJECT, Project, newClip, newTrack, normalizeProject, sortOffline } from './project';
 
 export type LeftTab = 'media' | 'audio' | 'text' | 'stickers' | 'effects' | 'transitions' | 'captions' | 'filters';
 /** 'clip' shows the selected clip, or the project settings when nothing is selected. */
@@ -378,12 +378,11 @@ export function saveSession(unloading = false) {
 }
 
 export function applySaved(saved: { project?: Partial<Project>; params?: unknown; time?: unknown }, media: MediaItem[]) {
-  const project = normalizeProject(saved.project);
-  const known = new Set(media.map((m) => m.name));
-  const missing = project.clips.filter((c) => c.media && !known.has(c.media));
-  if (missing.length) toast(`${missing.length} clip${missing.length > 1 ? 's' : ''} removed: media file not found`);
+  // Clips whose media file is missing are kept aside (project.offline) for "Relink media".
+  const { project, missing } = sortOffline(normalizeProject(saved.project), new Set(media.map((m) => m.name)));
+  if (missing) toast(`${missing} media file${missing > 1 ? 's are' : ' is'} missing: those clips are offline. Use Relink in the top bar.`);
   editor.set({
-    project: { ...project, clips: project.clips.filter((c) => !c.media || known.has(c.media)) },
+    project,
     params: normalizeParams(saved.params as Partial<GradeParams>),
     time: Number(saved.time) || 0,
   });

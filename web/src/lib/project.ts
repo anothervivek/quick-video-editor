@@ -484,3 +484,24 @@ function normalizeTracks(rawTracks: Track[] | undefined, rawClips: Clip[] | unde
     });
   return { tracks, clips };
 }
+
+/**
+ * Missing media: clips whose file isn't among `known` move to `offline` (kept,
+ * saved, relinkable); offline clips whose file is back return to their track
+ * when it still exists and the spot is free. Pure; used when an edit is loaded.
+ */
+export function sortOffline(p: Project, known: Set<string>): { project: Project; missing: number; back: number } {
+  const gone = p.clips.filter((c) => c.media && !known.has(c.media));
+  let clips = gone.length ? p.clips.filter((c) => !c.media || known.has(c.media)) : p.clips;
+  const offline: Clip[] = [];
+  let back = 0;
+  for (const c of p.offline ?? []) {
+    const ok = c.media && known.has(c.media) && p.tracks.some((t) => t.id === c.track)
+      && !collides({ ...p, clips }, c.track, c.start, clipEnd(c), new Set());
+    if (ok) { clips = [...clips, c]; back++; } else offline.push(c);
+  }
+  const all = [...offline, ...gone];
+  if (!gone.length && !back) return { project: p, missing: 0, back: 0 };
+  const { offline: _old, ...rest } = p;
+  return { project: { ...rest, clips, ...(all.length ? { offline: all } : {}) }, missing: new Set(gone.map((c) => c.media)).size, back };
+}
