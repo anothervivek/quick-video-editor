@@ -18,18 +18,24 @@ import { TRANSITIONS } from './transitions';
 
 const PLACE_VERT = `#version 300 es
 uniform mat3 uM; // unit quad (u right, v down) -> clip space
+uniform mat3 uMC; // the same quad -> clip space of the canvas (differs from uM when drawing a clip's own local texture)
+uniform float uCanvasW; // device px
 out vec2 vUv;
+out float vSplitX; // canvas x (device px) of this point, for the before/after split
 void main() {
   int i = gl_VertexID;
   vec2 p = vec2((i == 1 || i == 2 || i == 4) ? 1.0 : 0.0, (i == 2 || i == 4 || i == 5) ? 1.0 : 0.0);
   vUv = p;
+  vSplitX = ((uMC * vec3(p, 1.0)).x * 0.5 + 0.5) * uCanvasW;
   gl_Position = vec4((uM * vec3(p, 1.0)).xy, 0.0, 1.0);
 }`;
+
 
 const PLACE_FRAG = `#version 300 es
 precision highp float;
 precision highp sampler3D;
 in vec2 vUv;
+in float vSplitX;
 out vec4 outColor;
 uniform sampler2D uTex;
 uniform sampler2D uMatte;
@@ -57,6 +63,7 @@ uniform float uMaskRound; // 0..1
 uniform bool uMaskInvert;
 uniform vec2 uBoxPx;
 uniform float uWipe; // -1 = off
+uniform bool uPremulIn; // the source is already premultiplied (a clip's own texture after its effects)
 const vec3 LW = vec3(0.2126, 0.7152, 0.0722);
 
 vec2 cbcr(vec3 c) { return vec2(-0.1146 * c.r - 0.3854 * c.g + 0.5 * c.b, 0.5 * c.r - 0.4542 * c.g - 0.0458 * c.b); }
@@ -116,7 +123,7 @@ void main() {
   vec2 cu = vec2(uCrop.x + q.x * (1.0 - uCrop.x - uCrop.z), uCrop.y + q.y * (1.0 - uCrop.y - uCrop.w));
   vec2 uv = vec2(uFlip.x > 0.5 ? 1.0 - cu.x : cu.x, uFlip.y > 0.5 ? cu.y : 1.0 - cu.y);
   vec4 s = texture(uTex, uv);
-  vec3 c = s.rgb;
+  vec3 c = uPremulIn ? (s.a > 1e-5 ? s.rgb / s.a : vec3(0.0)) : s.rgb;
   float alpha = s.a;
   if (uChroma) {
     float d = distance(cbcr(c), cbcr(uKey));
@@ -126,7 +133,7 @@ void main() {
     c = mix(c, vec3(dot(c, LW)), spill * 0.9);
   }
   if (uUseMatte) alpha *= refinedMatte(uv, s.rgb);
-  if (uGrade && gl_FragCoord.x >= uSplit) {
+  if (uGrade && vSplitX >= uSplit) {
     if (uSharpen > 0.0) {
       float w[5] = float[](1.0, 4.0, 6.0, 4.0, 1.0);
       float blur = 0.0;
@@ -165,13 +172,39 @@ uniform float uTime;
 uniform float uProgress;
 uniform float uIntensity;
 uniform float uP[8];
+uniform float uPass; // multi-pass effects: 0, 1, ...
+uniform float uUnit; // px of this picture per canvas height (effect sizes are relative to the canvas, not the clip)
+uniform sampler2D uBlurTex; // effects with a blur: the blurred input
 vec4 src(vec2 uv) { return texture(uTex, vec2(uv.x, 1.0 - uv.y)); }
+vec4 blurred(vec2 uv) { return texture(uBlurTex, vec2(uv.x, 1.0 - uv.y)); }
 vec4 from(vec2 uv) { return texture(uTex, vec2(uv.x, 1.0 - uv.y)); }
 vec4 to(vec2 uv) { return texture(uTex2, vec2(uv.x, 1.0 - uv.y)); }
 `;
 
 const COPY_GLSL = `vec4 effect(vec2 uv) { return src(uv); }`;
-const GBLUR_GLSL = `vec4 effect(vec2 uv) { return blur9(uv, vec2(uP[0], uP[1]) / uRes); }`;
+// Blur pyramid: 4x4 box downsample, separable gaussian (sigma uP[0] texels along
+// (uP[1], uP[2])), smooth B-spline bicubic upsample. Each reads uTex at its own size.
+const SYS_GLSL: Record<string, string> = {
+  copy: COPY_GLSL,
+  // A sub-rectangle (uP: x, y, w, h as fractions, top-down) of the input.
+  sub: `vec4 effect(vec2 uv) { return src(vec2(uP[0], uP[1]) + uv * vec2(uP[2], uP[3])); }`,
+  down: `vec4 effect(vec2 uv) { vec2 t = 1.0 / vec2(textureSize(uTex, 0));
+    return 0.25 * (src(uv + vec2(-t.x, -t.y)) + src(uv + vec2(t.x, -t.y)) + src(uv + vec2(-t.x, t.y)) + src(uv + vec2(t.x, t.y))); }`,
+  gauss: `vec4 effect(vec2 uv) {
+    vec2 t = vec2(uP[1], uP[2]) / vec2(textureSize(uTex, 0));
+    float sg = max(uP[0], 0.3); int R = int(min(ceil(sg * 3.0), 24.0));
+    vec4 s = src(uv); float ws = 1.0;
+    for (int i = 1; i <= 24; i++) { if (i > R) break; float w = exp(-float(i * i) / (2.0 * sg * sg));
+      s += (src(uv + t * float(i)) + src(uv - t * float(i))) * w; ws += 2.0 * w; }
+    return s / ws; }`,
+  up: `vec4 effect(vec2 uv) {
+    vec2 sz = vec2(textureSize(uTex, 0)); vec2 p = vec2(uv.x, 1.0 - uv.y) * sz - 0.5; vec2 f = fract(p); p -= f;
+    vec2 w0 = (1.0 - f) * (1.0 - f) * (1.0 - f) / 6.0, w1 = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0;
+    vec2 w2 = (1.0 + 3.0 * f + 3.0 * f * f - 3.0 * f * f * f) / 6.0, w3 = f * f * f / 6.0;
+    vec2 g0 = w0 + w1, g1 = w2 + w3, h0 = (w1 / g0 - 1.0 + p + 0.5) / sz, h1 = (w3 / g1 + 1.0 + p + 0.5) / sz;
+    return g0.y * (g0.x * texture(uTex, h0) + g1.x * texture(uTex, vec2(h1.x, h0.y)))
+         + g1.y * (g0.x * texture(uTex, vec2(h0.x, h1.y)) + g1.x * texture(uTex, h1)); }`,
+};
 
 const BLEND_FRAG = `#version 300 es
 precision highp float;
@@ -299,7 +332,8 @@ export interface FrameDesc { items: FrameItem[]; bg?: FrameBackground }
 // ---------------------------------------------------------------- renderer
 
 interface Tex { tex: WebGLTexture; w: number; h: number }
-interface Target { fbo: WebGLFramebuffer; tex: WebGLTexture; w: number; h: number }
+interface Target { fbo: WebGLFramebuffer; tex: WebGLTexture; w: number; h: number; hf?: boolean }
+interface Pooled { t: Target; busy: boolean; last: number }
 interface Prog { p: WebGLProgram; u: Record<string, WebGLUniformLocation | null> }
 
 export class Renderer {
@@ -307,13 +341,16 @@ export class Renderer {
   private place: Prog;
   private blendP: Prog;
   private finalP: Prog;
+  /** Scratch targets of any size (clip-local textures, blur pyramids), reused across frames. */
+  private pool: Pooled[] = [];
+  private poolClock = 0;
+  private halfFloat = false;
   private passes = new Map<string, Prog | null>();
   private lutTex: WebGLTexture;
   private lutSize = 2;
   private clipLuts = new Map<string, { tex: WebGLTexture; size: number }>();
   private textures = new Map<string, Tex>();
   private targets: Record<'compA' | 'compB' | 'layerA' | 'layerB' | 'tmp' | 'tmp2' | 'tr' | 'out', Target>;
-  private small: Target[];
   private finish: Finish = { vignette: 0, vignetteSize: 0.5, noise: 0, unsharp: 0 };
   private projW = 1920;
   private projH = 1080;
@@ -329,6 +366,8 @@ export class Renderer {
     this.place = this.program(PLACE_VERT, PLACE_FRAG);
     this.blendP = this.program(FULL_VERT, BLEND_FRAG);
     this.finalP = this.program(FULL_VERT, FINAL_FRAG);
+    // Blur pyramids in half float: no banding in big soft gradients.
+    this.halfFloat = !!gl.getExtension('EXT_color_buffer_float');
 
     this.lutTex = this.new3D();
     this.setLut({ size: 2, data: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0, 0, 0, 1, 1, 0, 1, 0, 1, 1, 1, 1, 1]) });
@@ -337,7 +376,6 @@ export class Renderer {
 
     const t = () => this.newTarget(2, 2);
     this.targets = { compA: t(), compB: t(), layerA: t(), layerB: t(), tmp: t(), tmp2: t(), tr: t(), out: t() };
-    this.small = [t(), t()];
     this.resize(2, 2);
   }
 
@@ -368,18 +406,18 @@ export class Renderer {
   }
 
   /** Effect / transition programs, compiled on first use. */
-  private pass(kind: 'fx' | 'tr' | 'sys', id: string): Prog | null {
+  private pass(kind: 'fx' | 'tr' | 'sys' | 'prep', id: string): Prog | null {
     const key = kind + ':' + id;
     if (this.passes.has(key)) return this.passes.get(key)!;
     let body: string | undefined;
-    if (kind === 'sys') body = id === 'copy' ? COPY_GLSL : GBLUR_GLSL;
+    if (kind === 'sys') body = SYS_GLSL[id];
     else if (kind === 'fx') body = EFFECTS.find((e) => e.id === id)?.glsl;
+    else if (kind === 'prep') body = EFFECTS.find((e) => e.id === id)?.prep;
     else body = TRANSITIONS.find((t) => t.id === id)?.glsl;
     let prog: Prog | null = null;
     if (body) {
-      const main = kind === 'tr'
-        ? 'void main() { outColor = transition(vec2(vUv.x, 1.0 - vUv.y)); }'
-        : 'void main() { outColor = effect(vec2(vUv.x, 1.0 - vUv.y)); }';
+      const fn = kind === 'tr' ? 'transition' : kind === 'prep' ? 'prep' : 'effect';
+      const main = `void main() { outColor = ${fn}(vec2(vUv.x, 1.0 - vUv.y)); }`;
       try {
         prog = this.program(FULL_VERT, PASS_HEAD + GLSL_HELPERS + body + '\n' + main);
       } catch (err) {
@@ -408,11 +446,11 @@ export class Renderer {
     return t;
   }
 
-  private newTarget(w: number, h: number): Target {
+  private newTarget(w: number, h: number, hf = false): Target {
     const gl = this.gl;
     const tex = this.newTexture();
     const fbo = gl.createFramebuffer()!;
-    const t = { fbo, tex, w: 0, h: 0 };
+    const t = { fbo, tex, w: 0, h: 0, hf };
     this.sizeTarget(t, w, h);
     return t;
   }
@@ -421,7 +459,8 @@ export class Renderer {
     if (t.w === w && t.h === h) return;
     const gl = this.gl;
     gl.bindTexture(gl.TEXTURE_2D, t.tex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    if (t.hf) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+    else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, t.fbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.tex, 0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -432,8 +471,37 @@ export class Renderer {
     this.canvas.width = w;
     this.canvas.height = h;
     for (const t of Object.values(this.targets)) this.sizeTarget(t, w, h);
-    const sw = Math.max(2, Math.round(w / 4)), sh = Math.max(2, Math.round(h / 4));
-    for (const t of this.small) this.sizeTarget(t, sw, sh);
+  }
+
+  /** A scratch target of exactly w x h (free it with release). */
+  private acquire(w: number, h: number, hf = false): Target {
+    w = Math.max(1, Math.round(w)); h = Math.max(1, Math.round(h));
+    hf = hf && this.halfFloat;
+    let e = this.pool.find((x) => !x.busy && !!x.t.hf === hf && x.t.w === w && x.t.h === h);
+    if (!e) {
+      e = { t: this.newTarget(w, h, hf), busy: false, last: 0 };
+      this.pool.push(e);
+    }
+    e.busy = true;
+    e.last = ++this.poolClock;
+    return e.t;
+  }
+
+  private release(...ts: (Target | null | undefined)[]) {
+    for (const t of ts) { const e = t && this.pool.find((x) => x.t === t); if (e) e.busy = false; }
+  }
+
+  /** Drop scratch targets nobody used for a while (sizes change while clips animate). */
+  private trimPool() {
+    const gl = this.gl;
+    const keep = 24;
+    this.pool.sort((a, b) => b.last - a.last);
+    this.pool = this.pool.filter((e, i) => {
+      if (e.busy) return true;
+      if (i < keep && this.poolClock - e.last < 400) return true;
+      gl.deleteTexture(e.t.tex); gl.deleteFramebuffer(e.t.fbo);
+      return false;
+    });
   }
 
   private bindTarget(t: Target | null) {
@@ -568,22 +636,77 @@ export class Renderer {
 
   // ------------------------------------------------------------ drawing
 
-  /** Draw a layer onto a transparent target (premultiplied), then run its effects. Returns the target holding the result. */
+  /** Unit quad (u right, v down) -> canvas clip space for a layer box. */
+  private boxMatrix(box: Box): number[] {
+    const { cx, cy, w, h } = box;
+    const a = (box.rot * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
+    const PW = this.projW, PH = this.projH;
+    const a1 = (2 * cos * w) / PW, b1 = (-2 * sin * h) / PW, c1 = (2 * (cx - 0.5 * cos * w + 0.5 * sin * h)) / PW - 1;
+    const a2 = (-2 * sin * w) / PH, b2 = (-2 * cos * h) / PH, c2 = 1 - (2 * (cy - 0.5 * sin * w - 0.5 * cos * h)) / PH;
+    return [a1, a2, 0, b1, b2, 0, c1, c2, 1];
+  }
+
+  /**
+   * Draw a layer onto a transparent target (premultiplied), then run its effects.
+   * Returns the target holding the result.
+   *
+   * A clip with effects is first drawn into its own texture (the size of its box,
+   * unrotated), the effects run there, and the result is placed on the canvas.
+   * So effects see only the clip: a blur keeps its edges, a letterbox or a split
+   * screen fits the clip, a zoom centres on it, whatever the clip's size and place.
+   */
   private drawLayer(l: LayerDesc, target: Target, spare: Target, splitPx: number): Target | null {
     const gl = this.gl;
     const t = this.textures.get(l.key);
     if (!t) return null;
+    const effects = (l.effects ?? []).filter((fx) => this.pass('fx', fx.id));
+    const canvasM = this.boxMatrix(l.box);
+    const k = target.w / this.projW;
+    const { w, h } = l.box;
+    if (!effects.length) {
+      this.clear(target);
+      this.placeLayer(l, t, target, canvasM, canvasM, k, splitPx, 'all');
+      return target;
+    }
+    // Local texture: box size in device px, at most 4096 px (and the GL limit) on its long side.
+    const maxSide = Math.min(4096, this.gl.getParameter(gl.MAX_TEXTURE_SIZE) as number);
+    let lw = Math.max(2, w * k), lh = Math.max(2, h * k);
+    const over = Math.max(lw, lh) / maxSide;
+    if (over > 1) { lw /= over; lh /= over; }
+    let cur = this.acquire(lw, lh);
+    this.clear(cur);
+    this.placeLayer(l, t, cur, [2, 0, 0, 0, -2, 0, -1, 1, 1], canvasM, k, splitPx, 'source');
+    const unit = this.canvas.height * (lw / Math.max(2, w * k));
+    for (const fx of effects) {
+      const next = this.acquire(cur.w, cur.h);
+      if (this.runEffect(fx, cur, next, unit)) { this.release(cur); cur = next; } else this.release(next);
+    }
+    // Place the result on the canvas; the mask and the wipe cut it there, after the effects.
     this.clear(target);
+    this.placeLayer(l, { tex: cur.tex, w: cur.w, h: cur.h }, target, canvasM, canvasM, k, splitPx, 'shape');
+    this.release(cur);
+    void spare;
+    return target;
+  }
+
+  /**
+   * The place pass into `out` (cleared by the caller). Stages: 'all' = source ->
+   * crop, key, matte, grade, LUTs, mask, wipe; 'source' = all but the mask and the
+   * wipe (a clip's local texture, before its effects); 'shape' = only the mask and
+   * the wipe, from a premultiplied local texture.
+   */
+  private placeLayer(l: LayerDesc, t: Tex, out: Target, quadM: number[], canvasM: number[], k: number, splitPx: number, stage: 'all' | 'source' | 'shape') {
+    const gl = this.gl;
+    this.bindTarget(out);
     gl.disable(gl.BLEND);
     const P = this.place, u = P.u;
     gl.useProgram(P.p);
-    const k = target.w / this.projW;
-    const { cx, cy, w, h } = l.box;
-    const a = (l.box.rot * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
-    const PW = this.projW, PH = this.projH;
-    const a1 = (2 * cos * w) / PW, b1 = (-2 * sin * h) / PW, c1 = (2 * (cx - 0.5 * cos * w + 0.5 * sin * h)) / PW - 1;
-    const a2 = (-2 * sin * w) / PH, b2 = (-2 * cos * h) / PH, c2 = 1 - (2 * (cy - 0.5 * sin * w - 0.5 * cos * h)) / PH;
-    gl.uniformMatrix3fv(u.uM, false, [a1, a2, 0, b1, b2, 0, c1, c2, 1]);
+    const { w, h } = l.box;
+    const src = stage !== 'shape', shape = stage !== 'source';
+    gl.uniform1i(u.uPremulIn, src ? 0 : 1);
+    gl.uniformMatrix3fv(u.uM, false, quadM);
+    gl.uniformMatrix3fv(u.uMC, false, canvasM);
+    gl.uniform1f(u.uCanvasW, this.canvas.width);
 
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, t.tex);
@@ -592,13 +715,13 @@ export class Renderer {
     gl.bindTexture(gl.TEXTURE_3D, this.lutTex);
     gl.uniform1i(u.uLut, 1);
     gl.uniform1f(u.uLutSize, this.lutSize);
-    const clip = l.clipLut ? this.clipLuts.get(l.clipLut) : undefined;
+    const clip = src && l.clipLut ? this.clipLuts.get(l.clipLut) : undefined;
     gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(gl.TEXTURE_3D, clip ? clip.tex : this.lutTex);
     gl.uniform1i(u.uClipLut, 2);
     gl.uniform1f(u.uClipLutSize, clip ? clip.size : this.lutSize);
     gl.uniform1i(u.uUseClipLut, clip ? 1 : 0);
-    const matte = l.matte ? this.textures.get(l.matte) : undefined;
+    const matte = src && l.matte ? this.textures.get(l.matte) : undefined;
     gl.activeTexture(gl.TEXTURE3);
     gl.bindTexture(gl.TEXTURE_2D, matte ? matte.tex : this.blank);
     gl.uniform1i(u.uMatte, 3);
@@ -608,18 +731,18 @@ export class Renderer {
     gl.uniform1f(u.uSharpen, this.finish.unsharp);
     gl.uniform1f(u.uSplit, splitPx);
     gl.uniform2f(u.uTexel, 1 / Math.max(1, w * k), 1 / Math.max(1, h * k));
-    gl.uniform1i(u.uGrade, l.graded ? 1 : 0);
-    gl.uniform2f(u.uFlip, l.flipH ? 1 : 0, l.flipV ? 1 : 0);
-    const cr = l.crop ?? { l: 0, t: 0, r: 0, b: 0 };
+    gl.uniform1i(u.uGrade, src && l.graded ? 1 : 0);
+    gl.uniform2f(u.uFlip, src && l.flipH ? 1 : 0, src && l.flipV ? 1 : 0);
+    const cr = (src && l.crop) || { l: 0, t: 0, r: 0, b: 0 };
     gl.uniform4f(u.uCrop, cr.l, cr.t, cr.r, cr.b);
-    const ch = l.chroma;
+    const ch = src ? l.chroma : null;
     gl.uniform1i(u.uChroma, ch?.on ? 1 : 0);
     if (ch?.on) {
       const hex = /^#?([0-9a-f]{6})$/i.exec(ch.color)?.[1] ?? '00ff00';
       gl.uniform3f(u.uKey, parseInt(hex.slice(0, 2), 16) / 255, parseInt(hex.slice(2, 4), 16) / 255, parseInt(hex.slice(4, 6), 16) / 255);
       gl.uniform2f(u.uKeyAmt, 0.02 + (ch.strength / 100) * 0.3, 0.01 + (ch.shadow / 100) * 0.15);
     }
-    const m = l.mask;
+    const m = shape ? l.mask : null;
     gl.uniform1i(u.uMaskShape, m ? MASK_INDEX[m.shape] ?? 0 : 0);
     gl.uniform2f(u.uBoxPx, w, h);
     if (m && m.shape !== 'none') {
@@ -630,19 +753,74 @@ export class Renderer {
       gl.uniform1f(u.uMaskRound, m.round / 100);
       gl.uniform1i(u.uMaskInvert, m.invert ? 1 : 0);
     }
-    gl.uniform1f(u.uWipe, l.wipe == null ? -1 : l.wipe * 1.02);
+    gl.uniform1f(u.uWipe, !shape || l.wipe == null ? -1 : l.wipe * 1.02);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
+  }
 
-    // Clip effects, ping-ponging between the two targets.
-    let cur = target, other = spare;
-    for (const fx of l.effects ?? []) {
-      if (this.runPass('fx', fx.id, cur, null, other, fx)) [cur, other] = [other, cur];
+  /**
+   * Run one effect from `a` into `out` (same size). Handles the effect's blur
+   * (the blurred input is bound as uBlurTex) and multi-pass effects.
+   */
+  private runEffect(fx: EffectPass, a: Target, out: Target, unit: number): boolean {
+    const def = EFFECTS.find((e) => e.id === fx.id);
+    if (!def || !this.pass('fx', fx.id)) return false;
+    let blurT: Target | null = null;
+    if (def.blur) {
+      const sigma = def.blur(fx.params, fx.intensity) * unit;
+      let srcT = a, prepT: Target | null = null;
+      if (def.prep && this.pass('prep', fx.id)) {
+        prepT = this.acquire(a.w, a.h);
+        this.runPass('prep', fx.id, a, null, prepT, fx, null, 0, unit);
+        srcT = prepT;
+      }
+      blurT = this.blur(srcT, sigma);
+      this.release(prepT);
     }
-    return cur;
+    const n = Math.max(1, def.passes ?? 1);
+    let from = a;
+    const tmp = n > 1 ? this.acquire(a.w, a.h) : null;
+    for (let i = 0; i < n; i++) {
+      // The last pass lands in `out`.
+      const to = (n - 1 - i) % 2 === 0 ? out : tmp!;
+      this.runPass('fx', fx.id, from, null, to, fx, blurT, i, unit);
+      from = to;
+    }
+    this.release(tmp, blurT);
+    return true;
+  }
+
+  /**
+   * Gaussian blur of `src` (sigma in its px) into a new scratch target of the same
+   * size (caller releases). Big blurs run on a downsampled pyramid in half float,
+   * then come back up with a smooth bicubic filter: no rings, steps or banding,
+   * and edges clamp (the picture's border pixels extend, nothing dark creeps in).
+   */
+  private blur(src: Target, sigma: number): Target {
+    const out = this.acquire(src.w, src.h);
+    if (!(sigma > 0.3)) { this.runPass('sys', 'copy', src, null, out, {}); return out; }
+    const levels = Math.max(0, Math.min(8, Math.ceil(Math.log2(sigma / 3))));
+    let cur = src;
+    const temps: Target[] = [];
+    for (let i = 0; i < levels; i++) {
+      if (cur.w <= 2 && cur.h <= 2) break;
+      const next = this.acquire(Math.ceil(cur.w / 2), Math.ceil(cur.h / 2), true);
+      this.runPass('sys', 'down', cur, null, next, {});
+      temps.push(next);
+      cur = next;
+    }
+    const f = src.w / cur.w;
+    // The downsample boxes already blurred a little (about 0.42 texel^2 at the last level).
+    const s = Math.sqrt(Math.max(0.09, (sigma / f) ** 2 - (temps.length ? 0.42 : 0)));
+    const h1 = this.acquire(cur.w, cur.h, true), h2 = this.acquire(cur.w, cur.h, true);
+    this.runPass('sys', 'gauss', cur, null, h1, { params: [s, 1, 0] });
+    this.runPass('sys', 'gauss', h1, null, h2, { params: [s, 0, 1] });
+    this.runPass('sys', temps.length ? 'up' : 'copy', h2, null, out, {});
+    this.release(h1, h2, ...temps);
+    return out;
   }
 
   /** Run an effect/transition program from `a` (and `b`) into `out`. */
-  private runPass(kind: 'fx' | 'tr' | 'sys', id: string, a: Target, b: Target | null, out: Target, fx: Partial<EffectPass>): boolean {
+  private runPass(kind: 'fx' | 'tr' | 'sys' | 'prep', id: string, a: Target, b: Target | null, out: Target, fx: Partial<EffectPass>, blurT: Target | null = null, passIndex = 0, unit = 0): boolean {
     const P = this.pass(kind, id);
     if (!P) return false;
     const gl = this.gl;
@@ -655,7 +833,12 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, b ? b.tex : a.tex);
     gl.uniform1i(P.u.uTex2, 1);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, blurT ? blurT.tex : a.tex);
+    gl.uniform1i(P.u.uBlurTex, 2);
     gl.activeTexture(gl.TEXTURE0);
+    gl.uniform1f(P.u.uPass, passIndex);
+    gl.uniform1f(P.u.uUnit, unit > 0 ? unit : this.canvas.height);
     gl.uniform2f(P.u.uRes, out.w, out.h);
     gl.uniform1f(P.u.uTime, fx.time ?? 0);
     gl.uniform1f(P.u.uProgress, fx.progress ?? 0);
@@ -665,6 +848,61 @@ export class Renderer {
     gl.uniform1fv(P.u.uP, params);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     return true;
+  }
+
+  /** Axis-aligned bounds of a box in device px (top-down). */
+  private bounds(b: Box) {
+    const k = this.canvas.width / this.projW;
+    const a = (b.rot * Math.PI) / 180, c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a));
+    const hw = (b.w * c + b.h * s) / 2, hh = (b.w * s + b.h * c) / 2;
+    return { x0: (b.cx - hw) * k, y0: (b.cy - hh) * k, x1: (b.cx + hw) * k, y1: (b.cy + hh) * k };
+  }
+
+  /**
+   * Run a transition between two placed layers (canvas-size, premultiplied) into T.tr.
+   * It runs in the frame of the two clips (the union of their bounds), so on a
+   * clip that doesn't fill the canvas (a 16:9 shot in a 9:16 edit) a push, spin or
+   * zoom moves the picture inside its own frame and a dip to black darkens only it.
+   */
+  private transition(item: Extract<FrameItem, { type: 'transition' }>, a: Target, b: Target, splitPx: number): Target {
+    const T = this.targets, W = this.canvas.width, H = this.canvas.height;
+    const def = TRANSITIONS.find((x) => x.id === item.id);
+    const boxes = [item.from?.box, item.to?.box].filter((x): x is Box => !!x).map((x) => this.bounds(x));
+    let x0 = 0, y0 = 0, x1 = W, y1 = H;
+    if (boxes.length) {
+      x0 = Math.max(0, Math.floor(Math.min(...boxes.map((r) => r.x0)) + 0.01));
+      y0 = Math.max(0, Math.floor(Math.min(...boxes.map((r) => r.y0)) + 0.01));
+      x1 = Math.min(W, Math.ceil(Math.max(...boxes.map((r) => r.x1)) - 0.01));
+      y1 = Math.min(H, Math.ceil(Math.max(...boxes.map((r) => r.y1)) - 0.01));
+    }
+    const full = x1 - x0 >= W - 1 && y1 - y0 >= H - 1;
+    const bw = x1 - x0, bh = y1 - y0;
+    if (bw < 2 || bh < 2) { this.clear(T.tr); return T.tr; }
+    let la = a, lb = b;
+    if (!full) {
+      la = this.acquire(bw, bh); lb = this.acquire(bw, bh);
+      const sub = [x0 / W, y0 / H, bw / W, bh / H];
+      this.runPass('sys', 'sub', a, null, la, { params: sub });
+      this.runPass('sys', 'sub', b, null, lb, { params: sub });
+    }
+    // Transitions with a blur see both pictures blurred by the amount for this moment.
+    const sigma = def?.blur ? def.blur(item.progress) * H : 0;
+    const ba = sigma > 0.3 ? this.blur(la, sigma) : null, bb = sigma > 0.3 ? this.blur(lb, sigma) : null;
+    const out = full ? T.tr : this.acquire(bw, bh);
+    if (!this.runPass('tr', item.id, ba ?? la, bb ?? lb, out, { progress: item.progress, params: item.params }, null, 0, H)) {
+      this.runPass('tr', 'dissolve', la, lb, out, { progress: item.progress });
+    }
+    this.release(ba, bb);
+    if (full) return T.tr;
+    // Back onto the canvas, pixel for pixel.
+    const k = W / this.projW;
+    const box: Box = { cx: (x0 + bw / 2) / k, cy: (y0 + bh / 2) / k, w: bw / k, h: bh / k, rot: 0 };
+    const l: LayerDesc = { key: '', box, opacity: 1, blend: 'normal', graded: false, flipH: false, flipV: false };
+    const m = this.boxMatrix(box);
+    this.clear(T.tr);
+    this.placeLayer(l, { tex: out.tex, w: bw, h: bh }, T.tr, m, m, k, splitPx, 'shape');
+    this.release(la, lb, out);
+    return T.tr;
   }
 
   /** Blend a premultiplied layer target onto the composite. Returns the new composite. */
@@ -698,18 +936,12 @@ export class Renderer {
       }
       return;
     }
-    // Blur at quarter resolution: place, then a few separable passes.
-    const [s0, s1] = this.small;
+    // Gaussian blur pyramid (bg.blur 100 = sigma 15% of the height).
     const res = this.drawLayer({ ...bg.layer, effects: [] }, T.tmp, T.tmp2, splitPx);
     if (!res) return;
-    this.runPass('sys', 'copy', res, null, s0, {});
-    const r = Math.max(0.5, (bg.blur / 100) * 6 * (s0.h / 270));
-    for (let i = 0; i < 3; i++) {
-      this.runPass('sys', 'gblur', s0, null, s1, { params: [r * (i + 1), 0] });
-      this.runPass('sys', 'gblur', s1, null, s0, { params: [0, r * (i + 1)] });
-    }
-    this.runPass('sys', 'copy', s0, null, T.tmp, {});
-    this.blendOnto(comp, T.tmp, T.compB, 'normal', 1);
+    const b = this.blur(res, (bg.blur / 100) * 0.15 * res.h);
+    this.blendOnto(comp, b, T.compB, 'normal', 1);
+    this.release(b);
     this.copy(T.compB, comp);
   }
 
@@ -744,17 +976,15 @@ export class Renderer {
         if (!a) { this.clear(T.layerA); a = T.layerA; }
         let b = item.to ? this.drawLayer(item.to, T.layerB, T.tmp2, splitPx) : null;
         if (!b) { this.clear(T.layerB); b = T.layerB; }
-        const out = T.tr;
-        if (!this.runPass('tr', item.id, a, b, out, { progress: item.progress, params: item.params })) {
-          this.runPass('tr', 'dissolve', a, b, out, { progress: item.progress });
-        }
+        const out = this.transition(item, a, b, splitPx);
         // Opacity of the pair follows the incoming clip's opacity near the end and the outgoing's at the start.
         this.blendOnto(comp, out, next, item.blend ?? 'normal', item.opacity ?? 1);
         [comp, next] = [next, comp];
       } else {
-        if (this.runPass('fx', item.pass.id, comp, null, next, item.pass)) [comp, next] = [next, comp];
+        if (this.runEffect(item.pass, comp, next, comp.h)) [comp, next] = [next, comp];
       }
     }
+    this.trimPool();
 
     // Finish: vignette + grain, to the screen or the read-back buffer.
     this.bindTarget(toScreen ? null : T.out);
