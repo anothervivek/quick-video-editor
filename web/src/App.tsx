@@ -21,6 +21,7 @@ import { HomeScreen } from './components/home/HomeScreen';
 import { SettingsModal } from './components/settings/SettingsModal';
 import { Tour, maybeStartTour } from './components/tour/Tour';
 import { useProjectAutosave } from './components/topbar/projectFiles';
+import { AssistantChip } from './components/mcp/AssistantChip';
 
 /** Running inside the desktop app (Electron) rather than a browser tab. */
 const DESKTOP = new URLSearchParams(location.search).has('desktop');
@@ -200,6 +201,7 @@ export function App() {
       {homeOpen && <HomeScreen onImport={() => importInput.current?.click()} />}
       {settingsOpen && <SettingsModal />}
       {tourOpen && !homeOpen && <Tour />}
+      <AssistantChip />
       {toastMsg && <div className="toast">{toastMsg}</div>}
       {dragging && <div className="drop-overlay"><div>Drop videos, photos, music or LUTs</div></div>}
       <input ref={importInput} type="file" multiple accept="video/*,image/*,audio/*,.mov,.mkv,.cube" hidden onChange={(e) => { importFiles([...(e.target.files ?? [])]); e.target.value = ''; }} />

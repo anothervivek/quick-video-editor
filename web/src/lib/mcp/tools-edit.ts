@@ -448,7 +448,7 @@ defineTools([
       texts: arr({ type: 'string' }, 'Replacement words for the template\'s text lines, in order (see list_templates texts); missing ones keep the sample words'),
       duration: num('Seconds it stays (default: the template length)', { min: 0.5 }),
     }, ['template_id']),
-    description: 'Insert a designed overlay (lower third with name and role, title card, subscribe button, quote card, chapter title, info card): text plus shapes, animated, sized to the canvas. Pass your words in texts, e.g. ["Vivek Singh", "Founder"] for a lower third.',
+    description: 'Insert a designed overlay (lower third with name and role, title card, subscribe button, quote card, chapter title, info card): text plus shapes, animated, sized to the canvas. Pass your words in texts, e.g. ["Alex Rivera", "Founder"] for a lower third. Lower thirds sit where captions usually are: check with render_frame and move captions (style_captions position "top" or "middle") if they overlap.',
     run: (a) => {
       if (!templateById(a.template_id)) fail(`No template "${a.template_id}" (list_templates)`);
       const made = insertTemplate(a.template_id, { start: a.start ?? editor.get().time }, a.texts);
@@ -513,7 +513,7 @@ defineTools([
       background_mode: str('color, blur (a blurred copy of the picture fills the bars) or image', ['color', 'blur', 'image']),
       background_blur: num('0..100 for blur mode', { min: 0, max: 100 }),
     }),
-    description: 'Change the project canvas: aspect (9:16 for TikTok/Reels/Shorts, 16:9 YouTube, 1:1, 4:5...), resolution, frame rate and what fills the empty area. Clips keep their framing: a 16:9 video on a 9:16 canvas shows small with bars. Follow with auto_reframe (keeps the subject in frame) or set_clip_properties fit "cover", or background_mode "blur".',
+    description: 'Change the project canvas: aspect (9:16 for TikTok/Reels/Shorts, 16:9 YouTube, 1:1, 4:5...), resolution, frame rate and what fills the empty area. Clips keep their framing: a 16:9 video on a 9:16 canvas shows small with bars. Follow with auto_reframe (keeps the subject in frame) or set_clip_properties fit "cover", or background_mode "blur". Set the canvas before adding text and templates: overlays keep their x/y fractions, so ones placed for another shape can end up off-frame.',
     run: (a) => {
       setProject((p) => {
         const c = { ...p.canvas, auto: false };
