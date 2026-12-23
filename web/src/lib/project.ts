@@ -4,7 +4,7 @@
 // Everything here is pure so the timeline, preview and exporter agree.
 
 export type TrackType = 'media' | 'text' | 'audio' | 'effect';
-export type ClipKind = 'video' | 'image' | 'text' | 'audio' | 'sticker' | 'effect';
+export type ClipKind = 'video' | 'image' | 'text' | 'audio' | 'sticker' | 'effect' | 'compound';
 
 export interface TextStyle {
   content: string;
@@ -179,7 +179,16 @@ export interface Clip {
   sticker?: string; // sticker id (kind 'sticker')
   effect?: EffectRef; // kind 'effect': applies to everything below
   linkedTo?: string; // follows this main-track clip when it moves
+
+  // Editing (lib/groups.ts, lib/compound.ts, lib/track-tools.ts)
+  group?: string; // clips sharing a group id move, trim and delete together
+  disabled?: boolean; // skipped in the preview and the export
+  color?: string; // color label id (track-tools.ts CLIP_COLORS)
+  nest?: string; // kind 'compound': id of its sequence in project.compounds; in/out are times inside it
 }
+
+/** The nested timeline of a compound clip. */
+export interface Sequence { id: string; name: string; tracks: Track[]; clips: Clip[] }
 
 export interface Track {
   id: string;
@@ -190,6 +199,8 @@ export interface Track {
   volume?: number; // dB fader (0 = unchanged)
   pan?: number; // -100..100
   solo?: boolean;
+  locked?: boolean; // clips can't be selected or edited
+  height?: number; // px, custom row height
 }
 
 export interface Canvas {
@@ -211,6 +222,10 @@ export interface Project {
   markers: Marker[];
   /** Master fader, dB. */
   masterVolume?: number;
+  /** Nested timelines of compound clips, by id. */
+  compounds?: Record<string, Sequence>;
+  /** Set on the view of a compound clip opened in the timeline (lib/compound.ts): the id of its sequence. Never saved. */
+  nestOf?: string;
 }
 
 export const DEFAULT_CANVAS: Canvas = { w: 1920, h: 1080, fps: 30, background: '#000000', auto: true, bgMode: 'color', bgBlur: 50, bgImage: null };
@@ -432,9 +447,22 @@ export function newClip(kind: ClipKind, track: string, start: number, dur: numbe
 /** Fill in anything missing from a saved project. */
 export function normalizeProject(raw: Partial<Project> | undefined): Project {
   const canvas = { ...DEFAULT_CANVAS, ...raw?.canvas };
-  const tracks: Track[] = (raw?.tracks ?? []).map((t) => ({ ...t, hidden: !!t.hidden, muted: !!t.muted, volume: t.volume ?? 0, pan: t.pan ?? 0, solo: !!t.solo }));
+  const { tracks, clips } = normalizeTracks(raw?.tracks, raw?.clips);
+  const compounds: Record<string, Sequence> = {};
+  for (const [id, seq] of Object.entries(raw?.compounds ?? {})) {
+    if (!seq || typeof seq !== 'object') continue;
+    compounds[id] = { id, name: String(seq.name || 'Compound clip'), ...normalizeTracks(seq.tracks, seq.clips) };
+  }
+  return {
+    ...(raw?.name ? { name: String(raw.name) } : {}), canvas, tracks, clips, markers: raw?.markers ?? [], masterVolume: raw?.masterVolume ?? 0,
+    ...(Object.keys(compounds).length ? { compounds } : {}),
+  };
+}
+
+function normalizeTracks(rawTracks: Track[] | undefined, rawClips: Clip[] | undefined): { tracks: Track[]; clips: Clip[] } {
+  const tracks: Track[] = (rawTracks ?? []).map((t) => ({ ...t, hidden: !!t.hidden, muted: !!t.muted, volume: t.volume ?? 0, pan: t.pan ?? 0, solo: !!t.solo }));
   const ids = new Set(tracks.map((t) => t.id));
-  const clips = (raw?.clips ?? [])
+  const clips = (rawClips ?? [])
     .filter((c) => ids.has(c.track))
     .map((c) => {
       const base = newClip(c.kind, c.track, c.start, c.out - c.in);
@@ -446,5 +474,5 @@ export function normalizeProject(raw: Partial<Project> | undefined): Project {
         audio: { ...DEFAULT_CLIP_AUDIO, ...c.audio, duck: { ...DEFAULT_DUCK, ...c.audio?.duck }, fx: c.audio?.fx ?? [] }, kf: c.kf ?? {}, anim: c.anim ?? {}, effects: c.effects ?? [],
       };
     });
-  return { ...(raw?.name ? { name: String(raw.name) } : {}), canvas, tracks, clips, markers: raw?.markers ?? [], masterVolume: raw?.masterVolume ?? 0 };
+  return { tracks, clips };
 }

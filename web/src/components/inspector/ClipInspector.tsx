@@ -15,6 +15,7 @@ import { EffectsTab, EffectClipPanel } from './EffectsTab';
 import { AudioTab } from './AudioTab';
 import { ShapePanel } from './ShapePanel';
 import { audioChanged } from '../../lib/audio/fx';
+import { compoundName } from '../../lib/compound';
 import './inspector.css';
 
 export type SubTab = 'text' | 'basic' | 'speed' | 'animation' | 'adjust' | 'mask' | 'cutout' | 'effects' | 'audio';
@@ -39,6 +40,7 @@ export function subTabsFor(c: Clip, hasAudio: boolean): SubTab[] {
     case 'sticker': return ['basic', 'animation', 'effects'];
     case 'text': return ['text', 'basic', 'animation', 'effects'];
     case 'audio': return ['audio', 'speed'];
+    case 'compound': return ['basic', 'animation', 'adjust', 'mask', 'effects'];
     default: return [];
   }
 }
@@ -61,11 +63,12 @@ function changed(c: Clip, t: SubTab): boolean {
 }
 
 const SUB_KEY = 'qve.inspector.sub.';
-const KIND_LABEL: Record<Clip['kind'], string> = { video: 'Video', image: 'Photo', text: 'Text', audio: 'Audio', sticker: 'Sticker', effect: 'Effect' };
+const KIND_LABEL: Record<Clip['kind'], string> = { video: 'Video', image: 'Photo', text: 'Text', audio: 'Audio', sticker: 'Sticker', effect: 'Effect', compound: 'Compound clip' };
 
 /** Everything about one selected clip, split into sub-tabs. */
 export function ClipInspector({ clip }: { clip: Clip }) {
   const hasAudio = useEditor((s) => !!s.media.find((m) => m.name === clip.media)?.hasAudio);
+  const project = useEditor((s) => s.project);
   const tabs = subTabsFor(clip, hasAudio);
   const [pick, setPick] = useState<SubTab | null>(() => localStorage.getItem(SUB_KEY + clip.kind) as SubTab | null);
   const sub: SubTab | undefined = pick && tabs.includes(pick) ? pick : tabs[0];
@@ -77,7 +80,7 @@ export function ClipInspector({ clip }: { clip: Clip }) {
     return () => window.removeEventListener('qve:inspector-sub', on);
   }, []);
   const dur = clipDur(clip);
-  const title = clip.kind === 'text' ? clip.text?.content.split('\n')[0] || 'Text' : clip.kind === 'sticker' ? (clip.sticker?.startsWith('qs:') ? 'Shape' : 'Sticker') : clip.kind === 'effect' ? effectById(clip.effect?.id ?? '')?.name ?? 'Effect' : clip.media;
+  const title = clip.kind === 'text' ? clip.text?.content.split('\n')[0] || 'Text' : clip.kind === 'sticker' ? (clip.sticker?.startsWith('qs:') ? 'Shape' : 'Sticker') : clip.kind === 'effect' ? effectById(clip.effect?.id ?? '')?.name ?? 'Effect' : clip.kind === 'compound' ? compoundName(project, clip) : clip.media;
 
   return (
     <>
