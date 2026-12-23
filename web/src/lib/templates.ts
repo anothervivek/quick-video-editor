@@ -8,7 +8,7 @@
 // 16:9 and 9:16 alike.
 
 import { editor, setProject, toast } from './editor';
-import { ClipAnim, Clip, DEFAULT_TEXT, Project, TextStyle, Track, clipEnd, collides, insertTrack, newClip, newTrack } from './project';
+import { ClipAnim, Clip, DEFAULT_TEXT, Project, TextStyle, Track, clipEnd, collides, insertTrack, newClip, newTrack, uid } from './project';
 import { fontByLabel, renderTextCanvas, textLayout } from './layout';
 import { ShapeSpec, shapeId, shapeSvg } from './shapes';
 import { loadSticker } from './stickers';
@@ -365,6 +365,8 @@ export function insertTemplate(id: string, at?: { track?: string | null; start: 
   const total = t.dur ?? TEMPLATE_DURATION;
   const placed = placeTemplate(t, s.project.canvas);
   const ids: string[] = [];
+  // The template's clips form a group: they move, trim and delete together (lib/groups.ts).
+  const group = placed.length > 1 ? uid('g') : undefined;
   setProject((p0) => {
     let p = p0;
     // Shapes and stickers go above the main video track; text tracks are always above media tracks.
@@ -385,7 +387,7 @@ export function insertTemplate(id: string, at?: { track?: string | null; start: 
       p = { ...pick.p, clips: p.clips };
       floor[type] = pick.id;
       const anim = el.anim ?? {};
-      const base = { x: +pl.x.toFixed(5), y: +pl.y.toFixed(5), rotation: el.rot ?? 0, opacity: el.opacity ?? 100, anim };
+      const base = { x: +pl.x.toFixed(5), y: +pl.y.toFixed(5), rotation: el.rot ?? 0, opacity: el.opacity ?? 100, anim, ...(group ? { group } : {}) };
       const clip = pl.kind === 'text'
         ? newClip('text', pick.id, t0, dur, { ...base, text: { ...pl.text!, preset: 'tpl:' + t.id } })
         : newClip('sticker', pick.id, t0, dur, { ...base, sticker: pl.sticker, scale: +pl.scale.toFixed(3), graded: false });
@@ -395,7 +397,7 @@ export function insertTemplate(id: string, at?: { track?: string | null; start: 
     return { ...p, clips: [...p.clips, ...clips] };
   });
   editor.set({ selection: ids, rightTab: 'clip' });
-  toast(`Added “${t.name}”: ${ids.length} clips, selected together. Edit the words in the inspector.`);
+  toast(ids.length > 1 ? `Added “${t.name}” as a group of ${ids.length} clips. ⌥-click a part to edit it on its own.` : `Added “${t.name}”. Edit the words in the inspector.`);
   return ids;
 }
 

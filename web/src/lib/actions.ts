@@ -130,7 +130,7 @@ function adoptCanvas(p: Project, item: MediaItem): Project {
 
 /** Find (or create) a track of `type` where [start, start+dur) is free. */
 function placeOnFreeTrack(p: Project, type: TrackType, start: number, dur: number): { p: Project; track: string } {
-  const free = p.tracks.find((t) => t.type === type && !collides(p, t.id, start, start + dur, new Set()));
+  const free = p.tracks.find((t) => t.type === type && !t.locked && !collides(p, t.id, start, start + dur, new Set()));
   if (free) return { p, track: free.id };
   const track = newTrack(type, p);
   return { p: insertTrack(p, track), track: track.id };
@@ -211,7 +211,8 @@ export function addText(presetId = 'title', at?: { track: string | null; start: 
     if (at?.track === 'new') { const t = newTrack('text', p); p = insertTrack(p, t); track = t.id; }
     else if (target && !collides(p, target.id, start, start + span, new Set())) track = target.id;
     else ({ p, track } = placeOnFreeTrack(p, 'text', start, span));
-    const clips = specs.map((c) => newClip('text', track, start + c.at, c.dur, { text: c.text, x: c.x, y: c.y, anim: c.anim }));
+    const group = specs.length > 1 ? uid('g') : undefined; // multi-part titles move as one (lib/groups.ts)
+    const clips = specs.map((c) => newClip('text', track, start + c.at, c.dur, { text: c.text, x: c.x, y: c.y, anim: c.anim, ...(group ? { group } : {}) }));
     ids.push(...clips.map((c) => c.id));
     return { ...p, clips: [...p.clips, ...clips] };
   });
@@ -234,7 +235,8 @@ export function splitAtPlayhead() {
   const t = s.time;
   const under = (c: Clip) => t > c.start + 0.01 && t < clipEnd(c) - 0.01;
   let targets = s.project.clips.filter((c) => s.selection.includes(c.id) && under(c));
-  if (!targets.length) targets = s.project.clips.filter(under);
+  const locked = new Set(s.project.tracks.filter((x) => x.locked).map((x) => x.id));
+  if (!targets.length) targets = s.project.clips.filter((c) => under(c) && !locked.has(c.track));
   if (!targets.length) return toast('Move the playhead over a clip to split it');
   const ids = new Set(targets.map((c) => c.id));
   const added: string[] = [];
