@@ -64,7 +64,7 @@ export async function probe(file) {
     const info = {
       key, kind, size: stat.size, duration: Number(json.format.duration || a.duration || 0),
       width: 0, height: 0, fps: 0, codec: a.codec_name, pixFmt: null, colorSpace: null, colorRange: null,
-      colorTransfer: null, hasAudio: true, hdr: false, needsProxy: !BROWSER_AUDIO.has(path.extname(file).toLowerCase()),
+      colorTransfer: null, hasAudio: true, audioChannels: Number(a.channels) || 0, hdr: false, needsProxy: !BROWSER_AUDIO.has(path.extname(file).toLowerCase()),
     };
     probeCache.set(key, info);
     return info;
@@ -87,6 +87,7 @@ export async function probe(file) {
     colorRange: v.color_range || null,
     colorTransfer: v.color_transfer || null,
     hasAudio: kind === 'video' && !!a,
+    audioChannels: Number(a?.channels) || 0,
   };
   if (kind === 'image') info.fps = 0;
   info.hdr = HDR_TRANSFERS.has(info.colorTransfer);

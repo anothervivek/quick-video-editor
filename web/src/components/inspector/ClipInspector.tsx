@@ -1,4 +1,4 @@
-import { ReactNode, useState } from 'react';
+import { ReactNode, useEffect, useState } from 'react';
 import { AudioLines, Gauge, Move, Orbit, Scissors, Shapes, SlidersHorizontal, Sparkles, Type } from 'lucide-react';
 import { useEditor } from '../../lib/editor';
 import { Clip, DEFAULT_ADJUST, clipDur, clipEnd } from '../../lib/project';
@@ -13,6 +13,7 @@ import { MaskTab } from './MaskTab';
 import { CutoutTab } from './CutoutTab';
 import { EffectsTab, EffectClipPanel } from './EffectsTab';
 import { AudioTab } from './AudioTab';
+import { audioChanged } from '../../lib/audio/fx';
 import './inspector.css';
 
 export type SubTab = 'text' | 'basic' | 'speed' | 'animation' | 'adjust' | 'mask' | 'cutout' | 'effects' | 'audio';
@@ -53,7 +54,7 @@ function changed(c: Clip, t: SubTab): boolean {
     case 'mask': return !!c.mask && c.mask.shape !== 'none';
     case 'cutout': return !!c.chroma?.on || c.removeBg || !!c.cutout?.on;
     case 'effects': return (c.effects?.length ?? 0) > 0;
-    case 'audio': return c.volume !== 100 || !!c.audio?.denoise || !!c.audio?.normalize || (c.audio?.voice ?? 'none') !== 'none' || kf((p) => p === 'volume');
+    case 'audio': return audioChanged(c);
     default: return false;
   }
 }
@@ -68,6 +69,12 @@ export function ClipInspector({ clip }: { clip: Clip }) {
   const [pick, setPick] = useState<SubTab | null>(() => localStorage.getItem(SUB_KEY + clip.kind) as SubTab | null);
   const sub: SubTab | undefined = pick && tabs.includes(pick) ? pick : tabs[0];
   const choose = (t: SubTab) => { setPick(t); localStorage.setItem(SUB_KEY + clip.kind, t); };
+  // Other parts of the app can open a sub-tab (e.g. "Open audio tools" in the timeline menu).
+  useEffect(() => {
+    const on = (e: Event) => setPick((e as CustomEvent<SubTab>).detail);
+    window.addEventListener('qve:inspector-sub', on);
+    return () => window.removeEventListener('qve:inspector-sub', on);
+  }, []);
   const dur = clipDur(clip);
   const title = clip.kind === 'text' ? clip.text?.content.split('\n')[0] || 'Text' : clip.kind === 'sticker' ? 'Sticker' : clip.kind === 'effect' ? effectById(clip.effect?.id ?? '')?.name ?? 'Effect' : clip.media;
 

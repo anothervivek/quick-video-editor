@@ -1,4 +1,4 @@
-import { ReactNode } from 'react';
+import { ReactNode, useState } from 'react';
 import {
   BetweenHorizontalStart, ClipboardPaste, Copy, CopyPlus, Crop, FlipHorizontal2, Flag, Repeat, RotateCw, Scissors, Snowflake, Trash2,
 } from 'lucide-react';
@@ -9,6 +9,8 @@ import {
   toggleMirror, toggleReverse,
 } from '../../lib/timeline-actions';
 import { Popover } from './Popover';
+import { AudioSubmenu, GainPopover } from './AudioMenu';
+import { hasSound } from '../../lib/audio/mix';
 import './Timeline.css';
 
 export interface MenuState { x: number; y: number; t: number; clip: string | null }
@@ -32,6 +34,8 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
   const visual = sel.filter((c) => c.kind !== 'audio' && c.kind !== 'effect');
   const run = (fn: () => void) => () => { fn(); onClose(); };
   const anchor = { x: menu.x, y: menu.y };
+  const [gain, setGain] = useState(false);
+  if (gain) return <GainPopover anchor={anchor} clips={sel.filter(hasSound)} onClose={onClose} />;
 
   if (!menu.clip || !sel.length) {
     return (
@@ -48,6 +52,8 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
       <Item icon={<Copy size={14} />} label="Copy" keys="⌘C" onClick={run(() => copyClips())} />
       <Item icon={<ClipboardPaste size={14} />} label="Paste at the playhead" keys="⌘V" onClick={run(() => pasteClips())} disabled={!canPaste()} />
       <Item icon={<CopyPlus size={14} />} label="Duplicate" keys="⌘D" onClick={run(() => duplicateClips())} />
+      <hr />
+      <AudioSubmenu sel={sel} run={run} onGain={() => setGain(true)} />
       <hr />
       {timed.length > 0 && (
         <div className="tlx-menu-speed">

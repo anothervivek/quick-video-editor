@@ -8,12 +8,19 @@
 //   speed = 1, reverse, preservePitch = true,
 //   volumeKeys?: [{t (s from clip start), v (%)}]   overrides `volume` when present,
 //   denoise?, voice?: VOICE id, normalize?, stab? (ignored: same audio), freeze? (no audio)
+//   afx?: {spec, from, len}   the processed copy the preview plays (audiofx.js); when
+//                             present it replaces denoise/voice and the clip is cut from it
+//   gainKeys?: [{t, v}]       linear gain over the clip (volume, gain, loudness, ducking,
+//                             track and master), overrides volume/volumeKeys
+//   panL?, panR?: [{t, v}]    linear left / right channel gains (pan and balance)
 // }
 // The source window is [in, in + dur*speed]. With `reverse`, `in` is measured on
 // the reversed copy's timeline (see reverse.js).
 
 import { probe, mediaPath } from './media.js';
 import { reversedPath } from './reverse.js';
+import { ensureAudioFx } from './audiofx.js';
+import { tempoChain as sharedTempo, pitchFilters } from '../shared/audiofx.js';
 
 const RATE = 48000;
 /** Noise reduction, shared with the preview's processed sound (audiofx.js). */
@@ -22,17 +29,16 @@ const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
 const f4 = (v) => num(v).toFixed(4);
 const f6 = (v) => num(v).toFixed(6);
 
-/** atempo factors (each within 0.5..2) whose product is `f`. */
-function tempoChain(f) {
-  const out = [];
-  while (f > 2) { out.push(2); f /= 2; }
-  while (f < 0.5) { out.push(0.5); f /= 0.5; }
-  if (Math.abs(f - 1) > 1e-4) out.push(f);
-  return out.map((x) => `atempo=${f6(x)}`);
-}
+const tempoChain = sharedTempo;
+const pitch = pitchFilters;
 
-/** Shift the pitch by `ratio` (2 = an octave up) without changing the length. */
-const pitch = (ratio) => [`asetrate=${Math.round(RATE * ratio)}`, `aresample=${RATE}`, ...tempoChain(1 / ratio)];
+/**
+ * To 48 kHz-ready stereo float. Mono is copied to both sides at full level, the
+ * way the browser plays it (ffmpeg's default upmix would make it 3 dB quieter).
+ */
+export const toStereo = (info) => (info?.audioChannels === 1
+  ? 'pan=stereo|c0=c0|c1=c0,aformat=sample_fmts=fltp'
+  : 'aformat=sample_fmts=fltp:channel_layouts=stereo');
 
 /** Voice presets: ids are the API; labels are for the UI. Built from stock ffmpeg filters. */
 export const VOICES = {
@@ -62,9 +68,9 @@ export const VOICES = {
 };
 
 /** Piecewise-linear volume (keys in %) as an ffmpeg expression of t, without nesting. */
-export function volumeExpr(keys) {
+export function volumeExpr(keys, scale = 100) {
   const k = keys
-    .map((p) => ({ t: Math.max(0, num(p.t)), v: Math.max(0, num(p.v, 100)) / 100 }))
+    .map((p) => ({ t: Math.max(0, num(p.t)), v: Math.max(0, num(p.v, scale)) / scale }))
     .sort((a, b) => a.t - b.t);
   let expr = f6(k[0].v);
   for (let i = 0; i + 1 < k.length; i++) {
@@ -113,28 +119,50 @@ export async function buildAudio(clips, { duration, firstInput = 0, fill = false
         reverseHere = true;
       }
     }
+    let processed = false;
+    if (a.afx && a.afx.spec && !reverseHere) {
+      // Cut from the processed copy the preview plays: identical sound.
+      const copy = await ensureAudioFx(a.media, { spec: a.afx.spec, from: a.afx.from, len: a.afx.len, reverse: !!a.reverse });
+      if (copy) {
+        file = copy;
+        from = Math.max(0, from - Math.max(0, num(a.afx.from)));
+        processed = true;
+      }
+    }
     if (length <= 0.001) continue;
 
     const idx = firstInput + inputs.length;
     inputs.push(['-ss', f4(from), '-t', f4(length), '-i', file]);
-    const af = ['asetpts=PTS-STARTPTS', `aresample=${RATE}`, 'aformat=sample_fmts=fltp:channel_layouts=stereo'];
+    const af = ['asetpts=PTS-STARTPTS', `aresample=${RATE}`, toStereo(info)];
     if (reverseHere) af.push('areverse');
-    if (a.denoise) af.push(DENOISE);
+    if (a.denoise && !processed) af.push(DENOISE);
     if (Math.abs(speed - 1) > 1e-3) {
       if (a.preservePitch === false) af.push(`asetrate=${Math.round(RATE * speed)}`, `aresample=${RATE}`);
       else af.push(...tempoChain(speed));
     }
-    const voice = VOICES[a.voice];
+    const voice = processed ? null : VOICES[a.voice];
     if (voice) af.push(...voice.filters);
     if (a.normalize) af.push('loudnorm=I=-16:TP=-1.5:LRA=11', `aresample=${RATE}`);
     af.push(`atrim=end=${f4(dur)}`, 'asetpts=PTS-STARTPTS');
 
-    const keys = Array.isArray(a.volumeKeys) ? a.volumeKeys.filter((k) => k && Number.isFinite(Number(k.t))) : [];
-    if (keys.length) {
+    const valid = (ks) => (Array.isArray(ks) ? ks.filter((k) => k && Number.isFinite(Number(k.t)) && Number.isFinite(Number(k.v))) : []);
+    const gainKeys = valid(a.gainKeys);
+    const keys = valid(a.volumeKeys);
+    if (gainKeys.length) {
+      // Small frames so the gain follows the envelope closely (eval=frame steps per frame).
+      if (gainKeys.length > 1) af.push('asetnsamples=n=256:p=0');
+      af.push(gainKeys.length > 1 ? `volume='${volumeExpr(gainKeys, 1)}':eval=frame` : `volume=${Math.max(0, num(gainKeys[0].v, 1)).toFixed(6)}`);
+    } else if (keys.length) {
       af.push(`volume='${volumeExpr(keys)}':eval=frame`);
     } else {
       const vol = Math.max(0, num(a.volume, 100)) / 100;
       if (Math.abs(vol - 1) > 1e-3) af.push(`volume=${vol.toFixed(4)}`);
+    }
+    const panL = valid(a.panL), panR = valid(a.panR);
+    let panStmt = null;
+    if (panL.length && panR.length) {
+      const chan = (ks) => (ks.length > 1 ? `volume='${volumeExpr(ks, 1)}':eval=frame` : `volume=${Math.max(0, num(ks[0].v, 1)).toFixed(6)}`);
+      panStmt = (src, dst) => `${src}channelsplit=channel_layout=stereo[pl${n}][pr${n}];[pl${n}]${chan(panL)}[pl2${n}];[pr${n}]${chan(panR)}[pr2${n}];[pl2${n}][pr2${n}]join=inputs=2:channel_layout=stereo${dst}`;
     }
     const fi = Math.min(dur, Math.max(0, num(a.fadeIn)));
     const fo = Math.min(dur, Math.max(0, num(a.fadeOut)));
@@ -142,7 +170,16 @@ export async function buildAudio(clips, { duration, firstInput = 0, fill = false
     if (fo > 0) af.push(`afade=t=out:st=${f4(dur - fo)}:d=${f4(fo)}`);
     const delay = Math.round(Math.max(0, num(a.start)) * 1000);
     if (delay > 0) af.push(`adelay=${delay}:all=1`);
-    filters.push(`[${idx}:a:0]${af.join(',')}[a${n}]`);
+    if (panStmt) {
+      // Fades and placement come after the channel gains.
+      const tail = [];
+      while (af.length && /^(afade|adelay)/.test(af[af.length - 1])) tail.unshift(af.pop());
+      filters.push(`[${idx}:a:0]${af.join(',')}[ap${n}]`);
+      filters.push(panStmt(`[ap${n}]`, tail.length ? `[aq${n}]` : `[a${n}]`));
+      if (tail.length) filters.push(`[aq${n}]${tail.join(',')}[a${n}]`);
+    } else {
+      filters.push(`[${idx}:a:0]${af.join(',')}[a${n}]`);
+    }
     mixed.push(`[a${n}]`);
   }
 

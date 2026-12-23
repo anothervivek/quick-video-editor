@@ -1,5 +1,5 @@
-import { memo, useEffect, useRef, useState } from 'react';
-import { Activity, Diamond, Repeat, Snowflake, Sparkles, Type } from 'lucide-react';
+import { memo, useEffect, useState } from 'react';
+import { Activity, AudioLines, Diamond, Repeat, Snowflake, Sparkles, Type, VolumeX } from 'lucide-react';
 import { useEditor } from '../../lib/editor';
 import { seek } from '../../lib/actions';
 import { api, MediaItem } from '../../lib/api';
@@ -11,6 +11,9 @@ import { stabOf } from '../../lib/stabilize';
 import { SmoothBadge } from '../inspector/SmoothSlowMo';
 import { fmtTime } from '../Controls';
 import { Stabilize } from '../Icons';
+import { Waveform } from './Waveform';
+import { useAudioView } from '../../lib/audio/actions';
+import { audioOf, fxDef } from '../../lib/audio/fx';
 import './Timeline.css';
 
 const STRIP_FRAMES = 30; // matches server/media.js
@@ -46,6 +49,7 @@ const fmtSpeed = (v: number) => (v >= 10 ? Math.round(v) : Math.round(v * 100) /
 
 export const ClipBlock = memo(function ClipBlock({ clip, pps, selected, focus, item, height, h }: Props) {
   const stab = useEditor((s) => s.stab);
+  const tall = useAudioView((s) => s.tall);
   const rev = useEditor((s) => (clip.reverse && clip.media ? s.rev[clip.media] : undefined));
   const st = stabOf(clip, stab);
   const dur = clipDur(clip);
@@ -70,6 +74,7 @@ export const ClipBlock = memo(function ClipBlock({ clip, pps, selected, focus, i
       {clip.kind === 'video' && item && <Filmstrip clip={clip} item={item} pps={pps} width={w} h={inner} />}
       {clip.kind === 'image' && item && <div className="tl-image" style={{ backgroundImage: `url(${api.thumbUrl(item.name)})` }} />}
       {clip.kind === 'audio' && item && <Waveform clip={clip} pps={pps} width={w} />}
+      {clip.kind === 'video' && item?.hasAudio && !clip.freeze && <Waveform clip={clip} pps={pps} width={w} band={tall ? 30 : 15} />}
       {clip.kind === 'sticker' && clip.sticker && <StickerStrip id={clip.sticker} width={w} h={inner} />}
       {clip.fadeIn > 0 && <i className="tl-fade in" style={{ width: Math.min(w, clip.fadeIn * pps) }} />}
       {clip.fadeOut > 0 && <i className="tl-fade out" style={{ width: Math.min(w, clip.fadeOut * pps) }} />}
@@ -78,8 +83,10 @@ export const ClipBlock = memo(function ClipBlock({ clip, pps, selected, focus, i
         {clip.kind === 'effect' && <Sparkles size={11} strokeWidth={2} />}
         {label}
       </span>
-      {!narrow && (speedBadge || clip.reverse || clip.freeze || st || (clip.smooth && clip.smooth !== 'off')) && (
+      {!narrow && (speedBadge || clip.reverse || clip.freeze || st || (clip.smooth && clip.smooth !== 'off') || audioOf(clip).mute || audioOf(clip).fx.length > 0) && (
         <span className="tlx-badges">
+          {audioOf(clip).mute && <span className="tlx-badge" title="Clip muted"><VolumeX size={10} strokeWidth={2.2} /></span>}
+          {audioOf(clip).fx.some((e) => e.on) && <span className="tlx-badge ax-fx-badge" title={'Audio effects: ' + audioOf(clip).fx.filter((e) => e.on).map((e) => fxDef(e.id)?.name ?? e.id).join(', ')}><AudioLines size={10} strokeWidth={2.2} /></span>}
           {clip.freeze && <span className="tlx-badge" title="Freeze frame"><Snowflake size={10} strokeWidth={2.2} /></span>}
           {speedBadge === 'curve' && <span className="tlx-badge" title="Speed curve"><Activity size={10} strokeWidth={2.2} /></span>}
           {speedBadge && speedBadge !== 'curve' && <span className="tlx-badge num" title="Speed">{speedBadge}</span>}
@@ -134,45 +141,6 @@ function Filmstrip({ clip, item, pps, width, h }: { clip: Clip; item: MediaItem;
     );
   }
   return <div className="tl-strip">{tiles}</div>;
-}
-
-const peaksCache = new Map<string, Promise<{ rate: number; peaks: number[] }>>();
-
-/** Waveform of the source under each pixel (speed and reverse aware). */
-function Waveform({ clip, pps, width }: { clip: Clip; pps: number; width: number }) {
-  const ref = useRef<HTMLCanvasElement>(null);
-  const [data, setData] = useState<{ rate: number; peaks: number[] } | null>(null);
-  useEffect(() => {
-    if (!clip.media) return;
-    let p = peaksCache.get(clip.media);
-    if (!p) { p = api.waveform(clip.media); peaksCache.set(clip.media, p); }
-    let live = true;
-    p.then((d) => live && setData(d)).catch(() => {});
-    return () => { live = false; };
-  }, [clip.media]);
-  useEffect(() => {
-    const c = ref.current;
-    if (!c || !data) return;
-    const W = Math.min(4096, Math.ceil(width));
-    const H = 40;
-    c.width = W;
-    c.height = H;
-    const ctx = c.getContext('2d')!;
-    ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = 'rgba(255,255,255,0.55)';
-    const secPerPx = clipDur(clip) / W;
-    let a = sourceTimeAt(clip, 0);
-    for (let x = 0; x < W; x++) {
-      const b = sourceTimeAt(clip, (x + 1) * secPerPx);
-      const lo = Math.max(0, Math.floor(Math.min(a, b) * data.rate)), hi = Math.floor(Math.max(a, b) * data.rate);
-      let m = 0;
-      for (let i = lo; i <= hi && i < data.peaks.length; i++) m = Math.max(m, data.peaks[i] ?? 0);
-      const bh = Math.max(1, m * H * clip.volume / 100);
-      ctx.fillRect(x, (H - Math.min(H, bh)) / 2, 1, Math.min(H, bh));
-      a = b;
-    }
-  }, [data, width, clip.in, clip.out, clip.volume, clip.speed, clip.curve, clip.reverse, pps]);
-  return <canvas ref={ref} className="tl-wave" />;
 }
 
 const stickerThumbs = new Map<string, string>();
