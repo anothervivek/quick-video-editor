@@ -18,7 +18,7 @@ The desktop app keeps your files in **~/Documents/Quick Video Editor** (File ›
 ## Layout
 - **Left rail:** Media, Audio, Text, Stickers, Effects, Transitions, Captions, Filters. Click a card to add it at the playhead, or drag it onto the timeline. Effect and transition cards preview live on hover.
 - **Center:** the player. Under it: aspect ratio, zoom and preview quality, grid / safe zones, save frame (camera), full screen (F).
-- **Right:** the first tab follows the selection. A clip shows sub-tabs: **Basic** (position, scale, rotation, opacity, blend mode, crop, background, stabilize, all with keyframes), **Speed** (constant or curve, reverse, freeze, keep pitch), **Animate** (in / out / loop), **Adjust** (this clip's color and filter), **Mask**, **Cutout** (green screen, remove background), **Effects**, **Audio** (volume keyframes, fades, noise reduction, loudness, voice effects). Text clips add a **Text** tab with 36 styles, outline, background, shadow, glow, curved text, word highlight and text-to-speech. With nothing selected it shows the **Project** settings. The **Color** tab is the look for the whole edit.
+- **Right:** the first tab follows the selection. A clip shows sub-tabs: **Basic** (position, scale, rotation, opacity, blend mode, crop, background, stabilize, all with keyframes), **Speed** (constant or curve, reverse, freeze, keep pitch), **Animate** (in / out / loop), **Adjust** (this clip's color and filter, with keyframes), **Mask**, **Cutout** (green screen, remove background), **Effects**, **Audio** (volume keyframes, fades, noise reduction, loudness, voice effects; the player plays noise reduction and voice effects as the export will). Text clips add a **Text** tab with 36 styles, outline, background, shadow, glow, curved text, word highlight and text-to-speech. With nothing selected it shows the **Project** settings. The **Color** tab is the look for the whole edit.
 - **Bottom:** the timeline. Toolbar: split, delete, duplicate, freeze frame, reverse, mirror, rotate, crop, speed, split all tracks, close gap, marker; on the right hover-preview, snapping, main-track magnet and linkage. Click the **+** on a cut to add a transition.
 - Drag the side panels' inner edges to resize them. Click any slider's number to type an exact value, double-click a slider to reset it. Press **?** for every shortcut.
 
@@ -26,7 +26,7 @@ The desktop app keeps your files in **~/Documents/Quick Video Editor** (File ›
 | Area | What you get |
 | --- | --- |
 | Timeline | Multi-track layers, speed-aware trim/split, markers, multi-select + marquee, copy/paste, magnet, linkage, hover preview, keyframe diamonds |
-| Motion | Keyframes on position/scale/rotation/opacity/volume/mask with easing; 25 in/out/loop animations |
+| Motion | Keyframes on position/scale/rotation/opacity/volume/mask/color adjustments with easing; 25 in/out/loop animations |
 | Time | Speed 0.1–10×, speed curves (7 presets + editable graph), reverse, freeze frame, keep pitch |
 | Look | Blend modes (15), masks (7 shapes, feather, invert), crop, chroma key with eyedropper, remove background (on-device AI), per-clip color + filter, global grade |
 | Library | 30 effects, 22 transitions, ~200 stickers, 36 text looks + titles, 18 sound effects, voiceover recording, extract audio |

@@ -57,7 +57,10 @@ Project: `canvas.bgMode: 'color' | 'blur' | 'image'`, `canvas.bgBlur` (0..100), 
   `POST /api/render-export/:id/finish` closes the video input. Poll `GET /api/export/:id`; cancel with
   `POST /api/export/:id/cancel`.
 - `AudioClip = {media, in, start, dur (timeline s), volume, fadeIn, fadeOut, speed, reverse, preservePitch, volumeKeys?: [{t, v}], denoise?, voice?, normalize?}`.
-- `GET|POST /api/media/:name/reverse` reversed copy (like stabilize). `POST /api/tts {text, voice, rate}` makes a media file with macOS `say`.
+- `GET|POST /api/media/:name/reverse` reversed copy (like stabilize).
+- `GET|POST /api/media/:name/afx?denoise=0|1&voice=id&reverse=0|1` the whole source sound with the export's noise
+  reduction and voice filters (`.cache/afx/*.m4a`, same timeline as the source or reversed copy); the player plays it
+  in place of the clip's own sound (lib/audiofx.ts). `POST /api/tts {text, voice, rate}` makes a media file with macOS `say`.
 
 ## Conventions for contributors
 
