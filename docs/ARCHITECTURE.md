@@ -69,3 +69,17 @@ Project: `canvas.bgMode: 'color' | 'blur' | 'image'`, `canvas.bgBlur` (0..100), 
 - No copied CapCut art, names of their presets, or assets: the UI and presets are ours.
 - `npx tsc --noEmit -p .` must pass; check visually with the Electron snapshot aid
   (`QVE_SNAPSHOT=/abs/out.png QVE_SNAPSHOT_JS='…' PORT=53xx QVE_DATA=/scratch/dir npx electron .`, after `npx vite build`).
+
+## App shell (settings, shortcuts, exports, home)
+
+- Settings: `<data>/settings.json` (server/settings.js, `GET|PUT /api/settings`), client store `web/src/lib/settings.ts`.
+  The export folder setting re-points `DIRS.exports`, so every export route follows it.
+- Keyboard shortcuts: every action and its default keys live in `web/src/lib/keymap.ts`; components register handlers with
+  `registerActions({ id: fn })`. Custom bindings are stored in settings (`keymap`). Add new shortcuts there, not as raw key listeners.
+- Export queue: `web/src/lib/exportQueue.ts` runs exports one at a time from a snapshot of the edit (`snapshotEdit()`), each with its
+  own offscreen Renderer. `OutputOptions` also takes `size` (exact output; another shape is letterboxed) and `range` (part of the timeline).
+- Preview proxies: `GET|POST /api/media/:name/proxy?size=640|960|1280|1920` (server/media.js) make light copies of big videos;
+  `web/src/lib/proxy.ts` picks one by the preview quality and the proxy setting. Only the preview player uses them; exports decode originals.
+- Projects: `server/projects.js` also keeps a thumbnail per project (`<name>.qve.jpg`), renames, duplicates and moves projects to the Trash.
+- Snapshot runs (`QVE_SNAPSHOT`) load the page with `?snapshot=1`: no first-run tour or home screen. Open them from a script with
+  `__qveDebug.appState.app.set({ homeOpen: true })` / `{ tourOpen: true }`.

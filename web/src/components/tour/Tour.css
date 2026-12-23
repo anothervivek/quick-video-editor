@@ -1,0 +1,18 @@
+.tour-layer { position: fixed; inset: 0; z-index: 80; }
+.tour-dim { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.62); }
+.tour-spot {
+  position: absolute; border-radius: 10px; pointer-events: none;
+  box-shadow: 0 0 0 2px var(--accent), 0 0 0 9999px rgba(0, 0, 0, 0.62);
+  transition: left 0.25s ease, top 0.25s ease, width 0.25s ease, height 0.25s ease;
+}
+.tour-card {
+  position: absolute; padding: 16px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--line-2);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6); display: flex; flex-direction: column; gap: 8px; animation: tour-in 0.2s ease-out;
+}
+@keyframes tour-in { from { opacity: 0; transform: translateY(4px); } }
+.tour-card h3 { margin: 0; font-size: 14px; }
+.tour-card p { margin: 0 0 4px; color: var(--muted); line-height: 1.55; font-size: 12px; }
+.tour-count { color: var(--accent); font-size: 10.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+.tour-dots { display: flex; gap: 5px; margin-bottom: 4px; }
+.tour-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--line-2); }
+.tour-dots i.on { background: var(--accent); width: 16px; border-radius: 3px; }

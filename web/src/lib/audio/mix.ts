@@ -210,15 +210,55 @@ function sample(f: (t: number) => number, dur: number, extra: number[], step = 1
   return (flat ? [out[0]] : out).map((k) => ({ t: +k.t.toFixed(4), v: +k.v.toFixed(5) }));
 }
 
-/** Audio clips for the server's mixer (AudioClip in server/audio.js), with every level baked into envelopes. */
-export async function exportAudioClips(onStatus?: (msg: string) => void): Promise<unknown[]> {
-  const s = editor.get();
-  const p = s.project;
+/** Keys cut to [head, head + dur] and shifted to start at 0 (values at the cut points interpolated). */
+function cutKeys(keys: Key[], head: number, dur: number): Key[] {
+  if (keys.length < 2) return keys;
+  const at = (t: number) => envelopeAt({ pts: keys }, t);
+  const inside = keys.filter((k) => k.t > head + 1e-4 && k.t < head + dur - 1e-4).map((k) => ({ t: +(k.t - head).toFixed(4), v: k.v }));
+  return [{ t: 0, v: +at(head).toFixed(5) }, ...inside, { t: +dur.toFixed(4), v: +at(head + dur).toFixed(5) }];
+}
+
+/**
+ * Audio clips for the server's mixer (AudioClip in server/audio.js), with every
+ * level baked into envelopes. `range` cuts the mix to part of the timeline
+ * (shifted to start at 0).
+ */
+export async function exportAudioClips(snap?: { project: Project }, range?: { from: number; to: number }): Promise<unknown[]> {
+  const p = snap?.project ?? editor.get().project;
+  const all = await buildClips(p);
+  if (!range) return all;
+  const out: typeof all = [];
+  for (const a of all) {
+    const end = a.start + a.dur;
+    if (end <= range.from + 1e-4 || a.start >= range.to - 1e-4) continue;
+    const head = Math.max(0, range.from - a.start); // timeline seconds cut from the front
+    const tail = Math.max(0, end - range.to); // and from the back
+    const dur = a.dur - head - tail;
+    out.push({
+      ...a,
+      in: a.in + head * a.speed,
+      start: Math.max(0, a.start - range.from),
+      dur,
+      fadeIn: Math.max(0, a.fadeIn - head),
+      fadeOut: Math.max(0, a.fadeOut - tail),
+      gainKeys: cutKeys(a.gainKeys, head, dur),
+      ...(a.panL ? { panL: cutKeys(a.panL, head, dur), panR: cutKeys(a.panR!, head, dur) } : {}),
+    });
+  }
+  return out;
+}
+
+interface MixClip {
+  media: string; in: number; start: number; dur: number; volume: number; fadeIn: number; fadeOut: number;
+  speed: number; reverse: boolean; preservePitch: boolean; gainKeys: Key[]; panL?: Key[]; panR?: Key[];
+  afx?: { spec: unknown; from: number; len: number }; stab?: string;
+}
+
+async function buildClips(p: Project): Promise<MixClip[]> {
   const clips = p.clips.filter((c) => clipAudible(p, c));
   const hasVol = (c: Clip) => c.volume > 0 || !!c.kf?.volume?.length;
 
   // Processed copies, loudness and speech analysis must be exact before mixing.
-  onStatus?.('Preparing audio');
   const ducked = clips.filter((c) => audioOf(c).duck?.on);
   const speakers = new Set<Clip>();
   for (const m of ducked) for (const c of dialogueFor(p, m)) speakers.add(c);
@@ -251,7 +291,7 @@ export async function exportAudioClips(onStatus?: (msg: string) => void): Promis
     const req = reqs.get(c.id) ?? null;
     return {
       // Reversed clips: `in` is on the reversed copy's timeline (duration - source end).
-      media: c.media, in: sourceWindow(c, d)[0],
+      media: c.media!, in: sourceWindow(c, d)[0],
       start: c.start, dur,
       volume: 100, fadeIn: c.fadeIn, fadeOut: c.fadeOut,
       speed: avgSpeed(c), reverse: c.reverse, preservePitch: c.preservePitch,

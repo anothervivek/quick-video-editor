@@ -4,7 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { DIRS } from './paths.js';
-import { FFMPEG, FFPROBE } from './bin.js';
+import { FFMPEG, FFPROBE, track } from './bin.js';
 
 export const VIDEO_EXT = new Set(['.mp4', '.mov', '.m4v', '.mkv', '.webm', '.avi', '.mts', '.mxf']);
 export const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp']);
@@ -141,7 +141,7 @@ export async function trashMedia(name) {
   if (info) {
     for (const [dir, ext] of [['thumbs', '.jpg'], ['strips', '.jpg'], ['proxy', '.mp4'], ['proxy', '.m4a'], ['waves', '.json']])
       fs.rmSync(path.join(DIRS.cache, dir, info.key + ext), { force: true });
-    for (const sub of ['stab', 'rev']) {
+    for (const sub of ['stab', 'rev', 'proxy-lo']) {
       const dir = path.join(DIRS.cache, sub);
       if (!fs.existsSync(dir)) continue;
       for (const f of fs.readdirSync(dir)) if (f.startsWith(info.key)) fs.rmSync(path.join(dir, f), { recursive: true, force: true });
@@ -250,4 +250,87 @@ export async function waveform(name) {
     });
   }));
   return JSON.parse(fs.readFileSync(out, 'utf8'));
+}
+
+// ---------------------------------------------------------------- preview proxies
+// Lightweight copies of big videos for smooth editing: the preview player plays
+// them in place of the original; exports always decode the original
+// (frames.js), so the output keeps full quality.
+//
+//   GET  /api/media/:name/proxy?size=960  -> { state: none|running|done|error, progress, url? }
+//   POST /api/media/:name/proxy?size=960  -> start making it (once) and answer the status
+//
+// .cache/proxy-lo/<key>_<size>.mp4: longest side `size`, BT.709 like the
+// preview proxies, a keyframe every half second for quick scrubbing.
+
+const PROXY_SIZES = new Set([640, 960, 1280, 1920]);
+const proxyJobs = new Map(); // `${key}_${size}` -> { state, progress, error }
+const proxyDir = () => path.join(DIRS.cache, 'proxy-lo');
+
+function proxySize(v) {
+  const n = Number(v);
+  if (!PROXY_SIZES.has(n)) throw Object.assign(new Error('Unsupported proxy size'), { status: 400 });
+  return n;
+}
+
+export async function proxyStatus(name, sizeParam) {
+  const size = proxySize(sizeParam);
+  const info = await probe(mediaPath(name));
+  if (info.kind !== 'video') throw Object.assign(new Error('Only videos get proxies'), { status: 400 });
+  const id = `${info.key}_${size}`;
+  if (fs.existsSync(path.join(proxyDir(), id + '.mp4'))) return { state: 'done', progress: 1, url: `/cache/proxy-lo/${id}.mp4` };
+  const job = proxyJobs.get(id);
+  return job ? { state: job.state, progress: job.progress, error: job.error } : { state: 'none', progress: 0 };
+}
+
+export async function startProxy(name, sizeParam) {
+  const status = await proxyStatus(name, sizeParam);
+  if (status.state === 'done' || status.state === 'running') return status;
+  const size = proxySize(sizeParam);
+  const file = mediaPath(name);
+  const info = await probe(file);
+  const id = `${info.key}_${size}`;
+  const job = { state: 'running', progress: 0, error: null };
+  proxyJobs.set(id, job);
+  fs.mkdirSync(proxyDir(), { recursive: true });
+  const out = path.join(proxyDir(), id + '.mp4');
+  const tmp = out.replace(/\.mp4$/, '.part.mp4');
+  const { matrix, range } = inputColor(info);
+  const landscape = info.width >= info.height;
+  const scale = landscape ? `${size}:-2` : `-2:${size}`;
+  const fps = Math.min(60, info.fps || 30);
+  const args = [
+    '-hide_banner', '-v', 'error', '-nostats', '-progress', 'pipe:1', '-y', '-i', file,
+    '-vf', `scale=${scale}:in_color_matrix=${matrix}:in_range=${range}:out_color_matrix=bt709:out_range=tv:flags=bicubic,format=yuv420p`,
+    '-c:v', 'h264_videotoolbox', '-b:v', size >= 1920 ? '10M' : size >= 1280 ? '6M' : '3M', '-allow_sw', '1',
+    '-g', String(Math.max(1, Math.round(fps / 2))),
+    '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv',
+    '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', tmp,
+  ];
+  new Promise((resolve, reject) => {
+    const proc = track(spawn(FFMPEG, args));
+    let stderr = '';
+    proc.stderr.on('data', (d) => { stderr = (stderr + d).slice(-4000); });
+    proc.stdout.on('data', (d) => {
+      const m = String(d).match(/out_time_us=(\d+)/g);
+      if (m && info.duration) job.progress = Math.min(0.99, Number(m[m.length - 1].split('=')[1]) / 1e6 / info.duration);
+    });
+    proc.on('error', reject);
+    proc.on('close', (code) => (code === 0 ? resolve() : reject(new Error(stderr.trim().split('\n').slice(-3).join(' | ') || `ffmpeg exited ${code}`))));
+  })
+    .then(() => { fs.renameSync(tmp, out); proxyJobs.delete(id); })
+    .catch((err) => {
+      fs.rmSync(tmp, { force: true });
+      console.error(`Proxy ${name}: ${err.message}`);
+      Object.assign(job, { state: 'error', error: err.message });
+    });
+  return { state: job.state, progress: job.progress, error: null };
+}
+
+/** Routes for the preview proxies (registered by index.js). */
+export function registerProxies(app, h, express) {
+  fs.mkdirSync(proxyDir(), { recursive: true });
+  app.get('/api/media/:name/proxy', h(async (req, res) => res.json(await proxyStatus(req.params.name, req.query.size))));
+  app.post('/api/media/:name/proxy', h(async (req, res) => res.json(await startProxy(req.params.name, req.query.size))));
+  app.use('/cache/proxy-lo', express.static(proxyDir()));
 }
