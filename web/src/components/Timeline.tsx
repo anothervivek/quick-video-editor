@@ -593,6 +593,7 @@ export function Timeline() {
                 <span key={t} style={{ left: t * pps }}>{fmtTime(t)}{step < 1 && t % 1 ? `.${Math.round((t % 1) * 10)}` : ''}</span>
               ))}
               <MarkerFlags markers={project.markers} pps={pps} onEdit={editMarker} />
+              <PlayheadKnob pps={pps} />
             </div>
           </div>
 
@@ -658,6 +659,12 @@ export function Timeline() {
       {menu && <ContextMenu menu={menu} onClose={closeMenu} />}
     </div>
   );
+}
+
+/** The playhead's handle in the ruler (the ruler row is sticky and sits above the line). */
+function PlayheadKnob({ pps }: { pps: number }) {
+  const time = useEditor((s) => s.time);
+  return <div className="tl-ph-knob" style={{ left: time * pps }} />;
 }
 
 function Playhead({ pps, scrollRef }: { pps: number; scrollRef: React.RefObject<HTMLDivElement> }) {

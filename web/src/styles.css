@@ -368,7 +368,12 @@ input.mini { width: 100%; }
 .tl-ghost { position: absolute; top: 2px; bottom: 2px; border-radius: 5px; border: 1.5px dashed #fff; background: #ffffff14; pointer-events: none; }
 .tl-ghost.bad { border-color: #ff9f0a; background: #ff9f0a14; }
 .tl-playhead { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1.5px solid #fff; pointer-events: none; z-index: 3; }
-.tl-playhead::before { content: ''; position: absolute; top: 0; left: -6px; border: 5px solid transparent; border-top: 8px solid #fff; }
+.tl-ph-knob { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1.5px solid #fff; pointer-events: none; z-index: 2; }
+.tl-ph-knob::before {
+  content: ''; position: absolute; top: 2px; left: -6.75px; width: 12px; height: 14px; background: #fff;
+  border-radius: 3px 3px 6px 6px; clip-path: polygon(0 0, 100% 0, 100% 62%, 50% 100%, 0 62%);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+}
 .tl-snap { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px solid #ffd60a; pointer-events: none; z-index: 3; }
 
 /* ---------- modal ---------- */
