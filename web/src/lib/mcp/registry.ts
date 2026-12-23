@@ -5,6 +5,7 @@
 // defineTools([...]) in a tools-*.ts module imported by ./index.ts.
 
 import { editor } from '../editor';
+import { beforeRisky } from '../versions/versions';
 
 export type JsonSchema = { [k: string]: unknown };
 export type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string };
@@ -170,6 +171,8 @@ export async function runTool(name: string, args: Args, ctx: ToolCtx): Promise<T
       if (locked.length) fail(`${locked.join(', ')} ${locked.length > 1 ? 'are' : 'is'} on a locked track. Unlock it first (set_track with locked: false).`);
     }
     const label = `${ctx.client}: ${t.label?.(args ?? {}) ?? t.title}`;
+    // A safety copy in Versions before an assistant deletes or replaces things (at most one per 10 s).
+    if (t.destructive && editor.get().project.clips.length) beforeRisky(`Before ${label}`, 'assistant').catch(() => {});
     const r = t.readOnly ? await t.run(args ?? {}, ctx) : await asOneStep(async () => t.run(args ?? {}, ctx), label);
     return normalize(r);
   } catch (err) {

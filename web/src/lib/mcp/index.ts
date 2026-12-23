@@ -10,6 +10,7 @@ import './tools-audio';
 import './tools-ai';
 import './tools-project';
 import './tools-transcript';
+import './tools-versions';
 import './tools-color';
 
 export { manifest, runTool, allTools } from './registry';
