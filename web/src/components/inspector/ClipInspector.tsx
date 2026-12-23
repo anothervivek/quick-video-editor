@@ -13,6 +13,7 @@ import { MaskTab } from './MaskTab';
 import { CutoutTab } from './CutoutTab';
 import { EffectsTab, EffectClipPanel } from './EffectsTab';
 import { AudioTab } from './AudioTab';
+import { ShapePanel } from './ShapePanel';
 import './inspector.css';
 
 export type SubTab = 'text' | 'basic' | 'speed' | 'animation' | 'adjust' | 'mask' | 'cutout' | 'effects' | 'audio';
@@ -69,7 +70,7 @@ export function ClipInspector({ clip }: { clip: Clip }) {
   const sub: SubTab | undefined = pick && tabs.includes(pick) ? pick : tabs[0];
   const choose = (t: SubTab) => { setPick(t); localStorage.setItem(SUB_KEY + clip.kind, t); };
   const dur = clipDur(clip);
-  const title = clip.kind === 'text' ? clip.text?.content.split('\n')[0] || 'Text' : clip.kind === 'sticker' ? 'Sticker' : clip.kind === 'effect' ? effectById(clip.effect?.id ?? '')?.name ?? 'Effect' : clip.media;
+  const title = clip.kind === 'text' ? clip.text?.content.split('\n')[0] || 'Text' : clip.kind === 'sticker' ? (clip.sticker?.startsWith('qs:') ? 'Shape' : 'Sticker') : clip.kind === 'effect' ? effectById(clip.effect?.id ?? '')?.name ?? 'Effect' : clip.media;
 
   return (
     <>
@@ -91,6 +92,7 @@ export function ClipInspector({ clip }: { clip: Clip }) {
       <div className="subtab-body" key={sub}>
         {clip.kind === 'effect' && <EffectClipPanel clip={clip} />}
         {sub === 'text' && clip.text && <TextInspector clip={clip} />}
+        {sub === 'basic' && clip.sticker?.startsWith('qs:') && <ShapePanel clip={clip} />}
         {sub === 'basic' && <BasicTab clip={clip} />}
         {sub === 'speed' && <SpeedTab clip={clip} hasAudio={hasAudio} />}
         {sub === 'animation' && <AnimationTab clip={clip} />}

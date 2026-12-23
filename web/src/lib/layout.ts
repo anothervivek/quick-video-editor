@@ -3,6 +3,7 @@
 
 import type { MediaItem } from './api';
 import { Box, Canvas, Clip, TextStyle, layerBox } from './project';
+import { shapeSize } from './shapes';
 
 const SF = '-apple-system, "SF Pro Display", "Helvetica Neue", sans-serif';
 
@@ -483,6 +484,8 @@ export function rawSourceSize(c: Clip, canvas: Canvas, media: MediaItem[]): { w:
     return { w: L.w, h: L.h };
   }
   if (c.kind === 'sticker') {
+    const shape = c.sticker ? shapeSize(c.sticker, canvas) : null;
+    if (shape) return shape;
     const s = Math.min(canvas.w, canvas.h) * 0.3;
     return { w: s, h: s };
   }

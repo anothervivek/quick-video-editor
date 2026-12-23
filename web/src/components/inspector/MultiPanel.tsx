@@ -5,6 +5,7 @@ import { Section, Slider, Switch } from '../Controls';
 import { BlendPicker } from './BasicTab';
 import { localTime, setValuesPatch, valueAt } from './keyframes';
 import { LayoutSection } from './LayoutPanel';
+import { updateText } from '../../lib/actions';
 
 /** Apply a change to every selected clip that `accepts` it, as one undo step. */
 function applyAll(ids: string[], fn: (c: Clip) => Partial<Clip> | null, key: string) {
@@ -23,6 +24,8 @@ const hasSound = (c: Clip) => c.kind === 'audio' || c.kind === 'video';
 
 /** Settings shared by every selected clip. */
 export function MultiPanel({ clips, time }: { clips: Clip[]; time: number }) {
+  // The selection can briefly point at clips that are gone (a whole project replaced).
+  if (!clips.length) return null;
   const ids = clips.map((c) => c.id);
   const visual = clips.filter(isVisual);
   const sound = clips.filter(hasSound);
@@ -40,6 +43,7 @@ export function MultiPanel({ clips, time }: { clips: Clip[]; time: number }) {
         <span className="dim small">Changes here apply to all of them. Select a single clip for every setting.</span>
       </div>
       {visual.filter((c) => c.kind === 'video' || c.kind === 'image').length >= 2 && <LayoutSection />}
+      {clips.some((c) => c.kind === 'text') && <GroupTexts clips={clips} />}
       {v0 && (
         <Section id="multi-basic" title={`Picture · ${visual.length} clip${visual.length > 1 ? 's' : ''}`}>
           <Slider label={label('Scale', visual, 'scale')} value={at(v0, 'scale')} min={5} max={400} defaultValue={100} onChange={(v) => setNum(ids, 'scale', v, isVisual)} format={(v) => `${Math.round(v)}%`} />
@@ -70,5 +74,24 @@ export function MultiPanel({ clips, time }: { clips: Clip[]; time: number }) {
         </Section>
       )}
     </>
+  );
+}
+
+/** Every text of the selection (a template, say) in one place, top to bottom. */
+function GroupTexts({ clips }: { clips: Clip[] }) {
+  const texts = clips.filter((c) => c.kind === 'text' && c.text).sort((a, b) => a.y - b.y || a.x - b.x);
+  return (
+    <Section id="multi-words" title={`Words · ${texts.length} text${texts.length > 1 ? 's' : ''}`}>
+      {texts.map((c) => (
+        <textarea
+          key={c.id}
+          className="group-text"
+          rows={Math.min(4, Math.max(1, c.text!.content.split('\n').length))}
+          value={c.text!.content}
+          onChange={(e) => updateText(c.id, { content: e.target.value })}
+          spellCheck={false}
+        />
+      ))}
+    </Section>
   );
 }

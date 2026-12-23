@@ -1,7 +1,9 @@
 // Built-in stickers. Emoji are drawn with the system emoji font; shapes are
 // our own SVG. Each renders to a square canvas the compositor uses as a texture.
 
-export interface StickerDef { id: string; name: string; category: string; emoji?: string; svg?: string }
+import { SHAPE_NAMES, parseShape, shapePixels, shapeSvg } from './shapes';
+
+export interface StickerDef { id: string; name: string; category: string; emoji?: string; svg?: string; /** Raster size (default a square). */ px?: [number, number] }
 
 function emojiSet(category: string, emoji: string[]): StickerDef[] {
   return emoji.map((e, i) => ({ id: `${category.toLowerCase()}-${i}`, name: e, category, emoji: e }));
@@ -117,7 +119,12 @@ export const STICKERS: StickerDef[] = [
 const ORDER = ['Faces', 'Hands', 'Love', 'Fun', 'Arrows', 'Callouts', 'Badges', 'Emphasis', 'Doodles', 'Shapes', 'Frames', 'Animals', 'Nature', 'Food', 'Travel', 'Objects', 'Symbols', 'Sports', 'Party'];
 const rank = (c: string) => { const i = ORDER.indexOf(c); return i < 0 ? ORDER.length : i; };
 export const STICKER_CATEGORIES = [...new Set(STICKERS.map((s) => s.category))].sort((a, b) => rank(a) - rank(b));
-export const stickerById = (id: string) => STICKERS.find((s) => s.id === id);
+/** A built-in sticker, or a template shape ('qs:' id, see shapes.ts). */
+export const stickerById = (id: string): StickerDef | undefined => {
+  const shape = parseShape(id);
+  if (shape) return { id, name: SHAPE_NAMES[shape.k] ?? 'Shape', category: 'Shapes', svg: shapeSvg(shape), px: shapePixels(shape) };
+  return STICKERS.find((s) => s.id === id);
+};
 
 export const STICKER_PX = 512;
 const cache = new Map<string, HTMLCanvasElement | Promise<HTMLCanvasElement>>();
@@ -130,6 +137,7 @@ export function stickerCanvas(id: string): HTMLCanvasElement | null {
   const def = stickerById(id);
   const c = document.createElement('canvas');
   c.width = c.height = STICKER_PX;
+  if (def?.px) [c.width, c.height] = def.px;
   const ctx = c.getContext('2d')!;
   if (!def) return null;
   if (def.emoji) {
@@ -142,7 +150,7 @@ export function stickerCanvas(id: string): HTMLCanvasElement | null {
   }
   const p = new Promise<HTMLCanvasElement>((resolve) => {
     const img = new Image();
-    img.onload = () => { ctx.drawImage(img, 0, 0, STICKER_PX, STICKER_PX); cache.set(id, c); resolve(c); window.dispatchEvent(new Event('qve:asset-loaded')); };
+    img.onload = () => { ctx.drawImage(img, 0, 0, c.width, c.height); cache.set(id, c); resolve(c); window.dispatchEvent(new Event('qve:asset-loaded')); };
     img.onerror = () => { cache.set(id, c); resolve(c); };
     img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(def.svg!);
   });

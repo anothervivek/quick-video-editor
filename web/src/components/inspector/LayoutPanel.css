@@ -27,3 +27,10 @@
   background: conic-gradient(#ff453a, #ffd60a, #32d74b, #0a84ff, #bf5af2, #ff453a);
 }
 .layout-color.custom input { position: absolute; inset: -6px; opacity: 0; cursor: pointer; }
+
+/* Words of a selected group (MultiPanel) */
+.group-text {
+  width: 100%; resize: vertical; padding: 7px 9px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--line-2);
+  color: var(--text); font: inherit; font-size: 12px; line-height: 1.35;
+}
+.group-text:focus { outline: none; border-color: var(--accent); }

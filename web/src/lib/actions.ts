@@ -5,6 +5,7 @@ import { editor, toast, setProject, refreshMedia, looksLikeLut } from './editor'
 import * as engine from './engine';
 import { splitClip } from './anim';
 import { TextClipSpec, textClipsFor } from './text-styles';
+import { insertTemplate, isTemplateId } from './templates';
 import {
   Clip, ClipKind, Project, TextStyle, Track, TrackType, DEFAULT_TEXT,
   clipDur, clipEnd, collides, freeStart, insertTrack, newClip, newTrack, projectDuration, trackAccepts, trackFor, uid,
@@ -195,6 +196,7 @@ export const TEXT_PRESETS: { id: string; label: string; style: Partial<TextStyle
  * (a countdown adds one clip per number, back to back).
  */
 export function addText(presetId = 'title', at?: { track: string | null; start: number }) {
+  if (isTemplateId(presetId)) { insertTemplate(presetId, at); return; }
   const preset = TEXT_PRESETS.find((t) => t.id === presetId);
   const specs: TextClipSpec[] = preset
     ? [{ text: { ...DEFAULT_TEXT, ...preset.style }, x: preset.x ?? 0.5, y: preset.y, at: 0, dur: TEXT_DURATION, anim: {} }]
