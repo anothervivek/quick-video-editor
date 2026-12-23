@@ -25,15 +25,25 @@ export interface AnimationDef {
 
 const outCubic = (x: number) => 1 - Math.pow(1 - x, 3);
 const outBack = (x: number) => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); };
-const outElastic = (x: number) => x === 0 || x === 1 ? x : Math.pow(2, -10 * x) * Math.sin((x * 10 - 0.75) * ((2 * Math.PI) / 3)) + 1;
+/** Springy settle: overshoots about 13%, then 2%, then rests (a damped cosine). */
+const spring = (x: number) => x >= 1 ? 1 : 1 - Math.cos(x * Math.PI * 2.5) * Math.exp(-5 * x);
+/** A ball dropped on the floor: falls, bounces twice, lands. */
+const outBounce = (x: number) => {
+  const n = 7.5625, d = 2.75;
+  if (x < 1 / d) return n * x * x;
+  if (x < 2 / d) return n * (x -= 1.5 / d) * x + 0.75;
+  if (x < 2.5 / d) return n * (x -= 2.25 / d) * x + 0.9375;
+  return n * (x -= 2.625 / d) * x + 0.984375;
+};
+const smooth = (x: number) => x * x * (3 - 2 * x);
 const TAU = Math.PI * 2;
 
 export const ANIMATIONS: AnimationDef[] = [
-  { id: 'fade', name: 'Fade', kinds: ['in', 'out'], at: (p) => ({ opacity: p }) },
+  { id: 'fade', name: 'Fade', kinds: ['in', 'out'], at: (p) => ({ opacity: smooth(p) }) },
   { id: 'zoom-in', name: 'Zoom in', kinds: ['in', 'out'], at: (p) => ({ scale: 0.5 + 0.5 * outCubic(p), opacity: Math.min(1, p * 2) }) },
   { id: 'zoom-out', name: 'Zoom out', kinds: ['in', 'out'], at: (p) => ({ scale: 1.6 - 0.6 * outCubic(p), opacity: Math.min(1, p * 2) }) },
   { id: 'pop', name: 'Pop', kinds: ['in', 'out'], at: (p) => ({ scale: Math.max(0.01, outBack(p)), opacity: Math.min(1, p * 3) }) },
-  { id: 'bounce', name: 'Bounce', kinds: ['in'], at: (p) => ({ scale: Math.max(0.01, outElastic(p)) }) },
+  { id: 'bounce', name: 'Bounce', kinds: ['in'], at: (p) => ({ scale: Math.max(0.01, spring(p)), opacity: Math.min(1, p * 5) }) },
   { id: 'slide-left', name: 'Slide left', kinds: ['in', 'out'], at: (p) => ({ dx: 0.6 * (1 - outCubic(p)), opacity: Math.min(1, p * 2) }) },
   { id: 'slide-right', name: 'Slide right', kinds: ['in', 'out'], at: (p) => ({ dx: -0.6 * (1 - outCubic(p)), opacity: Math.min(1, p * 2) }) },
   { id: 'slide-up', name: 'Slide up', kinds: ['in', 'out'], at: (p) => ({ dy: 0.4 * (1 - outCubic(p)), opacity: Math.min(1, p * 2) }) },
@@ -41,7 +51,7 @@ export const ANIMATIONS: AnimationDef[] = [
   { id: 'spin', name: 'Spin', kinds: ['in', 'out'], at: (p) => ({ rot: -180 * (1 - outCubic(p)), scale: 0.3 + 0.7 * outCubic(p), opacity: Math.min(1, p * 2) }) },
   { id: 'blur', name: 'Blur', kinds: ['in', 'out'], at: (p) => ({ blur: 40 * (1 - p), opacity: Math.min(1, p * 1.5) }) },
   { id: 'wipe', name: 'Wipe', kinds: ['in', 'out'], at: (p) => ({ wipe: outCubic(p) }) },
-  { id: 'drop', name: 'Drop', kinds: ['in'], at: (p) => ({ dy: -0.5 * (1 - outElastic(p)), opacity: Math.min(1, p * 4) }) },
+  { id: 'drop', name: 'Drop', kinds: ['in'], at: (p) => ({ dy: -0.5 * (1 - outBounce(p)), opacity: Math.min(1, p * 4) }) },
   { id: 'rise', name: 'Rise', kinds: ['in', 'out'], at: (p) => ({ dy: 0.08 * (1 - outCubic(p)), opacity: outCubic(p) }) },
   { id: 'typewriter', name: 'Typewriter', kinds: ['in', 'out'], textOnly: true, at: (p) => ({ reveal: p }) },
   { id: 'word-reveal', name: 'Word by word', kinds: ['in', 'out'], textOnly: true, at: (p) => ({ reveal: p, revealStyle: 'words' }) },

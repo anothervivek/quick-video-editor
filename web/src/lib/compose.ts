@@ -161,7 +161,7 @@ export function resolveLayer(c: Clip, t: number, st: ComposeState, r: Renderer, 
     effects.push({ id: e.id, params: def.params.map((pp) => e.params?.[pp.key] ?? pp.def), time: local, progress, intensity: 1 });
   }
   if (rc.adjust?.vignette) effects.push({ id: 'vignette', params: [rc.adjust.vignette], time: local, progress, intensity: 1 });
-  if (off.blur > 0.05) effects.push({ id: 'blur', params: [off.blur * 4], time: local, progress, intensity: 1 });
+  if (off.blur > 0.05) effects.push({ id: 'blur-px', params: [off.blur * 0.5], time: local, progress, intensity: 1 });
 
   const fade = fadeAt(c, Math.max(c.start, Math.min(clipEnd(c) - 1e-4, t)));
   const layer: LayerDesc = {

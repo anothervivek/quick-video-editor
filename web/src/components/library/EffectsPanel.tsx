@@ -66,7 +66,7 @@ export function EffectsPanel() {
                   key={e.id}
                   name={e.name}
                   title={onClip ? `Apply ${e.name} to the selected clip` : `Add ${e.name} at the playhead`}
-                  still={(out) => drawEffect(e.id, 0.9, out)}
+                  still={(out) => drawEffect(e.id, e.thumbT ?? 0.9, out)}
                   frame={(t, out) => drawEffect(e.id, t + 0.3, out)}
                   onClick={() => use(e.id)}
                   onDragStart={(ev) => { dnd.item = { type: 'effect', id: e.id }; ev.dataTransfer.effectAllowed = 'copy'; ev.dataTransfer.setData('text/plain', e.name); }}
