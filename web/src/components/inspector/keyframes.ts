@@ -117,7 +117,7 @@ export function useKeyframed(clip: Clip, path: string): Keyed {
     setEase(e) {
       const c = latest();
       const l = localTime(c, editor.get().time);
-      const ks = (c.kf?.[path] ?? []).map((k) => (near(k.t, l, fps) ? { ...k, ease: e } : k));
+      const ks = (c.kf?.[path] ?? []).map((k) => { if (!near(k.t, l, fps)) return k; const { bez: _b, ...rest } = k; return { ...rest, ease: e }; });
       updateClip(c.id, { kf: { ...c.kf, [path]: ks } });
     },
     clear() {

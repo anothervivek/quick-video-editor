@@ -1,7 +1,7 @@
 // Speech to text in a child process (so a long transcription never blocks the
 // editor's server). Started by captions.js with fork(); talks over IPC:
 //
-//   in:  {type: 'run', id, file, in, out, language, ffmpeg, cacheDir, model, dtype}
+//   in:  {type: 'run', id, file, in, out, language, task: 'transcribe' | 'translate', ffmpeg, cacheDir, model, dtype}
 //   out: {type: 'progress', id, phase: 'download' | 'transcribe', progress}
 //        {type: 'done', id, language, segments} | {type: 'error', id, error}
 //
@@ -9,6 +9,11 @@
 // ~28 s at the quietest moment near each boundary, and each block is run through
 // Whisper with word timestamps. Blocks that are silent are skipped (Whisper
 // invents text on silence).
+//
+// task 'translate' turns any language into English text (Whisper's own
+// translation). Translated words don't line up one-to-one with the spoken ones,
+// so their times come from Whisper's phrase timestamps: each phrase's time is
+// shared among its words by length, and trimmed to where there is speech.
 
 import { spawn } from 'node:child_process';
 
@@ -120,6 +125,48 @@ async function detectLanguage(model, audio) {
   return hit ? hit[0].slice(2, -2) : 'en';
 }
 
+/**
+ * Phrase timestamps -> word timestamps. Each phrase is first trimmed to the
+ * speech inside it (20 ms energy frames of the block), then its words share
+ * that time in proportion to their length (+1 for the gap after a word).
+ */
+function phraseWords(chunks, blockDur, e) {
+  const out = [];
+  const fps = RATE / FRAME;
+  let peak = 0;
+  for (const v of e) peak = Math.max(peak, v);
+  const loud = (i) => e[Math.max(0, Math.min(e.length - 1, i))] > Math.max(0.004, peak * 0.08);
+  let prevEnd = 0;
+  for (const c of chunks) {
+    const text = String(c.text || '').trim();
+    if (!text) continue;
+    let [t0, t1] = c.timestamp || [];
+    if (t0 == null) t0 = prevEnd;
+    if (t1 == null || t1 <= t0) t1 = Math.min(blockDur, t0 + Math.max(1, text.length * 0.06));
+    t0 = Math.max(0, Math.min(blockDur, t0));
+    t1 = Math.max(t0 + 0.2, Math.min(blockDur, t1));
+    // Trim leading / trailing silence (at most to half the phrase).
+    let i0 = Math.floor(t0 * fps), i1 = Math.ceil(t1 * fps);
+    const lim0 = Math.floor((t0 + (t1 - t0) / 2) * fps);
+    while (i0 < lim0 && !loud(i0)) i0++;
+    const lim1 = Math.ceil((t1 - (t1 - t0) / 2) * fps);
+    while (i1 > lim1 && !loud(i1 - 1)) i1--;
+    const a = Math.max(t0, i0 / fps - 0.05), b = Math.min(t1, i1 / fps + 0.1);
+    const ws = text.split(/\s+/).filter(Boolean);
+    const weight = ws.map((w) => w.length + 1);
+    const total = weight.reduce((x, y) => x + y, 0);
+    let acc = 0;
+    ws.forEach((w, k) => {
+      const w0 = a + ((b - a) * acc) / total;
+      acc += weight[k];
+      const w1 = a + ((b - a) * acc) / total;
+      out.push({ t0: w0, t1: w1, text: w });
+    });
+    prevEnd = t1;
+  }
+  return out;
+}
+
 const SENTENCE_END = /[.!?。！？]["')\]]?$/;
 
 /** Words -> phrases at sentence ends and long pauses. */
@@ -146,6 +193,7 @@ async function run(msg) {
   const totalSamples = Math.max(1, audio.length);
   const words = [];
   let language = msg.language && msg.language !== 'auto' ? msg.language : null;
+  const translate = msg.task === 'translate';
   let done = 0;
   for (const [a, b, be] of parts) {
     let peak = 0;
@@ -153,9 +201,16 @@ async function run(msg) {
     if (peak > 0.006 && b - a > RATE * 0.3) {
       const slice = audio.subarray(a, b);
       if (!language) language = await detectLanguage(model, slice);
-      const res = await model(slice, { return_timestamps: 'word', language, task: 'transcribe' });
       const offset = a / RATE + (msg.in || 0);
       const blockDur = (b - a) / RATE;
+      if (translate && language !== 'en') {
+        const res = await model(slice, { return_timestamps: true, language, task: 'translate' });
+        words.push(...phraseWords(res.chunks ?? [], blockDur, be).map((w) => ({ ...w, t0: +(offset + w.t0).toFixed(3), t1: +(offset + w.t1).toFixed(3) })));
+        done += b - a;
+        send({ type: 'progress', id: msg.id, phase: 'transcribe', progress: done / totalSamples });
+        continue;
+      }
+      const res = await model(slice, { return_timestamps: 'word', language, task: 'transcribe' });
       for (const c of res.chunks ?? []) {
         const text = String(c.text).trim();
         if (!text) continue;
@@ -169,7 +224,7 @@ async function run(msg) {
     done += b - a;
     send({ type: 'progress', id: msg.id, phase: 'transcribe', progress: done / totalSamples });
   }
-  return { language: language || 'en', segments: toSegments(words), duration: audio.length / RATE };
+  return { language: language || 'en', task: translate && language !== 'en' ? 'translate' : 'transcribe', segments: toSegments(words), duration: audio.length / RATE };
 }
 
 // One job at a time; captions.js queues.

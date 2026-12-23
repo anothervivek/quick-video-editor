@@ -3,6 +3,7 @@
 
 import type { MediaItem } from './api';
 import { Box, Canvas, Clip, TextStyle, layerBox } from './project';
+import { shapeSize } from './shapes';
 
 const SF = '-apple-system, "SF Pro Display", "Helvetica Neue", sans-serif';
 
@@ -127,7 +128,7 @@ export function textLayout(s: TextStyle, canvas: Pick<Canvas, 'w' | 'h'>): TextL
   const unit = Math.min(canvas.w, canvas.h) / 1080;
   const key = JSON.stringify([
     s.content, s.font, s.size, s.bold, s.italic, s.align, s.stroke, s.background, s.shadow, s.spacing, s.underline,
-    s.lineHeight, s.shadowBlur, s.shadowDist, s.glow, s.bgPad, s.curve, s.caps, unit,
+    s.lineHeight, s.shadowBlur, s.shadowDist, s.glow, s.bgPad, s.curve, s.caps, unit, s.highlight?.mode,
   ]);
   const hit = layoutCache.get(key);
   if (hit) return hit;
@@ -148,7 +149,12 @@ function computeLayout(s: TextStyle, unit: number): TextLayout {
   const lineH = fontPx * lineHeightOf(s);
   const glow = glowBlur(s, fontPx);
   const reach = Math.max(strokePx, shadowExtent(s, fontPx), glow > 0 ? glow + strokePx : 0);
-  const pad = s.background ? fontPx * bgPadOf(s) : reach + fontPx * 0.06;
+  // Karaoke pop / box reach a little past the letters.
+  // A popped word also pushes its line apart by 8% of its width on each side.
+  const popPush = s.highlight?.mode === 'pop'
+    ? 0.08 * Math.max(0, ...lines.flatMap((l) => l.split(/\s+/)).map((w) => measureCtx.measureText(w).width)) : 0;
+  const hlReach = s.highlight?.mode === 'pop' || s.highlight?.mode === 'box' ? fontPx * 0.16 + popPush : 0;
+  const pad = s.background ? Math.max(fontPx * bgPadOf(s), hlReach) : reach + fontPx * 0.06 + hlReach;
   const margin = s.background
     ? Math.max(0, Math.max(strokePx, glow > 0 ? glow + strokePx : 0) + fontPx * 0.06 - pad, shadowExtent(s, fontPx))
     : 0;
@@ -228,6 +234,9 @@ export function activeWordAt(s: TextStyle, local: number): number {
   const words = s.highlight?.words;
   if (!words?.length) return -1;
   for (let i = 0; i < words.length; i++) if (local >= words[i].t0 && local < words[i].t1) return i;
+  // Box, pop, fill and dim hold the last spoken word through short pauses (no flicker).
+  const mode = s.highlight?.mode ?? 'color';
+  if (mode !== 'color') { for (let i = words.length - 1; i >= 0; i--) if (local >= words[i].t0) return i; }
   return -1;
 }
 
@@ -240,7 +249,7 @@ export function shadowRGBA(hex: string | undefined): string {
   return `rgba(${v(0)},${v(2)},${v(4)},${a})`;
 }
 
-interface Piece { t: string; x: number; y: number; rot: number; align: CanvasTextAlign; a: number; dy: number; word: number }
+interface Piece { t: string; x: number; y: number; rot: number; align: CanvasTextAlign; a: number; dy: number; word: number; /** Grow around the piece's center (karaoke pop). */ sc?: number; w?: number }
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 const outCubic = (x: number) => 1 - Math.pow(1 - x, 3);
@@ -309,6 +318,15 @@ function applyReveal(ps: Piece[], L: TextLayout, reveal: number, style: RevealSt
 }
 
 function put(ctx: CanvasRenderingContext2D, p: Piece, op: 'fill' | 'stroke') {
+  if (p.sc && p.sc !== 1 && p.w && !p.rot) {
+    ctx.save();
+    ctx.translate(p.x + p.w / 2, p.y + p.dy);
+    ctx.scale(p.sc, p.sc);
+    ctx.textAlign = 'left';
+    if (op === 'fill') ctx.fillText(p.t, -p.w / 2, 0); else ctx.strokeText(p.t, -p.w / 2, 0);
+    ctx.restore();
+    return;
+  }
   ctx.textAlign = p.align;
   if (p.rot) {
     ctx.save();
@@ -403,6 +421,47 @@ export function drawText(ctx: CanvasRenderingContext2D, s: TextStyle, L: TextLay
       ctx.shadowColor = 'transparent';
     }
   } else {
+    // Karaoke modes (see HighlightMode).
+    const mode = active >= 0 ? s.highlight?.mode ?? 'color' : 'color';
+    const said = (p: Piece) => p.word >= 0 && p.word <= active;
+    if (active >= 0 && (mode === 'pop' || mode === 'box') && !L.glyphs) {
+      for (const p of visible) if (p.word === active) p.w = ctx.measureText(p.t).width;
+    }
+    if (mode === 'pop') {
+      const POP = 1.16;
+      const hot = visible.filter((p) => p.word === active && p.w);
+      for (const p of hot) p.sc = POP;
+      // Push the rest of that line apart so the bigger word keeps its spaces.
+      if (hot.length) {
+        const y = hot[0].y, x0 = Math.min(...hot.map((p) => p.x)), x1 = Math.max(...hot.map((p) => p.x + p.w!));
+        const ext = ((POP - 1) * (x1 - x0)) / 2;
+        for (const p of visible) {
+          if (Math.abs(p.y - y) > 1 || p.word === active) continue;
+          p.x += p.word < active ? -ext : ext;
+        }
+      }
+    }
+    if (mode === 'dim') for (const p of visible) if (!said(p)) p.a *= 0.42;
+    if (mode === 'box' && !L.glyphs) {
+      for (const p of visible) {
+        if (p.word !== active || !p.w) continue;
+        const padX = L.fontPx * 0.1, h = L.fontPx * 1.16;
+        ctx.save();
+        ctx.globalAlpha = p.a;
+        ctx.fillStyle = hlColor!;
+        ctx.beginPath();
+        ctx.roundRect(p.x - padX, p.y + p.dy - h / 2, p.w - (s.spacing / 100) * L.fontPx + padX * 2, h, L.fontPx * 0.22);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+    const wordColor = (p: Piece) => {
+      if (active < 0) return s.color;
+      if (mode === 'box') return p.word === active ? s.highlight?.textColor || s.color : s.color;
+      if (mode === 'fill') return said(p) ? hlColor! : s.color;
+      if (mode === 'dim') return p.word === active ? hlColor! : s.color;
+      return p.word === active ? hlColor! : s.color;
+    };
     // Pieces overlap: every outline first, then every fill.
     if (L.strokePx > 0) {
       ctx.strokeStyle = s.strokeColor;
@@ -416,7 +475,7 @@ export function drawText(ctx: CanvasRenderingContext2D, s: TextStyle, L: TextLay
     }
     for (const p of visible) {
       if (doShadow && L.strokePx <= 0) setShadow();
-      ctx.fillStyle = p.word === active && active >= 0 ? hlColor! : s.color;
+      ctx.fillStyle = wordColor(p);
       ctx.globalAlpha = fillA * p.a;
       put(ctx, p, 'fill');
       ctx.shadowColor = 'transparent';
@@ -483,6 +542,8 @@ export function rawSourceSize(c: Clip, canvas: Canvas, media: MediaItem[]): { w:
     return { w: L.w, h: L.h };
   }
   if (c.kind === 'sticker') {
+    const shape = c.sticker ? shapeSize(c.sticker, canvas) : null;
+    if (shape) return shape;
     const s = Math.min(canvas.w, canvas.h) * 0.3;
     return { w: s, h: s };
   }

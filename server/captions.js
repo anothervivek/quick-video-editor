@@ -1,4 +1,5 @@
-// Auto captions: POST /api/captions {media, in, out, language?} starts a job,
+// Auto captions: POST /api/captions {media, in, out, language?, task?} starts a job
+// (task 'translate' = English captions from speech in any language),
 // GET /api/captions/:id polls it:
 //   {id, state: 'queued' | 'download' | 'running' | 'done' | 'error', progress 0..1,
 //    language, segments: [{t0, t1, text, words: [{t0, t1, text}]}], error}
@@ -68,7 +69,7 @@ function onMessage(m) {
     job.progress = Math.max(0, Math.min(1, m.progress || 0));
     if (m.phase === 'download') job.download = { loaded: m.loaded, total: m.total };
   } else if (m.type === 'done') {
-    const result = { language: m.language, segments: m.segments };
+    const result = { language: m.language, task: m.task || 'transcribe', segments: m.segments };
     try {
       fs.mkdirSync(CACHE_DIR, { recursive: true });
       fs.writeFileSync(cacheFile(job._key), JSON.stringify(result));
@@ -108,8 +109,9 @@ export function startCaptions(body = {}) {
   if (t1 && t1 <= t0) throw fail(400, 'out must be after in');
   const language = String(body.language || 'auto').toLowerCase();
   if (!/^[a-z]{2,3}$|^auto$/.test(language)) throw fail(400, 'Unknown language');
+  const task = body.task === 'translate' ? 'translate' : 'transcribe';
   const stat = fs.statSync(file);
-  const key = [WHISPER.id, name, stat.size, Math.round(stat.mtimeMs), t0.toFixed(3), t1.toFixed(3), language].join('|');
+  const key = [WHISPER.id, name, stat.size, Math.round(stat.mtimeMs), t0.toFixed(3), t1.toFixed(3), language, ...(task === 'translate' ? ['translate'] : [])].join('|');
 
   // Same request still running? Share it.
   for (const j of jobs.values()) if (j._key === key && (j.state === 'queued' || j.state === 'running' || j.state === 'download')) return publicJob(j);
@@ -126,7 +128,7 @@ export function startCaptions(body = {}) {
   const job = {
     id, media: name, in: t0, out: t1, state: 'queued', progress: 0, language: null, segments: [], error: null,
     _key: key,
-    _msg: { type: 'run', id, file, in: t0, out: t1, language, ffmpeg: FFMPEG, cacheDir: path.join(DIRS.cache, 'models'), model: WHISPER.id, dtype: WHISPER.dtype, approxBytes: WHISPER.approxBytes },
+    _msg: { type: 'run', id, file, in: t0, out: t1, language, task, ffmpeg: FFMPEG, cacheDir: path.join(DIRS.cache, 'models'), model: WHISPER.id, dtype: WHISPER.dtype, approxBytes: WHISPER.approxBytes },
   };
   jobs.set(id, job);
   queue.push(job);
