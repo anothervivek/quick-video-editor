@@ -16,6 +16,11 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/anothervivek/quick-video-editor/releases/latest/download/Quick-Video-Editor-mac-arm64.dmg"><img alt="Download for macOS" src="https://img.shields.io/badge/Download-macOS%20(Apple%20silicon)-1fb6c1?style=for-the-badge&logo=apple&logoColor=white" /></a>
+  <br/><sub>macOS 13 or later · <a href="https://github.com/anothervivek/quick-video-editor/releases">all releases</a></sub>
+</p>
+
+<p align="center">
   <img src="docs/images/hero.jpg" alt="Quick Video Editor: timeline, player and inspector" />
 </p>
 
@@ -45,7 +50,12 @@ Quick Video Editor is simple enough for a first short and deep enough for a clie
   </tr>
 </table>
 
-## Get it running
+## Install
+
+1. [Download the DMG](https://github.com/anothervivek/quick-video-editor/releases/latest/download/Quick-Video-Editor-mac-arm64.dmg), open it and drag **Quick Video Editor** into **Applications**.
+2. The first time, **right-click the app › Open** and confirm (the app isn't notarized by Apple yet). If macOS says it is damaged, run `xattr -dr com.apple.quarantine "/Applications/Quick Video Editor.app"` once in Terminal.
+
+## Build from source
 
 Requires a Mac with Apple silicon and Node.js 20 or newer.
 
