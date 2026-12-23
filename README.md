@@ -25,20 +25,25 @@ The desktop app keeps your files in **~/Documents/Quick Video Editor** (File ›
 ## Features at a glance
 | Area | What you get |
 | --- | --- |
-| Timeline | Multi-track layers, speed-aware trim/split, markers, multi-select + marquee, copy/paste, magnet, linkage (linked clips stay on the same footage moment), hover preview, keyframe diamonds, waveforms |
+| Timeline | Multi-track layers, speed-aware trim/split, ripple/roll/slip/slide trims, groups and compound clips, track lock/height/reorder, history panel, command palette (⌘K), markers, multi-select + marquee, copy/paste, magnet, linkage (linked clips stay on the same footage moment), hover preview, keyframe diamonds, waveforms |
 | Motion | Keyframes on position/scale/rotation/opacity/volume/pan/mask/color adjustments; keyframe curve editor with bezier easing; 25 in/out/loop animations; motion tracking; auto reframe |
 | Time | Speed 0.1–10×, speed curves, reverse, freeze frame, keep pitch, smooth slow motion (frame blending / optical flow) |
 | Look | Blend modes (15), masks (7 shapes), crop, chroma key, remove background and click-to-cut-out any object (on-device AI), per-clip color + filter, global grade, split-screen / picture-in-picture layouts (11) |
+| Color | Scopes (waveform, RGB parade, vectorscope, histogram), false color and zebras, one-click auto color, match color to another shot, copy/paste color, curves, color wheels, HSL per hue band, before/after split |
 | Audio | Right-click › Audio (gain, normalize, mute, fades, detach/link, presets); effects rack: EQ with draggable curve, high/low cut, compressor, limiter, gate, de-esser, de-hum, noise reduction, voice isolation, reverb, delay, pitch, stereo tools; Dialogue/Music/SFX/Ambience quick fixes; mixer with meters, solo and mute; loudness targets; auto-ducking; cut to the beat. The player sounds exactly like the export. |
 | Library | 35 effects, 22 transitions, ~200 stickers, 36 text looks, 28 animated text templates, 18 sound effects, voiceover recording, extract audio |
+| Text-based editing | Edit the video by editing its transcript: delete words to cut them, remove filler words and long pauses in one click, search, tag speakers, export TXT / Markdown / SRT / VTT |
+| Multicam | Sync camera angles and a separate mic by their sound, then switch angles live while it plays (keys 1–9), frame-exact |
 | AI (on your Mac) | Auto captions (any spoken language, or translated to English) with 16 looks and karaoke modes, remove background, object cutout, auto reframe, motion tracking, remove silences, cut filler words, split scenes, beat markers, voice isolation |
-| Export | Presets for TikTok, Reels, Shorts, YouTube, Instagram, X; MP4 H.264/HEVC, MOV ProRes, GIF, MP3/WAV; 480p–4K; export queue (keep editing while it renders); range export; YouTube chapters from markers; captions as SRT |
+| Export | Presets for TikTok, Reels, Shorts, YouTube, Instagram, X; MP4 H.264/HEVC, MOV ProRes, GIF, MP3/WAV; transparent video (ProRes 4444, WebM) and PNG sequences on a transparent canvas; audio stems per track; 480p–4K; export queue (keep editing while it renders); range export; YouTube chapters from markers; captions as SRT |
+| Record | Screen, window and camera recording (camera as a bubble over the screen), with microphone, countdown and pause; lands straight on the timeline |
+| Safety | Version history with previews (autosaves, safety copies before big changes, restore or restore as a copy), crash recovery, relink missing media |
 | App | Home screen with recent projects, settings (⌘,) with custom shortcuts, lightweight previews for 4K footage, guided tour, About and feedback |
 
 The AI models download once on first use into `.cache/models` (Whisper base ≈135 MB, MIT; MediaPipe segmenters and detectors, Apache-2.0; RNNoise voice isolation, BSD). Your videos never leave the Mac.
 
 ## AI assistants (MCP)
-Quick Video Editor is an MCP server, so Claude Desktop, Claude Code or any MCP client can edit with you in the open editor: ask for "cut the silences, add captions, put a lower third with my name, make it 9:16 and export for TikTok" and watch it happen. Assistants can inspect the timeline, look at rendered frames, import media, edit, mix audio, run the on-device AI tools and export. Every tool call is one undo step, and a "Claude is editing…" pill shows what's going on.
+Quick Video Editor is an MCP server, so Claude Desktop, Claude Code or any MCP client can edit with you in the open editor: ask for "cut the silences, add captions, put a lower third with my name, make it 9:16 and export for TikTok" and watch it happen. Assistants can inspect the timeline, look at rendered frames, import media, edit, edit by transcript, sync multicam, grade color (and check it with scope numbers), mix audio, run the on-device AI tools, restore versions and export. Every tool call is one undo step, destructive ones also leave a safety version, and a "Claude is editing…" pill shows what's going on.
 
 Set it up in **Settings (⌘,) › AI assistants**: click **Add to Claude Desktop** (it backs up your config and keeps your other servers), or copy the Claude Code command. The connection is local only and protected by a token. Tools, prompts and the security model: `docs/MCP.md`.
 
@@ -92,6 +97,7 @@ The preview and the export use the same WebGL compositor (`web/src/lib/renderer.
 | + / − / 0 | Zoom timeline in / out / fit (⌘ + scroll zooms too) |
 | ⌘Z / ⇧⌘Z | Undo / redo (grade and timeline) |
 | ⌘E | Export · ⌘I import media |
+| ⇧⌘R / ⇧⌘Y | Record screen / camera · version history |
 | ? | Show all shortcuts |
 
 `npm run samples` regenerates the example LUTs in `luts/Examples`.
