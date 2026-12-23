@@ -1,0 +1,637 @@
+// Edit tools: put media on the timeline, cut, trim, move, transform, keyframe,
+// effects, transitions, animations, text, templates, layouts, canvas, markers,
+// tracks, undo and the transport. Each call is one undo step.
+
+import { editor, setProject, undo, redo, refreshMedia } from '../editor';
+import { MediaItem } from '../api';
+import * as actions from '../actions';
+import { addMedia, seek, select, TEXT_PRESETS, TEXT_DURATION } from '../actions';
+import { splitClip, getPath } from '../anim';
+import {
+  ASPECT_PRESETS, Clip, DEFAULT_TEXT, Keyframe, Project, TextStyle, canvasFor, clipDur, clipEnd, collides, freeStart,
+  insertTrack, newClip, newTrack, projectDuration, trackAccepts, uid, aspectOf,
+} from '../project';
+import {
+  addEffectClip, addMarker, addSticker, applyLinkage, clampTransitions, maxTransitionDur, removeClips, rippleTrim, setSpeed,
+  setTransition, trimClip, trimRange, updateMarker, MARKER_COLORS,
+} from '../timeline-actions';
+import { cutsOf, targetCut, clearTransitions } from '../library-actions';
+import { effectById, defaultParams } from '../effects';
+import { transitionById, DEFAULT_TRANSITION_DUR } from '../transitions';
+import { ANIMATIONS } from '../animations';
+import { textClipsFor } from '../text-styles';
+import { insertTemplate, templateById } from '../templates';
+import { DEFAULT_LAYOUT_OPTIONS, applyLayout, layoutById, layoutTargets } from '../layouts';
+import { stickerById } from '../stickers';
+import { ensureStab } from '../stabilize';
+import * as engine from '../engine';
+import { Args, arr, bool, defineTools, fail, ids, int, num, obj, reply, str, text } from './registry';
+import { clipSummary, findClip, findClips, r3, stamp } from './describe';
+
+const P = () => editor.get().project;
+const EASES = ['linear', 'in', 'out', 'inout', 'hold'] as const;
+
+function mediaItem(name: string): MediaItem {
+  const m = editor.get().media.find((x) => x.name === name)
+    ?? editor.get().media.find((x) => x.name.toLowerCase() === name.toLowerCase());
+  if (!m) fail(`No media named "${name}". list_media shows the library; import_media brings in local files.`);
+  if (m!.error) fail(`${m!.name} can't be used: ${m!.error}`);
+  return m!;
+}
+
+/** A track of `type` where [start, start+dur) is free (a new one if needed). */
+function freeTrackFor(p: Project, type: 'text' | 'media' | 'audio' | 'effect', start: number, dur: number, avoid?: string) {
+  const t = p.tracks.find((x) => x.type === type && x.id !== avoid && !collides(p, x.id, start, start + dur, new Set()));
+  if (t) return { p, track: t.id };
+  const track = newTrack(type, p);
+  return { p: insertTrack(p, track), track: track.id };
+}
+
+function patchClips(idList: string[], fn: (c: Clip) => Clip) {
+  const set = new Set(idList);
+  setProject((p) => ({ ...p, clips: p.clips.map((c) => (set.has(c.id) ? fn(c) : c)) }));
+}
+
+const summaries = (idList: string[]) => idList.map((id) => P().clips.find((c) => c.id === id)).filter(Boolean).map((c) => clipSummary(c as Clip));
+
+// ---------------------------------------------------------------- property schemas
+
+const TEXT_FIELDS = 'content, font (CSS font family), size (px on a 1080p canvas), bold, italic, align (left|center|right), color (#rrggbb), stroke (outline px), strokeColor, background (bool), bgColor, bgOpacity (0..100), bgRadius, bgPad, shadow (bool), shadowColor, shadowBlur, shadowDist, glow (0..100), glowColor, spacing, lineHeight, caps (none|upper|lower), curve (-100..100)';
+const ADJUST_FIELDS = 'brightness, contrast, saturation, exposure, temperature, tint, highlights, shadows, vibrance, hue, sharpen, fade, vignette (each about -100..100, 0 = unchanged)';
+
+const PROPS = obj({
+  x: num('Center x, 0..1 of the canvas (0.5 = middle)'),
+  y: num('Center y, 0..1 of the canvas (0.5 = middle, 0 = top)'),
+  scale: num('Size in % (100 = fitted to the canvas)', { min: 1, max: 2000 }),
+  rotation: num('Degrees clockwise'),
+  opacity: num('0..100', { min: 0, max: 100 }),
+  fit: str('contain = whole picture (bars), cover = fill the canvas (crops)', ['contain', 'cover']),
+  flipH: bool('Mirror horizontally'),
+  flipV: bool('Flip vertically'),
+  blend: str('Blend mode', ['normal', 'multiply', 'screen', 'overlay', 'darken', 'lighten', 'colordodge', 'colorburn', 'hardlight', 'softlight', 'difference', 'exclusion', 'add', 'subtract', 'linearburn']),
+  crop: obj({ l: num('0..1'), t: num('0..1'), r: num('0..1'), b: num('0..1') }, [], 'Fraction of the source cut from each side'),
+  mask: obj({}, [], 'Mask fields: shape (none|linear|mirror|circle|rect|heart|star), cx, cy, w, h (0..1 of the layer), rot, feather (0..100), round, invert', true),
+  chroma: obj({}, [], 'Green screen: on (bool), color (#rrggbb), strength 0..100, shadow 0..100', true),
+  adjust: obj({}, [], `Color adjustments of this clip: ${ADJUST_FIELDS}`, true),
+  text: obj({}, [], `Text clips only, any of: ${TEXT_FIELDS}`, true),
+  volume: num('Clip volume in % (100 = unchanged, 0 = silent)', { min: 0, max: 400 }),
+  fadeIn: num('Fade in seconds (picture and sound)', { min: 0 }),
+  fadeOut: num('Fade out seconds', { min: 0 }),
+  speed: num('Constant speed 0.1..100 (changes the clip length; later clips move)', { min: 0.1, max: 100 }),
+  reverse: bool('Play backwards (video/audio)'),
+  preservePitch: bool('Keep the voice pitch when the speed changes'),
+  freeze: bool('Show a still of the first frame'),
+  stabilize: str('Stabilize a shaky video (renders a steadied copy)', ['off', 'minimal', 'recommended', 'max']),
+  removeBg: bool('Remove the background behind people (on-device AI)'),
+  graded: bool('Apply the project color look to this clip'),
+  smooth: str('Smooth slow motion for clips slower than 1x', ['off', 'blend', 'flow']),
+}, [], 'Only the fields you pass change');
+
+const SIMPLE_KEYS = ['x', 'y', 'scale', 'rotation', 'opacity', 'fit', 'flipH', 'flipV', 'blend', 'volume', 'fadeIn', 'fadeOut', 'reverse', 'preservePitch', 'freeze', 'stabilize', 'removeBg', 'graded', 'smooth'] as const;
+
+function applyProps(c: Clip, a: Args): Clip {
+  const n: Clip = { ...c };
+  for (const k of SIMPLE_KEYS) if (a[k] !== undefined) (n as unknown as Args)[k] = a[k];
+  if (a.crop) n.crop = { ...c.crop, ...a.crop };
+  if (a.mask) n.mask = { ...c.mask, ...a.mask };
+  if (a.chroma) n.chroma = { ...c.chroma, ...a.chroma };
+  if (a.adjust) n.adjust = { ...c.adjust, ...a.adjust, lut: { ...c.adjust.lut, ...(a.adjust.lut ?? {}) } };
+  if (a.text) {
+    if (!c.text) fail(`Clip ${c.id} is not a text clip; "text" only applies to text clips`);
+    n.text = { ...c.text!, ...a.text } as TextStyle;
+  }
+  if (a.reverse && c.kind !== 'video' && c.kind !== 'audio') fail(`reverse needs a video or audio clip (${c.id} is ${c.kind})`);
+  const max = clipDur(n) / 2;
+  if (a.fadeIn !== undefined) n.fadeIn = Math.min(max, a.fadeIn);
+  if (a.fadeOut !== undefined) n.fadeOut = Math.min(max, a.fadeOut);
+  return n;
+}
+
+const animRef = obj({ id: str('Animation id (list_animations), or "none" to remove'), duration: num('Seconds (default 0.5)', { min: 0.05, max: 10 }) }, ['id']);
+
+// ---------------------------------------------------------------- tools
+
+defineTools([
+  {
+    name: 'add_to_timeline', title: 'Add media to the timeline', label: (a) => `Adding ${a.media}`,
+    input: obj({
+      media: str('Media name from list_media (or the name import_media returned)'),
+      start: num('Timeline time in seconds. Default: videos/photos go at the end of the main video track, audio at the playhead.', { min: 0 }),
+      track: str('Track id to place it on, or "new" for a new track (default: the main track for video, any free track otherwise)'),
+      duration: num('Use only the first N seconds of the clip (photos: how long they show, default 5)', { min: 0.05 }),
+      source_in: num('Start this many seconds into the source video/audio (default 0)', { min: 0 }),
+    }, ['media']),
+    description: 'Put an imported media file on the timeline. Without start/track, videos and photos are appended to the main video track (the first one also sets the canvas size if you haven\'t chosen one) and audio goes on a free audio track at the playhead. Returns the new clip.',
+    run: (a) => {
+      const item = mediaItem(a.media);
+      const before = new Set(P().clips.map((c) => c.id));
+      addMedia(item, a.start !== undefined || a.track ? { track: a.track ?? null, start: a.start ?? editor.get().time } : undefined);
+      const c = P().clips.find((x) => !before.has(x.id));
+      if (!c) fail('Could not add the clip');
+      if (a.source_in !== undefined || a.duration !== undefined) {
+        patchClips([c!.id], (x) => {
+          let n = x;
+          if (a.source_in !== undefined && x.kind !== 'image') n = { ...n, in: Math.min(a.source_in, x.out - 0.05) };
+          if (a.duration !== undefined) n = x.kind === 'image' ? { ...n, out: n.in + a.duration } : { ...n, out: Math.min(n.out, n.in + a.duration * (n.speed || 1)) };
+          return n;
+        });
+      }
+      return reply(`Added ${item.name} as ${c!.id}`, summaries([c!.id])[0]);
+    },
+  },
+  {
+    name: 'split_clip', title: 'Split clips', label: () => 'Splitting',
+    input: obj({ time: num('Timeline time of the cut, seconds', { min: 0 }), clip_ids: ids('Clips to split (default: every clip under that time)') }, ['time']),
+    description: 'Cut clips in two at a timeline time (the right part gets a new id; speed, keyframes and effects carry over). Use it to remove a middle part: split at both ends, then delete_clips the middle with ripple.',
+    run: (a) => {
+      const t = a.time;
+      const under = (c: Clip) => t > c.start + 0.01 && t < clipEnd(c) - 0.01;
+      const targets = a.clip_ids ? findClips(a.clip_ids).filter(under) : P().clips.filter(under);
+      if (!targets.length) fail(`No clip${a.clip_ids ? ' of those' : ''} spans ${t} s (a cut must be inside a clip)`);
+      const ids2 = new Set(targets.map((c) => c.id));
+      const made: { left: string; right: string }[] = [];
+      setProject((p) => ({
+        ...p,
+        clips: p.clips.flatMap((c) => {
+          if (!ids2.has(c.id)) return [c];
+          const [l, r] = splitClip(c, t - c.start, uid('c'));
+          made.push({ left: l.id, right: r.id });
+          return [l, r];
+        }),
+      }));
+      return reply(`Split ${made.length} clip(s) at ${stamp(t)}`, made);
+    },
+  },
+  {
+    name: 'trim_clip', title: 'Trim a clip', label: () => 'Trimming',
+    input: obj({
+      clip_id: str('Clip id'),
+      start: num('New start edge on the timeline (s); the source in point moves with it', { min: 0 }),
+      end: num('New end edge on the timeline (s)', { min: 0 }),
+      ripple: bool('Close/open the gap: later clips on the track move with the change (default false)'),
+    }, ['clip_id']),
+    description: 'Move a clip\'s left and/or right edge (timeline seconds), like dragging its edges. Video/audio can only extend as far as their source allows; neighbours stop the edge unless ripple is on. Returns the clip after trimming.',
+    run: (a) => {
+      if (a.start === undefined && a.end === undefined) fail('Give start and/or end');
+      let c = findClip(a.clip_id);
+      const notes: string[] = [];
+      for (const side of ['l', 'r'] as const) {
+        const want = side === 'l' ? a.start : a.end;
+        if (want === undefined) continue;
+        const p = P();
+        c = findClip(a.clip_id, p);
+        const { lo, hi } = trimRange(p, c, side, !!a.ripple);
+        const edge = Math.max(lo, Math.min(hi, want));
+        if (Math.abs(edge - want) > 1e-3) notes.push(`${side === 'l' ? 'start' : 'end'} limited to ${edge.toFixed(2)} s (source or neighbouring clip)`);
+        const cc = c;
+        setProject((p0) => clampTransitions(a.ripple ? rippleTrim(p0, cc, side, edge) : applyLinkage(p0, { ...p0, clips: p0.clips.map((x) => (x.id === cc.id ? trimClip(cc, side, edge) : x)) })));
+      }
+      return reply(`Trimmed ${a.clip_id}${notes.length ? ': ' + notes.join('; ') : ''}`, summaries([a.clip_id])[0]);
+    },
+  },
+  {
+    name: 'move_clip', title: 'Move a clip', label: () => 'Moving a clip',
+    input: obj({ clip_id: str('Clip id'), start: num('New start time (s)', { min: 0 }), track: str('Track id to move it to (must be the same kind of track)') }, ['clip_id', 'start']),
+    description: 'Move a clip to a new start time and optionally another track of the same type. Fails (with the nearest free time) if it would overlap another clip. Overlays linked to a main-track clip move with it.',
+    run: (a) => {
+      const p0 = P();
+      const c = findClip(a.clip_id, p0);
+      const track = a.track ?? c.track;
+      const t = p0.tracks.find((x) => x.id === track);
+      if (!t) fail(`No track ${track}`);
+      if (!trackAccepts(t!, c.kind)) fail(`A ${c.kind} clip can't go on a ${t!.type} track`);
+      const dur = clipDur(c);
+      if (collides(p0, track, a.start, a.start + dur, new Set([c.id]))) {
+        const free = freeStart(p0, track, a.start, dur, new Set([c.id]));
+        fail(`That overlaps another clip on the track${free !== null ? `; the nearest free start is ${free.toFixed(2)} s` : ''}. Use another track, or delete/trim the clip in the way.`);
+      }
+      setProject((q) => clampTransitions(applyLinkage(q, { ...q, clips: q.clips.map((x) => (x.id === c.id ? { ...x, start: a.start, track } : x)) })));
+      return reply(`Moved ${c.id} to ${stamp(a.start)}`, summaries([c.id])[0]);
+    },
+  },
+  {
+    name: 'delete_clips', title: 'Delete clips', destructive: true, label: () => 'Deleting clips',
+    input: obj({ clip_ids: ids(), ripple: bool('Close the gaps: later clips on the same tracks slide left (default false)') }, ['clip_ids']),
+    description: 'Remove clips from the timeline (the media stays in the library). With ripple, later clips close the gap.',
+    run: (a) => {
+      findClips(a.clip_ids);
+      removeClips(a.clip_ids, !!a.ripple);
+      return text(`Deleted ${a.clip_ids.length} clip(s)${a.ripple ? ' and closed the gaps' : ''}`);
+    },
+  },
+  {
+    name: 'duplicate_clips', title: 'Duplicate clips', label: () => 'Duplicating',
+    input: obj({ clip_ids: ids() }, ['clip_ids']),
+    description: 'Copy clips; each copy goes right after its original on the same track (first free spot).',
+    run: (a) => {
+      findClips(a.clip_ids);
+      actions.duplicateClips(a.clip_ids);
+      const added = editor.get().selection;
+      return reply(`Made ${added.length} copies`, summaries(added));
+    },
+  },
+  {
+    name: 'set_clip_properties', title: 'Set clip properties', label: () => 'Adjusting clips',
+    input: obj({ clip_ids: ids(), properties: PROPS }, ['clip_ids', 'properties']),
+    description: `Change settings of one or more clips: position (x, y), scale, rotation, opacity, fit, flip, blend mode, crop, mask, green screen (chroma), color adjust (${ADJUST_FIELDS}), text style (text clips), volume, fades, speed, reverse, freeze, stabilize, background removal. Values are set (not added); keyframed properties get overwritten everywhere, use set_keyframes to animate.`,
+    run: (a) => {
+      const clips = findClips(a.clip_ids);
+      const pr = a.properties as Args;
+      if (!Object.keys(pr).length) fail('properties is empty');
+      if (pr.speed !== undefined) {
+        const timed = clips.filter((c) => (c.kind === 'video' || c.kind === 'audio') && !c.freeze);
+        if (!timed.length) fail('speed only applies to video and audio clips');
+        setSpeed(pr.speed, timed.map((c) => c.id));
+      }
+      const rest = { ...pr };
+      delete rest.speed;
+      if (Object.keys(rest).length) {
+        // Overwrite keyframed numeric props so the value sticks.
+        patchClips(a.clip_ids, (c) => {
+          const n = applyProps(c, rest);
+          const kf = { ...n.kf };
+          for (const k of ['x', 'y', 'scale', 'rotation', 'opacity', 'volume']) if (rest[k] !== undefined) delete kf[k];
+          if (rest.adjust) for (const k of Object.keys(rest.adjust)) delete kf[`adjust.${k}`];
+          return { ...n, kf };
+        });
+        if (rest.stabilize && rest.stabilize !== 'off') for (const id of a.clip_ids) ensureStab(findClip(id));
+      }
+      return reply(`Updated ${a.clip_ids.length} clip(s)`, summaries(a.clip_ids));
+    },
+  },
+  {
+    name: 'set_keyframes', title: 'Set keyframes', label: () => 'Animating',
+    input: obj({
+      clip_id: str('Clip id'),
+      property: str('Numeric property path: x, y, scale, rotation, opacity, volume, audio.pan, adjust.brightness (any adjust field), mask.feather, mask.cx, crop.l ...'),
+      keyframes: arr(obj({ time: num('Seconds from the clip start (0 = first frame of the clip)', { min: 0 }), value: num('Value in the property\'s units'), ease: str('Motion to the next keyframe (default inout)', EASES) }, ['time', 'value']), 'Keyframes', { max: 200 }),
+      mode: str('replace (default) the property\'s keyframes, merge with existing ones, or clear them', ['replace', 'merge', 'clear']),
+    }, ['clip_id', 'property']),
+    description: 'Animate a clip property over time with keyframes (times are relative to the clip start). E.g. a slow zoom: property "scale", keyframes [{time:0,value:100},{time:5,value:115}]. mode "clear" removes the animation.',
+    run: (a) => {
+      const c = findClip(a.clip_id);
+      if (typeof getPath(c, a.property) !== 'number') fail(`"${a.property}" is not a numeric property of this ${c.kind} clip`);
+      const dur = clipDur(c);
+      const mode = a.mode ?? 'replace';
+      if (mode !== 'clear' && !a.keyframes?.length) fail('Give keyframes (or mode "clear")');
+      const keys: Keyframe[] = (a.keyframes ?? []).map((k: Args) => ({ t: r3(Math.max(0, Math.min(dur, k.time))), v: k.value, ease: k.ease ?? 'inout' }));
+      patchClips([c.id], (x) => {
+        const kf = { ...x.kf };
+        if (mode === 'clear') delete kf[a.property];
+        else {
+          const old = mode === 'merge' ? (kf[a.property] ?? []).filter((o) => !keys.some((k) => Math.abs(k.t - o.t) < 1e-3)) : [];
+          kf[a.property] = [...old, ...keys].sort((p, q) => p.t - q.t);
+        }
+        return { ...x, kf };
+      });
+      return reply(mode === 'clear' ? `Removed the ${a.property} animation` : `${a.property} now has ${findClip(c.id).kf[a.property]?.length ?? 0} keyframes`, findClip(c.id).kf[a.property] ?? []);
+    },
+  },
+  {
+    name: 'apply_effect', title: 'Apply a video effect', label: (a) => `Adding ${effectById(a.effect_id)?.name ?? 'an effect'}`,
+    input: obj({
+      effect_id: str('Effect id from list_effects'),
+      clip_ids: ids('Clips to add it to. Leave out to add an adjustment layer that affects everything below it instead.'),
+      params: obj({}, [], 'Effect params by key (see list_effects); others keep their defaults', true),
+      start: num('Adjustment layer: start time (default: the playhead)', { min: 0 }),
+      duration: num('Adjustment layer: length in seconds (default 3)', { min: 0.1 }),
+    }, ['effect_id']),
+    description: 'Add a video effect (glow, blur, VHS, glitch, shake, film grain...) to clips, or as an adjustment layer over a time range that changes everything below it.',
+    run: (a) => {
+      const def = effectById(a.effect_id);
+      if (!def) fail(`No effect "${a.effect_id}" (list_effects)`);
+      const params = { ...defaultParams(def!), ...(a.params ?? {}) };
+      if (a.clip_ids) {
+        const clips = findClips(a.clip_ids).filter((c) => c.kind !== 'audio');
+        if (!clips.length) fail('Effects need visual clips (not audio)');
+        patchClips(clips.map((c) => c.id), (c) => ({ ...c, effects: [...c.effects, { id: def!.id, params }] }));
+        return reply(`Added ${def!.name} to ${clips.length} clip(s)`, summaries(clips.map((c) => c.id)));
+      }
+      const id = addEffectClip(def!.id, { start: a.start ?? editor.get().time });
+      if (!id) fail('Could not add the effect layer');
+      patchClips([id!], (c) => ({ ...c, out: c.in + (a.duration ?? c.out - c.in), effect: { id: def!.id, params } }));
+      return reply(`Added a ${def!.name} adjustment layer`, summaries([id!])[0]);
+    },
+  },
+  {
+    name: 'remove_effects', title: 'Remove video effects', label: () => 'Removing effects',
+    input: obj({ clip_ids: ids(), effect_id: str('Only this effect (default: all of the clip\'s effects)') }, ['clip_ids']),
+    description: 'Remove effects from clips (their own effect stack). Delete an adjustment layer with delete_clips.',
+    run: (a) => {
+      findClips(a.clip_ids);
+      patchClips(a.clip_ids, (c) => ({ ...c, effects: a.effect_id ? c.effects.filter((e) => e.id !== a.effect_id) : [] }));
+      return text(`Removed ${a.effect_id ?? 'all effects'} from ${a.clip_ids.length} clip(s)`);
+    },
+  },
+  {
+    name: 'apply_transition', title: 'Apply a transition', label: (a) => `Adding ${transitionById(a.transition_id)?.name ?? 'a transition'}`,
+    input: obj({
+      transition_id: str('Transition id from list_transitions, or "none" to remove'),
+      clip_id: str('The clip AFTER the cut (the transition leads into it from the touching clip before it)'),
+      time: num('Or: use the cut nearest this timeline time'),
+      all: bool('Apply to every cut on the timeline'),
+      duration: num(`Seconds (default ${DEFAULT_TRANSITION_DUR}; limited by the clip lengths)`, { min: 0.1, max: 5 }),
+    }, ['transition_id']),
+    description: 'Put a transition (fade, dissolve, slide, zoom, glitch...) on a cut between two clips that touch on the same track. Choose the cut by clip_id (the incoming clip), by time, or all=true for every cut. Without any, the cut nearest the playhead.',
+    run: (a) => {
+      const none = a.transition_id === 'none';
+      if (!none && !transitionById(a.transition_id)) fail(`No transition "${a.transition_id}" (list_transitions)`);
+      const p = P();
+      const cuts = cutsOf(p);
+      if (a.all) {
+        if (none) { clearTransitions(); return text('Removed all transitions'); }
+        if (!cuts.length) fail('There are no cuts: transitions need two clips touching on a track');
+        const want = a.duration ?? DEFAULT_TRANSITION_DUR;
+        const durs = new Map(cuts.map((k) => [k.to.id, Math.max(0.1, Math.min(want, clipDur(k.from), clipDur(k.to)))]));
+        setProject((q) => ({ ...q, clips: q.clips.map((c) => (durs.has(c.id) ? { ...c, transition: { id: a.transition_id, dur: durs.get(c.id)! } } : c)) }));
+        return reply(`Added ${transitionById(a.transition_id)!.name} to ${cuts.length} cut(s)`, cuts.map((k) => ({ into: k.to.id, at: r3(k.t) })));
+      }
+      let into: Clip | null = null;
+      if (a.clip_id) into = findClip(a.clip_id);
+      else if (a.time !== undefined) {
+        if (!cuts.length) fail('There are no cuts: transitions need two clips touching on a track');
+        into = cuts.reduce((b, k) => (Math.abs(k.t - a.time) < Math.abs(b.t - a.time) ? k : b)).to;
+      } else into = targetCut(p, editor.get().time, editor.get().selectedTransition)?.to ?? null;
+      if (!into) fail('No cut found: place two clips side by side on a track first');
+      if (none) { patchClips([into!.id], (c) => ({ ...c, transition: null })); return text(`Removed the transition into ${into!.id}`); }
+      if (maxTransitionDur(p, into!) <= 0) fail(`Clip ${into!.id} doesn't touch a clip before it on its track, so there is no cut to put a transition on`);
+      setTransition(into!.id, a.transition_id, a.duration);
+      const c = findClip(into!.id);
+      return reply(`Added ${transitionById(a.transition_id)!.name} (${c.transition?.dur.toFixed(2)} s) at ${stamp(c.start)}`, { into: c.id, transition: c.transition });
+    },
+  },
+  {
+    name: 'apply_animation', title: 'Animate clips in/out', label: () => 'Adding animation',
+    input: obj({ clip_ids: ids(), in: animRef, out: animRef, loop: obj({ id: str('Loop animation id, or "none"'), speed: num('Loops per second-ish multiplier (default 1)', { min: 0.1, max: 10 }) }, ['id']) }, ['clip_ids']),
+    description: 'Entrance (in), exit (out) and looping animations for clips: fade, pop, slide, zoom, typewriter (text), pulse, float... Ids from list_animations.',
+    run: (a) => {
+      const clips = findClips(a.clip_ids);
+      const pick = (r: Args | undefined, kind: 'in' | 'out' | 'loop') => {
+        if (!r || r.id === 'none') return r ? null : undefined;
+        const d = ANIMATIONS.find((x) => x.id === r.id);
+        if (!d || !d.kinds.includes(kind)) fail(`"${r.id}" is not a${kind === 'in' ? 'n in' : kind === 'out' ? 'n out' : ' loop'} animation (list_animations)`);
+        if (d!.textOnly && clips.some((c) => c.kind !== 'text')) fail(`"${r.id}" only works on text clips`);
+        return kind === 'loop' ? { id: r.id, speed: r.speed ?? 1 } : { id: r.id, dur: r.duration ?? 0.5 };
+      };
+      const ins = pick(a.in, 'in'), outs = pick(a.out, 'out'), loop = pick(a.loop, 'loop');
+      patchClips(a.clip_ids, (c) => {
+        const anim = { ...c.anim };
+        if (ins !== undefined) { if (ins) anim.in = { id: ins.id, dur: Math.min((ins as { dur: number }).dur, clipDur(c)) }; else delete anim.in; }
+        if (outs !== undefined) { if (outs) anim.out = { id: outs.id, dur: Math.min((outs as { dur: number }).dur, clipDur(c)) }; else delete anim.out; }
+        if (loop !== undefined) { if (loop) anim.loop = loop as { id: string; speed: number }; else delete anim.loop; }
+        return { ...c, anim };
+      });
+      return reply(`Animated ${clips.length} clip(s)`, summaries(a.clip_ids));
+    },
+  },
+  {
+    name: 'add_text', title: 'Add text', label: (a) => `Adding text “${String(a.text ?? '').slice(0, 24)}”`,
+    input: obj({
+      text: str('The words (use \\n for a new line)'),
+      style: str('Look, preset or title id from list_text_styles (default "title")'),
+      start: num('Timeline time (default: the playhead)', { min: 0 }),
+      duration: num(`Seconds (default ${TEXT_DURATION})`, { min: 0.1 }),
+      x: num('Center x 0..1 (default from the style, usually 0.5)'),
+      y: num('Center y 0..1 (0 = top; e.g. 0.15 top title, 0.5 middle, 0.82 lower third)'),
+      size: num('Font size in px on a 1080p canvas', { min: 6, max: 600 }),
+      color: str('Text color #rrggbb'),
+      font: str('CSS font family, e.g. "Avenir Next" or "Georgia, serif"'),
+      bold: bool('Bold'),
+      align: str('Alignment', ['left', 'center', 'right']),
+      background: str('Box behind the text: a #rrggbb color, or "none"'),
+      style_overrides: obj({}, [], `Any other text fields: ${TEXT_FIELDS}`, true),
+      animation_in: str('Entrance animation id (list_animations), e.g. "fade", "pop", "typewriter"'),
+      animation_out: str('Exit animation id'),
+    }, ['text']),
+    description: 'Add a text clip (title, subtitle, label, call to action) on a text track, with a look from list_text_styles and optional overrides. Multi-clip titles (e.g. countdown) keep their own words. For designed lower thirds with shapes, use apply_template.',
+    run: (a) => {
+      const styleId = a.style ?? 'title';
+      const preset = TEXT_PRESETS.find((t) => t.id === styleId);
+      const specs = preset
+        ? [{ text: { ...DEFAULT_TEXT, ...preset.style }, x: preset.x ?? 0.5, y: preset.y, at: 0, dur: TEXT_DURATION, anim: {} }]
+        : textClipsFor(styleId, TEXT_DURATION);
+      if (!specs) fail(`No text style "${styleId}" (list_text_styles)`);
+      const dur = a.duration ?? TEXT_DURATION;
+      const single = specs!.length === 1;
+      const start = Math.max(0, a.start ?? editor.get().time);
+      const ov: Partial<TextStyle> = { ...(a.style_overrides ?? {}) };
+      if (a.size !== undefined) ov.size = a.size;
+      if (a.color) ov.color = a.color;
+      if (a.font) ov.font = a.font;
+      if (a.bold !== undefined) ov.bold = a.bold;
+      if (a.align) ov.align = a.align;
+      if (a.background) Object.assign(ov, a.background === 'none' ? { background: false } : { background: true, bgColor: a.background });
+      for (const k of [a.animation_in, a.animation_out]) if (k && !ANIMATIONS.some((x) => x.id === k)) fail(`No animation "${k}" (list_animations)`);
+      const made: string[] = [];
+      setProject((p0) => {
+        const span = single ? dur : Math.max(...specs!.map((s) => s.at + s.dur));
+        const { p, track } = freeTrackFor(p0, 'text', start, span);
+        const clips = specs!.map((s, i) => {
+          const anim = { ...s.anim };
+          if (a.animation_in) anim.in = { id: a.animation_in, dur: 0.5 };
+          if (a.animation_out) anim.out = { id: a.animation_out, dur: 0.4 };
+          const content = single || i === 0 ? String(a.text) : s.text.content;
+          return newClip('text', track, start + s.at, single ? dur : s.dur, { text: { ...s.text, ...ov, content }, x: a.x ?? s.x, y: a.y ?? s.y, anim });
+        });
+        made.push(...clips.map((c) => c.id));
+        return { ...p, clips: [...p.clips, ...clips] };
+      });
+      select(made.slice(0, 1), true);
+      return reply(`Added text at ${stamp(start)}`, summaries(made));
+    },
+  },
+  {
+    name: 'apply_template', title: 'Insert a template', label: (a) => `Adding ${templateById(a.template_id)?.name ?? 'a template'}`,
+    input: obj({
+      template_id: str('Template id from list_templates'),
+      start: num('Timeline time (default: the playhead)', { min: 0 }),
+      texts: arr({ type: 'string' }, 'Replacement words for the template\'s text lines, in order (see list_templates texts); missing ones keep the sample words'),
+      duration: num('Seconds it stays (default: the template length)', { min: 0.5 }),
+    }, ['template_id']),
+    description: 'Insert a designed overlay (lower third with name and role, title card, subscribe button, quote card, chapter title, info card): text plus shapes, animated, sized to the canvas. Pass your words in texts, e.g. ["Vivek Singh", "Founder"] for a lower third.',
+    run: (a) => {
+      if (!templateById(a.template_id)) fail(`No template "${a.template_id}" (list_templates)`);
+      const made = insertTemplate(a.template_id, { start: a.start ?? editor.get().time }, a.texts);
+      if (!made.length) fail('Could not insert the template');
+      if (a.duration) {
+        const set = new Set(made);
+        const t0 = Math.min(...P().clips.filter((c) => set.has(c.id)).map((c) => c.start));
+        patchClips(made, (c) => ({ ...c, out: c.in + Math.max(0.2, t0 + a.duration - c.start) }));
+      }
+      return reply(`Inserted ${templateById(a.template_id)!.name} (${made.length} clips)`, summaries(made));
+    },
+  },
+  {
+    name: 'apply_layout', title: 'Split screen / picture in picture', label: () => 'Arranging a layout',
+    input: obj({
+      layout_id: str('Layout id from list_layouts'),
+      clip_ids: ids('Two or more videos/photos on different tracks, bottom track first (default: the pictures under the playhead)'),
+      gap: num('Space between cells, px on a 1080 short side (default 0)', { min: 0, max: 200 }),
+      radius: num('Corner radius px (default 0)', { min: 0, max: 400 }),
+      fit: str('fill = crop to fill each cell (default), fit = whole picture inside', ['fill', 'fit']),
+      pip_size: num('Inset size, % of the short side (pip layouts, default 34)', { min: 10, max: 80 }),
+      color: str('Background color behind gaps, #rrggbb'),
+    }, ['layout_id']),
+    description: 'Arrange overlapping clips as a split screen, grid or picture-in-picture (moves, scales and crops each clip; still editable afterwards).',
+    run: (a) => {
+      if (!layoutById(a.layout_id)) fail(`No layout "${a.layout_id}" (list_layouts)`);
+      const s = editor.get();
+      const clips = a.clip_ids ? findClips(a.clip_ids).filter((c) => c.kind === 'video' || c.kind === 'image') : layoutTargets(s.project, s.selection, s.time);
+      if (clips.length < 2) fail('Layouts need two or more videos or photos on different tracks that overlap in time');
+      const o = { ...DEFAULT_LAYOUT_OPTIONS, ...(a.gap !== undefined ? { gap: a.gap } : {}), ...(a.radius !== undefined ? { radius: a.radius } : {}), ...(a.fit ? { fit: a.fit } : {}), ...(a.pip_size ? { pipSize: a.pip_size } : {}), ...(a.color ? { color: a.color } : {}) };
+      const n = applyLayout(a.layout_id, clips, o);
+      if (!n) fail('Could not apply the layout');
+      return reply(`Arranged ${n} clips as ${layoutById(a.layout_id)!.name}`, summaries(clips.map((c) => c.id)));
+    },
+  },
+  {
+    name: 'add_sticker', title: 'Add a sticker', label: () => 'Adding a sticker',
+    input: obj({
+      sticker_id: str('Sticker id from list_stickers'),
+      start: num('Timeline time (default: the playhead)', { min: 0 }),
+      duration: num('Seconds (default 3)', { min: 0.1 }),
+      x: num('Center x 0..1'), y: num('Center y 0..1'), scale: num('Size % (default 100)', { min: 1, max: 1000 }),
+    }, ['sticker_id']),
+    description: 'Add a built-in sticker (emoji, arrow, shape) as an overlay.',
+    run: (a) => {
+      if (!stickerById(a.sticker_id)) fail(`No sticker "${a.sticker_id}" (list_stickers)`);
+      const id = addSticker(a.sticker_id, { start: a.start ?? editor.get().time });
+      if (!id) fail('Could not add the sticker');
+      patchClips([id!], (c) => ({ ...c, ...(a.duration ? { out: c.in + a.duration } : {}), ...(a.x !== undefined ? { x: a.x } : {}), ...(a.y !== undefined ? { y: a.y } : {}), ...(a.scale ? { scale: a.scale } : {}) }));
+      return reply('Added the sticker', summaries([id!])[0]);
+    },
+  },
+  {
+    name: 'set_canvas', title: 'Set the canvas', label: (a) => (a.aspect ? `Canvas ${a.aspect}` : 'Canvas settings'),
+    input: obj({
+      aspect: str('Shape', ASPECT_PRESETS.map((x) => x.value)),
+      resolution: int('Short side in px (default: keep the current short side), e.g. 1080', { min: 144, max: 4320 }),
+      width: int('Exact width (with height, instead of aspect)', { min: 16, max: 8192 }),
+      height: int('Exact height', { min: 16, max: 8192 }),
+      fps: num('Frame rate', { min: 1, max: 120 }),
+      background: str('Background color #rrggbb (shows behind letterboxed clips)'),
+      background_mode: str('color, blur (a blurred copy of the picture fills the bars) or image', ['color', 'blur', 'image']),
+      background_blur: num('0..100 for blur mode', { min: 0, max: 100 }),
+    }),
+    description: 'Change the project canvas: aspect (9:16 for TikTok/Reels/Shorts, 16:9 YouTube, 1:1, 4:5...), resolution, frame rate and what fills the empty area. Clips keep their framing: a 16:9 video on a 9:16 canvas shows small with bars. Follow with auto_reframe (keeps the subject in frame) or set_clip_properties fit "cover", or background_mode "blur".',
+    run: (a) => {
+      setProject((p) => {
+        const c = { ...p.canvas, auto: false };
+        if (a.width && a.height) { c.w = Math.round(a.width / 2) * 2; c.h = Math.round(a.height / 2) * 2; }
+        else if (a.aspect || a.resolution) {
+          const asp = a.aspect ?? aspectOf(p.canvas) ?? `${p.canvas.w}:${p.canvas.h}`;
+          Object.assign(c, canvasFor(asp, a.resolution ?? Math.min(p.canvas.w, p.canvas.h)));
+        }
+        if (a.fps) c.fps = a.fps;
+        if (a.background) c.background = a.background;
+        if (a.background_mode) c.bgMode = a.background_mode;
+        if (a.background_blur !== undefined) c.bgBlur = a.background_blur;
+        return { ...p, canvas: c };
+      }, 'canvas');
+      const c = P().canvas;
+      return reply(`Canvas is ${c.w}×${c.h}${aspectOf(c) ? ` (${aspectOf(c)})` : ''} at ${c.fps} fps`, c);
+    },
+  },
+  {
+    name: 'add_marker', title: 'Add a marker', label: () => 'Adding a marker',
+    input: obj({ time: num('Timeline time (s)', { min: 0 }), note: str('Label (markers with notes become YouTube chapters in the export)'), color: str('#rrggbb') }, ['time']),
+    description: 'Add a timeline marker with an optional note. Markers with notes are written as YouTube chapters next to exported videos.',
+    run: (a) => {
+      const id = addMarker(a.time, a.color ?? MARKER_COLORS[0]);
+      if (a.note || a.color) updateMarker(id, { ...(a.note ? { note: a.note } : {}), ...(a.color ? { color: a.color } : {}) });
+      return reply(`Marker at ${stamp(a.time)}`, P().markers.find((m) => m.id === id));
+    },
+  },
+  {
+    name: 'delete_markers', title: 'Delete markers', destructive: true,
+    input: obj({ marker_ids: arr({ type: 'string' }, 'Marker ids'), all: bool('Delete every marker') }),
+    description: 'Remove markers by id, or all of them.',
+    run: (a) => {
+      if (!a.all && !a.marker_ids?.length) fail('Give marker_ids or all=true');
+      const gone = new Set<string>(a.marker_ids ?? []);
+      setProject((p) => ({ ...p, markers: a.all ? [] : p.markers.filter((m) => !gone.has(m.id)) }));
+      return text('Markers removed');
+    },
+  },
+  {
+    name: 'set_track', title: 'Set track options', label: () => 'Track settings',
+    input: obj({
+      track_id: str('Track id'), name: str('New name'), hidden: bool('Hide the track (picture)'), muted: bool('Mute the track'),
+      solo: bool('Solo: only soloed tracks are heard'), volume: num('Track fader in dB (0 = unchanged)', { min: -60, max: 12 }), pan: num('-100 left .. 100 right', { min: -100, max: 100 }),
+    }, ['track_id']),
+    description: 'Rename, hide, mute, solo or set the volume/pan of a whole track.',
+    run: (a) => {
+      const t = P().tracks.find((x) => x.id === a.track_id);
+      if (!t) fail(`No track ${a.track_id}`);
+      const patch: Args = {};
+      for (const k of ['name', 'hidden', 'muted', 'solo', 'volume', 'pan']) if (a[k] !== undefined) patch[k] = a[k];
+      setProject((p) => ({ ...p, tracks: p.tracks.map((x) => (x.id === a.track_id ? { ...x, ...patch } : x)) }));
+      return reply(`Track "${t!.name}" updated`, P().tracks.find((x) => x.id === a.track_id));
+    },
+  },
+  {
+    name: 'select_clips', title: 'Select clips', readOnly: true,
+    input: obj({ clip_ids: arr({ type: 'string' }, 'Clip ids (empty = clear the selection)') }, ['clip_ids']),
+    description: 'Select clips in the editor so the user sees them highlighted (and the inspector shows the first).',
+    run: (a) => { findClips(a.clip_ids); select(a.clip_ids, true); return text(`Selected ${a.clip_ids.length} clip(s)`); },
+  },
+  {
+    name: 'seek', title: 'Move the playhead', readOnly: true,
+    input: obj({ time: num('Timeline time (s)', { min: 0 }) }, ['time']),
+    description: 'Move the playhead (the viewer shows that frame to the user).',
+    run: (a) => { seek(a.time); return text(`Playhead at ${stamp(editor.get().time)}`); },
+  },
+  {
+    name: 'play', title: 'Play', readOnly: true, input: obj({ from: num('Start time (default: the playhead)', { min: 0 }) }),
+    description: 'Start playback in the editor (for the user to watch).',
+    run: (a) => { if (a.from !== undefined) seek(a.from); engine.play(); return text('Playing'); },
+  },
+  {
+    name: 'pause', title: 'Pause', readOnly: true, input: obj({}),
+    description: 'Pause playback.',
+    run: () => { engine.pause(); return text(`Paused at ${stamp(editor.get().time)}`); },
+  },
+  {
+    name: 'undo', title: 'Undo', readOnly: true,
+    input: obj({ steps: int('How many steps (default 1). Each tool call is one step.', { min: 1, max: 50 }) }),
+    description: 'Undo the last edit(s), yours or the user\'s (same history as Cmd+Z).',
+    run: (a) => {
+      let n = 0;
+      for (let i = 0; i < (a.steps ?? 1) && editor.get().past.length; i++) { undo(); n++; }
+      return text(n ? `Undid ${n} step(s)` : 'Nothing to undo');
+    },
+  },
+  {
+    name: 'redo', title: 'Redo', readOnly: true,
+    input: obj({ steps: int('How many steps (default 1)', { min: 1, max: 50 }) }),
+    description: 'Redo what undo took back.',
+    run: (a) => {
+      let n = 0;
+      for (let i = 0; i < (a.steps ?? 1) && editor.get().future.length; i++) { redo(); n++; }
+      return text(n ? `Redid ${n} step(s)` : 'Nothing to redo');
+    },
+  },
+  {
+    name: '_after_import', title: 'After import', hidden: true,
+    input: obj({ names: arr({ type: 'string' }, 'names'), problems: arr({ type: 'string' }, 'problems'), add_to_timeline: bool('add'), start: num('start') }, ['names'], undefined, true),
+    description: 'Refresh the media list after the server copied files in (internal).',
+    run: async (a) => {
+      await refreshMedia();
+      editor.set({ leftTab: 'media' });
+      const added: string[] = [];
+      if (a.add_to_timeline) {
+        for (const name of a.names) {
+          const item = editor.get().media.find((m) => m.name === name);
+          if (!item || item.error) continue;
+          const before = new Set(P().clips.map((c) => c.id));
+          addMedia(item, item.kind === 'audio' && a.start !== undefined ? { track: null, start: a.start } : undefined);
+          const c = P().clips.find((x) => !before.has(x.id));
+          if (c) added.push(c.id);
+        }
+      }
+      const media = editor.get().media.filter((m) => a.names.includes(m.name)).map((m) => ({ name: m.name, kind: m.kind, duration: r3(m.duration), ...(m.kind !== 'audio' ? { w: m.width, h: m.height } : {}), ...(m.error ? { error: m.error } : {}) }));
+      const note = a.problems?.length ? ` Not imported: ${a.problems.join('; ')}` : '';
+      return reply(`Imported ${a.names.length} file(s)${added.length ? ` and added ${added.length} clip(s) to the timeline` : ''}.${note}`, { media, clips: summaries(added), duration: r3(projectDuration(P())) });
+    },
+  },
+]);

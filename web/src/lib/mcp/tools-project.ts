@@ -1,0 +1,149 @@
+// Project files and exports. Exports go through the export queue, so the user
+// (and the assistant) can keep editing while they render.
+
+import { editor } from '../editor';
+import { aspectOf, projectDuration } from '../project';
+import { OutputOptions, VideoFormat, exportRange, outputLayout } from '../exporter';
+import { cancelExport, enqueueExport, queue, QueueItem } from '../exportQueue';
+import { chaptersFrom, chaptersText } from '../chapters';
+import { PRESETS, presetFps, presetSize } from '../../components/export/presets';
+import { listProjects, newProject, openProject, saveProjectAs, files } from '../../components/topbar/projectFiles';
+import { ToolCtx, bool, defineTools, fail, num, obj, reply, str, text } from './registry';
+import { describeTimeline, r3, stamp } from './describe';
+
+const P = () => editor.get().project;
+
+function exportState(it: QueueItem, ctx: ToolCtx) {
+  const file = it.fileName ? `${ctx.dirs.exports.replace(/\/$/, '')}/${it.fileName}` : null;
+  return {
+    job_id: it.id, name: it.name, detail: it.detail, status: it.status, progress: Math.round(it.progress * 100) / 100, step: it.label,
+    ...(file ? { file } : {}), ...(it.chaptersFile ? { chapters: `${ctx.dirs.exports.replace(/\/$/, '')}/${it.chaptersFile}` } : {}), ...(it.error ? { error: it.error } : {}),
+  };
+}
+
+/** Wait for an export to finish (or the time to run out), forwarding progress. */
+async function waitExport(id: string, seconds: number, ctx: ToolCtx) {
+  const find = () => queue.get().items.find((x) => x.id === id);
+  const t0 = performance.now();
+  while (seconds > 0 && performance.now() - t0 < seconds * 1000 && !ctx.signal.aborted) {
+    const it = find();
+    if (!it || (it.status !== 'queued' && it.status !== 'running')) break;
+    ctx.progress(it.progress, it.label);
+    await new Promise((r) => setTimeout(r, 400));
+  }
+  const it = find();
+  if (!it) fail(`No export ${id}`);
+  const st = exportState(it!, ctx);
+  if (it!.status === 'done') return reply(`Export done: ${st.file}`, st);
+  if (it!.status === 'error') return { isError: true, content: [{ type: 'text' as const, text: `Export failed: ${it!.error ?? 'unknown error'}` }] };
+  if (it!.status === 'canceled') return reply('Export canceled', st);
+  return reply(`Export ${it!.status} (${Math.round(it!.progress * 100)}% · ${it!.label}). Call get_export_status with job_id "${id}" to wait.`, st);
+}
+
+defineTools([
+  {
+    name: 'list_projects', title: 'List saved projects', readOnly: true, input: obj({}),
+    description: 'Saved project files: name, duration, size, clip count, last modified.',
+    run: async () => {
+      const list = await listProjects();
+      return reply(`${list.length} saved project(s); the open one is ${files.get().savedName ? `"${files.get().savedName}"` : 'not saved yet'}`, list);
+    },
+  },
+  {
+    name: 'save_project', title: 'Save the project', readOnly: true,
+    input: obj({ name: str('Project name (default: the current name, or "Untitled")') }),
+    description: 'Save the open edit as a project file (overwrites a project with the same name).',
+    run: async (a) => {
+      const name = String(a.name ?? P().name ?? files.get().savedName ?? 'Untitled').trim();
+      if (!name) fail('Give a name');
+      await saveProjectAs(name);
+      return text(`Saved "${files.get().savedName ?? name}"`);
+    },
+  },
+  {
+    name: 'open_project', title: 'Open a project', label: (a) => `Opening ${a.name}`,
+    input: obj({ name: str('Saved project name (list_projects)') }, ['name']),
+    description: 'Open a saved project in the editor (replaces the open edit; the switch is undoable). Save first if the open edit matters.',
+    run: async (a) => {
+      const list = await listProjects();
+      const hit = list.find((p) => p.name === a.name) ?? list.find((p) => p.name.toLowerCase() === String(a.name).toLowerCase());
+      if (!hit) fail(`No project "${a.name}". Saved: ${list.map((p) => p.name).join(', ') || 'none'}`);
+      await openProject(hit!.name);
+      return text(`Opened "${hit!.name}".\n${describeTimeline()}`);
+    },
+  },
+  {
+    name: 'new_project', title: 'New project', label: () => 'New project', destructive: true,
+    input: obj({ aspect: str('Canvas shape (default: the user\'s default)', ['16:9', '9:16', '1:1', '4:5', '4:3', '21:9']) }),
+    description: 'Start an empty edit (the old one can be brought back with undo; media stays in the library).',
+    run: (a) => { newProject(a.aspect); const c = P().canvas; return text(`New empty project, canvas ${c.w}×${c.h}`); },
+  },
+  {
+    name: 'export', title: 'Export the video', label: (a) => `Exporting${a.preset ? ' for ' + a.preset : ''}`,
+    input: obj({
+      preset: str('Export preset id from list_export_presets (tiktok, reels, shorts, yt1080, yt4k, ig45, ig11, x). Leave out for a custom export.'),
+      name: str('File name without extension (default: the project name)'),
+      format: str('Custom: h264 (MP4, default), hevc, prores (MOV), gif; or mp3 / wav for sound only', ['h264', 'hevc', 'prores', 'gif', 'mp3', 'wav']),
+      resolution: num('Custom: short side in px (default: the canvas size)', { min: 144, max: 4320 }),
+      fps: num('Custom: frame rate (default: the project\'s)', { min: 1, max: 120 }),
+      quality: str('Custom: bitrate', ['low', 'recommended', 'high']),
+      from: num('Export only from this time (s)', { min: 0 }),
+      to: num('Export only up to this time (s)', { min: 0 }),
+      include_audio: bool('Include sound (default true)'),
+      chapters: bool('Write YouTube chapters from the markers with notes (default true when there are any)'),
+      wait_seconds: num('Seconds to wait for it to finish before returning (default 0: return the job id at once)', { min: 0, max: 900 }),
+    }),
+    description: 'Render the edit to a video file in the export folder, through the export queue (the editor stays usable). Returns a job_id; get_export_status reports progress and the file path when done. A preset made for another shape letterboxes the edit: set_canvas (or auto_reframe) to that aspect first for a full-frame result.',
+    run: async (a, ctx) => {
+      const p = P();
+      if (!p.clips.length || projectDuration(p) <= 0) fail('The timeline is empty');
+      const range = a.from !== undefined || a.to !== undefined ? { from: a.from ?? 0, to: a.to ?? projectDuration(p) } : undefined;
+      const span = exportRange(p, range);
+      if (span.dur < 0.05) fail('The export range is empty');
+      const name = String(a.name ?? p.name ?? 'Quick Video Editor export');
+      let opts: OutputOptions;
+      let detail: string;
+      if (a.format === 'mp3' || a.format === 'wav') {
+        opts = { name, format: a.format, resolution: 'source', quality: 'high', mute: false, range };
+        detail = `Audio · ${a.format.toUpperCase()}`;
+      } else if (a.preset) {
+        const pr = PRESETS.find((x) => x.id === a.preset && x.id !== 'custom');
+        if (!pr) fail(`No export preset "${a.preset}" (list_export_presets)`);
+        opts = { name, format: pr!.format, resolution: 'source', quality: pr!.bitrate === 'low' ? 'standard' : 'high', bitrate: pr!.bitrate, fps: presetFps(pr!, p.canvas.fps), mute: a.include_audio === false, size: presetSize(pr!, p.canvas), range };
+        const L = outputLayout(p.canvas, opts);
+        detail = `${pr!.label} · ${L.W}×${L.H}${L.letterbox ? ' letterboxed' : ''}`;
+      } else {
+        const format = (a.format ?? 'h264') as VideoFormat;
+        const bitrate = a.quality ?? 'recommended';
+        opts = { name, format, resolution: a.resolution ?? 'source', quality: bitrate === 'low' ? 'standard' : 'high', bitrate, fps: a.fps, mute: a.include_audio === false, range };
+        const L = outputLayout(p.canvas, opts);
+        detail = `Custom · ${L.W}×${L.H}`;
+      }
+      if (range) detail += ` · ${stamp(span.from)}–${stamp(span.to)}`;
+      const chapters = chaptersFrom(p.markers, span.from, span.to);
+      const withChapters = a.chapters !== false && opts.format !== 'gif' && !(opts.format === 'mp3' || opts.format === 'wav') && p.markers.some((m) => m.note && m.t >= span.from && m.t < span.to);
+      const id = enqueueExport(opts, detail, { chapters: withChapters ? chaptersText(chapters, span.dur) : undefined });
+      const L = opts.format === 'mp3' || opts.format === 'wav' ? null : outputLayout(p.canvas, opts);
+      const note = L?.letterbox ? ` Note: the canvas is ${aspectOf(p.canvas) ?? `${p.canvas.w}×${p.canvas.h}`}, so the video is letterboxed inside ${L.W}×${L.H}.` : '';
+      if (a.wait_seconds) return waitExport(id, a.wait_seconds, ctx);
+      return reply(`Export queued (${detail}, ${r3(span.dur)} s).${note} Poll get_export_status with job_id "${id}".`, { job_id: id, detail });
+    },
+  },
+  {
+    name: 'get_export_status', title: 'Export status', readOnly: true,
+    input: obj({ job_id: str('Export job id (default: the latest export)'), wait_seconds: num('Wait up to this long for it to finish (default 30)', { min: 0, max: 900 }) }),
+    description: 'Progress of an export, and the output file path when it is done. Waits up to wait_seconds.',
+    run: (a, ctx) => {
+      const items = queue.get().items;
+      const it = a.job_id ? items.find((x) => x.id === a.job_id) : items[items.length - 1];
+      if (!it) fail(a.job_id ? `No export ${a.job_id}` : 'No exports yet');
+      return waitExport(it!.id, a.wait_seconds ?? 30, ctx);
+    },
+  },
+  {
+    name: 'cancel_export', title: 'Cancel an export', readOnly: true,
+    input: obj({ job_id: str('Export job id') }, ['job_id']),
+    description: 'Stop a queued or running export.',
+    run: (a) => { cancelExport(a.job_id); return text(`Canceling export ${a.job_id}`); },
+  },
+]);
