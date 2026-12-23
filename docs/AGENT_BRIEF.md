@@ -58,3 +58,15 @@ Extra rules for round 2:
   at runtime is allowed; never commit large binaries (> 2 MB) to git.
 - Test every feature you ship in the real app with the snapshot aid, including an export when it affects
   the picture or sound, and look at the result. If something is not good enough, fix it before finishing.
+
+## Round 3 (Dec 23, evening): MCP and 10 essential features
+
+- FIRST STEP: your worktree may be created from an old commit. Run `git merge --ff-only overnight-capcut-features`
+  and check `git log -1 --format=%h` is 864c1fe or later. Never `git reset --hard`.
+- Never commit `node_modules` (the symlink you create is ignored now; check `git status` before committing).
+- Shortcuts go through web/src/lib/keymap.ts (ACTIONS + registerActions). Snapshot runs load with ?snapshot=1 (no
+  home screen / tour). `window.__qveDebug` also has library, layouts, templates, audioFx, audioActions, exportQueue.
+- An MCP server (AI assistants driving the editor) is being built in parallel. Keep your feature's logic in plain
+  exported functions (no logic only inside React handlers) so it can be exposed as MCP tools later.
+- Before you finish: `git merge overnight-capcut-features` again (other agents may have landed), resolve conflicts,
+  re-run tsc + build and re-test.
