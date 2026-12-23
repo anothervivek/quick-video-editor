@@ -114,29 +114,18 @@ function segmentSource(seg: ImageSegmenter, src: CanvasImageSource, w: number, h
 
 const full = document.createElement('canvas');
 const fullCtx = full.getContext('2d', { willReadFrequently: true })!;
-const maskCanvas = document.createElement('canvas');
-const maskCtx = maskCanvas.getContext('2d', { willReadFrequently: true })!;
 
 /**
- * Person mask for one RGBA frame (top row first). Returns RGBA w*h*4, red =
- * keep, or null if segmentation is unavailable.
+ * Person mask for one RGBA frame (top row first): RGBA at the model's size,
+ * red = keep, or null if segmentation is unavailable. Like the preview's mask,
+ * the renderer scales it up and refines its edges against the frame.
  */
-export async function segmentFrame(rgba: Uint8Array, w: number, h: number): Promise<Uint8Array | null> {
+export async function segmentFrame(rgba: Uint8Array, w: number, h: number) {
   const seg = await loadSegmenter();
   if (!seg) return null;
   if (full.width !== w || full.height !== h) { full.width = w; full.height = h; }
   fullCtx.putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer as ArrayBuffer, rgba.byteOffset, w * h * 4), w, h), 0, 0);
-  const res = segmentSource(seg, full, w, h);
-  if (!res) return null;
-  // Scale the small mask up to the frame size (bilinear, like the preview's texture filtering).
-  if (maskCanvas.width !== res.w || maskCanvas.height !== res.h) { maskCanvas.width = res.w; maskCanvas.height = res.h; }
-  maskCtx.putImageData(new ImageData(new Uint8ClampedArray(res.mask.buffer as ArrayBuffer), res.w, res.h), 0, 0);
-  fullCtx.imageSmoothingEnabled = true;
-  fullCtx.imageSmoothingQuality = 'high';
-  fullCtx.clearRect(0, 0, w, h);
-  fullCtx.drawImage(maskCanvas, 0, 0, w, h);
-  const big = fullCtx.getImageData(0, 0, w, h).data;
-  return new Uint8Array(big.buffer, big.byteOffset, big.byteLength);
+  return segmentSource(seg, full, w, h);
 }
 
 // ---------------------------------------------------------------- preview

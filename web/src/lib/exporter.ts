@@ -274,8 +274,8 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
           if (await src.stream.at(streamT)) {
             r.uploadRaw(c.id, src.stream.frame, src.stream.w, src.stream.h);
             if (c.removeBg && exportSegmenter) {
-              const mask = await exportSegmenter(src.stream.frame, src.stream.w, src.stream.h);
-              if (mask) r.uploadRaw('matte:' + c.id, mask, src.stream.w, src.stream.h);
+              const m = await exportSegmenter(src.stream.frame, src.stream.w, src.stream.h);
+              if (m) r.uploadRaw('matte:' + c.id, m.mask, m.w, m.h);
             }
           }
         }

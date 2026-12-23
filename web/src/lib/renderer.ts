@@ -96,6 +96,21 @@ float maskAlpha(vec2 q) {
   float m = 1.0 - smoothstep(-f, f, d);
   return uMaskInvert ? 1.0 - m : m;
 }
+// The person mask is small (the model sees 256 px): scale it up guided by the
+// full-size picture (joint bilateral), so its edge follows the person's outline.
+float refinedMatte(vec2 uv, vec3 c0) {
+  vec2 mt = 1.0 / vec2(textureSize(uMatte, 0));
+  float sum = 0.0, wsum = 0.0;
+  for (int j = -2; j <= 2; j++)
+    for (int i = -2; i <= 2; i++) {
+      vec2 o = vec2(float(i), float(j)) * mt;
+      vec3 d = texture(uTex, uv + o).rgb - c0;
+      float w = exp(-dot(d, d) * 90.0 - float(i * i + j * j) * 0.15);
+      sum += texture(uMatte, uv + o).r * w;
+      wsum += w;
+    }
+  return smoothstep(0.25, 0.85, sum / wsum);
+}
 void main() {
   vec2 q = vUv; // layer-local, v down
   vec2 cu = vec2(uCrop.x + q.x * (1.0 - uCrop.x - uCrop.z), uCrop.y + q.y * (1.0 - uCrop.y - uCrop.w));
@@ -110,7 +125,7 @@ void main() {
     float spill = 1.0 - smoothstep(uKeyAmt.x, uKeyAmt.x + uKeyAmt.y * 3.0 + 0.05, d);
     c = mix(c, vec3(dot(c, LW)), spill * 0.9);
   }
-  if (uUseMatte) alpha *= texture(uMatte, uv).r;
+  if (uUseMatte) alpha *= refinedMatte(uv, s.rgb);
   if (uGrade && gl_FragCoord.x >= uSplit) {
     if (uSharpen > 0.0) {
       float w[5] = float[](1.0, 4.0, 6.0, 4.0, 1.0);
