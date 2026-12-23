@@ -8,12 +8,14 @@
 
 import { api } from './api';
 import { editor, toast, captureThumbSource, getLut } from './editor';
-import { Clip, Project, clipEnd, fadeAt, hasSource, projectDuration, transitionPads, visibleAt } from './project';
+import { Clip, Project, clipEnd, hasSource, projectDuration, transitionPads, visibleAt } from './project';
 import type { Renderer } from './renderer';
 import { stabUrl } from './stabilize';
 import { revUrl } from './reverse';
-import { fxUrl } from './audiofx';
-import { applyKeyframes, sourceTimeAt, speedAt } from './anim';
+import { fxUrl, FxCopy } from './audiofx';
+import { masterGain, previewLevels, trackGain } from './audio/mix';
+import './audio';
+import { sourceTimeAt, speedAt } from './anim';
 import { SourceProvider, composeFrame } from './compose';
 
 let PREVIEW_MAX = 1920; // longest preview side, device px
@@ -34,15 +36,26 @@ export function setPreviewOverride(fn: ((p: Project) => Project) | null) {
   dirty = true;
 }
 
-interface Slot {
+/** A media element's way into the mix: gain -> balance (left/right gains) -> its track's bus. */
+interface Chain {
+  el: HTMLMediaElement;
+  gain: GainNode | null;
+  l: GainNode | null;
+  r: GainNode | null;
+  out: AudioNode | null;
+  bus: string | null; // track id it is routed to
+}
+
+interface Slot extends Chain {
   clip: string;
   src: string; // what the element plays: the media file, its stabilized or reversed copy
   reversed: boolean; // element plays the reversed copy (its time = duration - source time)
-  el: HTMLMediaElement;
-  gain: GainNode | null;
-  /** Processed sound (noise reduction / voice effect) played instead of the element's own. */
-  snd: { src: string; el: HTMLAudioElement; gain: GainNode | null } | null;
+  /** Processed sound (effects) played instead of the element's own; it starts at `from` s of the source window. */
+  snd: (Chain & { src: string; from: number; len: number; el: HTMLAudioElement }) | null;
 }
+
+/** A track's (or the master's) fader with a stereo meter tap. */
+interface Bus { input: GainNode; meters: [AnalyserNode, AnalyserNode] }
 
 /** Segmentation mattes for "remove background" (set by the AI module). */
 let matteProvider: SourceProvider['matte'] | undefined;
@@ -59,6 +72,8 @@ const slots = new Map<string, Slot>();
 const urls = new Map<string, string | Promise<string | null>>();
 const images = new Map<string, HTMLImageElement>();
 let audioCtx: AudioContext | null = null;
+let master: Bus | null = null;
+const buses = new Map<string, Bus>();
 let raf = 0;
 let dirty = true;
 let thumbTaken = false;
@@ -161,33 +176,109 @@ function ensureAudio() {
     } catch {
       return;
     }
-    for (const slot of slots.values()) { connect(slot); if (slot.snd) connect(slot.snd); }
+    for (const slot of slots.values()) {
+      const tr = editor.get().project.clips.find((c) => c.id === slot.clip)?.track ?? null;
+      connect(slot, tr);
+      if (slot.snd) connect(slot.snd, tr);
+    }
   }
   if (audioCtx.state === 'suspended') audioCtx.resume();
 }
 
-function connect(slot: { el: HTMLMediaElement; gain: GainNode | null }) {
-  if (!audioCtx || slot.gain) return;
-  const gain = audioCtx.createGain();
-  audioCtx.createMediaElementSource(slot.el).connect(gain).connect(audioCtx.destination);
-  slot.gain = gain;
+function makeBus(ctx: AudioContext, dest: AudioNode): Bus {
+  const input = ctx.createGain();
+  const split = ctx.createChannelSplitter(2);
+  const meters: [AnalyserNode, AnalyserNode] = [ctx.createAnalyser(), ctx.createAnalyser()];
+  for (const m of meters) { m.fftSize = 1024; m.smoothingTimeConstant = 0; }
+  input.connect(dest);
+  input.connect(split);
+  split.connect(meters[0], 0);
+  split.connect(meters[1], 1);
+  return { input, meters };
 }
 
-/** The processed-sound element for a slot (made, swapped or dropped to match `url`). */
-function sndFor(slot: Slot, url: string | null) {
-  if (slot.snd && slot.snd.src !== url) {
+function masterBus(): Bus | null {
+  if (!audioCtx) return null;
+  master ??= makeBus(audioCtx, audioCtx.destination);
+  return master;
+}
+
+function busFor(track: string | null): Bus | null {
+  const m = masterBus();
+  if (!audioCtx || !m) return null;
+  if (!track) return m;
+  let b = buses.get(track);
+  if (!b) { b = makeBus(audioCtx, m.input); buses.set(track, b); }
+  return b;
+}
+
+/** Route an element into the mix (once), or move it to another track's bus. */
+function connect(o: Chain, track: string | null) {
+  if (!audioCtx) return;
+  if (!o.gain) {
+    const gain = audioCtx.createGain();
+    // Mono sources are spread to both sides before the balance stage.
+    const up = audioCtx.createGain();
+    up.channelCount = 2;
+    up.channelCountMode = 'explicit';
+    up.channelInterpretation = 'speakers';
+    const split = audioCtx.createChannelSplitter(2);
+    const l = audioCtx.createGain(), r = audioCtx.createGain();
+    const merge = audioCtx.createChannelMerger(2);
+    audioCtx.createMediaElementSource(o.el).connect(gain).connect(up).connect(split);
+    split.connect(l, 0);
+    split.connect(r, 1);
+    l.connect(merge, 0, 0);
+    r.connect(merge, 0, 1);
+    Object.assign(o, { gain, l, r, out: merge, bus: null });
+  }
+  if (o.bus !== track || !o.bus) {
+    const bus = busFor(track);
+    if (!bus || !o.out) return;
+    o.out.disconnect();
+    o.out.connect(bus.input);
+    o.bus = track;
+  }
+}
+
+function disconnect(o: Chain) {
+  o.gain?.disconnect();
+  o.out?.disconnect();
+}
+
+/** Peak levels (linear, left and right) of the master or a track's bus right now, or null before sound started. */
+const meterBuf = new Float32Array(1024);
+export function meterLevels(id: 'master' | string): [number, number] | null {
+  const b = id === 'master' ? master : buses.get(id);
+  if (!b) return null;
+  const out: [number, number] = [0, 0];
+  b.meters.forEach((m, i) => {
+    m.getFloatTimeDomainData(meterBuf);
+    let peak = 0;
+    for (let k = 0; k < meterBuf.length; k++) { const v = Math.abs(meterBuf[k]); if (v > peak) peak = v; }
+    out[i] = peak;
+  });
+  return out;
+}
+
+/** The processed-sound element for a slot (made, swapped or dropped to match `copy`). */
+function sndFor(slot: Slot, copy: FxCopy | null, track: string | null) {
+  if (slot.snd && slot.snd.src !== copy?.url) {
     disposeEl(slot.snd.el);
-    slot.snd.gain?.disconnect();
+    disconnect(slot.snd);
     slot.snd = null;
   }
-  if (!url || slot.snd) return slot.snd;
+  if (!copy || slot.snd) {
+    if (slot.snd) connect(slot.snd, track);
+    return slot.snd;
+  }
   const el = document.createElement('audio');
   el.preload = 'auto';
   el.crossOrigin = 'anonymous';
-  el.src = url;
+  el.src = copy.url;
   host.appendChild(el);
-  slot.snd = { src: url, el, gain: null };
-  connect(slot.snd);
+  slot.snd = { src: copy.url, from: copy.from, len: copy.len, el, gain: null, l: null, r: null, out: null, bus: null };
+  connect(slot.snd, track);
   return slot.snd;
 }
 
@@ -216,16 +307,16 @@ function slotFor(c: Clip): Slot | null {
   el.addEventListener('seeked', () => { dirty = true; });
   el.addEventListener('loadeddata', () => { dirty = true; });
   host.appendChild(el);
-  const slot: Slot = { clip: c.id, src, reversed: !!rev, el, gain: null, snd: null };
-  connect(slot);
+  const slot: Slot = { clip: c.id, src, reversed: !!rev, el, gain: null, l: null, r: null, out: null, bus: null, snd: null };
+  connect(slot, c.track);
   slots.set(c.id, slot);
   return slot;
 }
 
 function dispose(slot: Slot) {
   disposeEl(slot.el);
-  slot.gain?.disconnect();
-  if (slot.snd) { disposeEl(slot.snd.el); slot.snd.gain?.disconnect(); slot.snd = null; }
+  disconnect(slot);
+  if (slot.snd) { disposeEl(slot.snd.el); disconnect(slot.snd); slot.snd = null; }
   slots.delete(slot.clip);
   renderer?.dropTexture(slot.clip);
 }
@@ -303,10 +394,12 @@ function sync(t: number) {
     const scrubOnly = c.freeze || (c.reverse && !sl.reversed);
     const local = active ? t - c.start : -pad.before;
     const target = toEl(sourceTimeAt(c, local));
+    connect(sl, c.track);
     // Processed sound plays in step with the element and takes over its audio once loaded.
-    const snd = scrubOnly ? sndFor(sl, null) : sndFor(sl, fxUrl(c, sl.reversed));
-    const sndReady = !!snd && snd.el.readyState >= 2;
-    const drive = (m: HTMLMediaElement, rate: number) => {
+    const snd = scrubOnly ? sndFor(sl, null, c.track) : sndFor(sl, fxUrl(c, sl.reversed), c.track);
+    const sndTarget = snd ? target - snd.from : 0;
+    const sndReady = !!snd && snd.el.readyState >= 2 && sndTarget >= 0 && sndTarget < snd.len - 0.05;
+    const drive = (m: HTMLMediaElement, rate: number, target: number) => {
       if (Math.abs(m.playbackRate - rate) > 1e-3) m.playbackRate = rate;
       (m as HTMLMediaElement & { preservesPitch: boolean }).preservesPitch = c.preservePitch;
       if (clock.playing && !scrubOnly) {
@@ -321,31 +414,34 @@ function sync(t: number) {
         if (!m.seeking && Math.abs(m.currentTime - target) > 0.5 / fps) m.currentTime = target;
       }
     };
-    const park = (m: HTMLMediaElement) => {
+    const park = (m: HTMLMediaElement, target: number) => {
       if (!m.paused) m.pause();
       if (!m.seeking && Math.abs(m.currentTime - target) > 0.05) m.currentTime = target;
     };
-    const setGain = (o: { el: HTMLMediaElement; gain: GainNode | null }, g: number) => {
-      if (o.gain) { o.gain.gain.value = g; o.el.volume = 1; }
-      else o.el.volume = Math.min(1, g);
+    const setGain = (o: Chain, g: number, l: number, r: number) => {
+      if (o.gain && o.l && o.r) { o.gain.gain.value = g; o.l.gain.value = l; o.r.gain.value = r; o.el.volume = 1; }
+      else o.el.volume = Math.min(1, g * Math.max(l, r));
     };
     if (active) {
       const rate = Math.min(16, Math.max(0.0625, Math.abs(speedAt(c, local)) || 1));
-      drive(el, rate);
-      if (snd) drive(snd.el, rate);
-      const track = trackOf.get(c.track);
-      const inBody = t >= c.start && t < end;
-      const vol = applyKeyframes(c, t - c.start).volume;
-      const g = s.previewMuted || track?.muted || c.freeze || !inBody ? 0 : (vol / 100) * fadeAt(c, t);
-      setGain(sl, sndReady ? 0 : g);
-      if (snd) setGain(snd, sndReady ? g : 0);
+      drive(el, rate, target);
+      if (snd) {
+        if (sndTarget >= 0 && sndTarget < snd.len) drive(snd.el, rate, Math.max(0, sndTarget));
+        else park(snd.el, 0);
+      }
+      const lv = c.freeze ? { gain: 0, l: 1, r: 1 } : previewLevels(p, c, t);
+      setGain(sl, sndReady ? 0 : lv.gain, lv.l, lv.r);
+      if (snd) setGain(snd, sndReady ? lv.gain : 0, lv.l, lv.r);
     } else {
       // Pre-roll: park the next clip on its first frame so the cut is clean.
-      park(el);
-      if (snd) park(snd.el);
+      park(el, target);
+      if (snd) park(snd.el, Math.max(0, sndTarget));
     }
   }
   for (const slot of [...slots.values()]) if (!live.has(slot.clip)) dispose(slot);
+  // Faders: tracks (mute / solo are applied per clip) and the master.
+  for (const [id, bus] of buses) bus.input.gain.value = trackGain(trackOf.get(id));
+  if (master) master.input.gain.value = s.previewMuted ? 0 : masterGain(p);
 }
 
 const preview: SourceProvider = {

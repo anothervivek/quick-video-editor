@@ -3,6 +3,7 @@ import { setProject } from '../../lib/editor';
 import { closeGaps, deleteTrack, moveTrack, updateTrack } from '../../lib/actions';
 import { Track } from '../../lib/project';
 import { ChevDown, ChevUp, Eye, EyeOff, Gap, Mute, Trash, Volume } from '../Icons';
+import '../audio/audio.css';
 import './Timeline.css';
 
 const ICONS = { media: Film, text: Type, audio: Music, effect: Sparkles };
@@ -25,6 +26,10 @@ export function TrackHead({ track, first, last, main }: { track: Track; first: b
           <button className={'icon-btn xs' + (track.hidden ? ' warn' : '')} onClick={() => updateTrack(track.id, { hidden: !track.hidden })} title={track.hidden ? 'Show track' : 'Hide track'}>
             {track.hidden ? <EyeOff width={13} height={13} /> : <Eye width={13} height={13} />}
           </button>
+        )}
+        {(track.type === 'media' || track.type === 'audio') && (
+          <button className={'icon-btn xs ax-solo-btn' + (track.solo ? ' on' : '')} onClick={() => updateTrack(track.id, { solo: !track.solo })}
+            title={track.solo ? 'Stop soloing this track' : 'Solo: hear only this track (and other soloed ones)'}>S</button>
         )}
         {(track.type === 'media' || track.type === 'audio') && (
           <button className={'icon-btn xs' + (track.muted ? ' warn' : '')} onClick={() => updateTrack(track.id, { muted: !track.muted })} title={track.muted ? 'Unmute track' : 'Mute track'}>
