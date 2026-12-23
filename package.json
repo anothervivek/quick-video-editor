@@ -68,7 +68,9 @@
       "node_modules/onnxruntime-common/**",
       "node_modules/@huggingface/transformers/**",
       "node_modules/sharp/**",
-      "node_modules/@img/**"
+      "node_modules/@img/**",
+      "server/mcp-stdio.mjs",
+      "server/mcp/discovery.mjs"
     ],
     "mac": {
       "target": [
