@@ -22,6 +22,7 @@ import { SettingsModal } from './components/settings/SettingsModal';
 import { Tour, maybeStartTour } from './components/tour/Tour';
 import { useProjectAutosave } from './components/topbar/projectFiles';
 import { AssistantChip } from './components/mcp/AssistantChip';
+import { startBridge } from './lib/mcp';
 
 /** Running inside the desktop app (Electron) rather than a browser tab. */
 const DESKTOP = new URLSearchParams(location.search).has('desktop');
@@ -60,6 +61,7 @@ export function App() {
   // Initial load + live LUT folder updates.
   useEffect(() => {
     Promise.all([loadSettings(), refreshMedia().then(restoreSession)]).catch(() => {}).finally(() => {
+      startBridge(); // AI assistants (MCP) can edit from now on
       if (!SNAPSHOT && !editor.get().project.clips.length) appState.set({ homeOpen: true });
       if (!SNAPSHOT) maybeStartTour();
     });

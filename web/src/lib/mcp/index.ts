@@ -8,10 +8,10 @@ import './tools-edit';
 import './tools-audio';
 import './tools-ai';
 import './tools-project';
-import { startBridge } from './bridge';
 
 export { manifest, runTool, allTools } from './registry';
 export { activity } from './activity';
 export { listJobs } from './jobs';
-
-startBridge();
+// The app calls startBridge() once its media and session are loaded, so early
+// calls (an assistant that just launched the app) don't race the restore.
+export { startBridge } from './bridge';
