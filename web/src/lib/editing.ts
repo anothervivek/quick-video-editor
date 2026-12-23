@@ -7,3 +7,4 @@ export * from './track-tools';
 export * from './trim-tools';
 export * from './history';
 export * from './commands';
+export * from './editing-checks';

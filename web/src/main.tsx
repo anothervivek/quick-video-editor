@@ -25,6 +25,7 @@ import * as layouts from './lib/layouts';
 import * as templates from './lib/templates';
 import * as audioFx from './lib/audio/fx';
 import * as audioActions from './lib/audio/actions';
+import * as mcp from './lib/mcp';
 import * as editing from './lib/editing';
 import * as transcript from './lib/transcript/transcript';
 import * as multicam from './lib/multicam/multicam';
@@ -33,7 +34,7 @@ import * as multicam from './lib/multicam/multicam';
 (window as unknown as { __qveDebug: unknown }).__qveDebug = {
   editor, setProject, actions, engine, project, renderer: rendererMod, effects, transitions, exporter, timeline,
   appState, settings, keymap, exportQueue, proxy, compose, textStyles, stickers, animations,
-  library, layouts, templates, audioFx, audioActions, editing, transcript, multicam,
+  library, layouts, templates, audioFx, audioActions, mcp, editing, transcript, multicam,
 };
 
 createRoot(document.getElementById('root')!).render(<App />);
