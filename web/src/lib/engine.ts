@@ -14,6 +14,7 @@ import { stabUrl } from './stabilize';
 import { revUrl } from './reverse';
 import { fxUrl } from './audiofx';
 import { smoothSource } from './ai/smooth';
+import { proxyUrlFor } from './proxy';
 import { applyKeyframes, sourceTimeAt, speedAt } from './anim';
 import { SourceProvider, composeFrame } from './compose';
 
@@ -206,10 +207,12 @@ function slotFor(c: Clip): Slot | null {
   const rev = c.reverse ? revUrl(c) : null;
   const smooth = !rev && c.kind === 'video' ? smoothSource(c) : null;
   const steady = !rev && !smooth && c.kind === 'video' ? stabUrl(c) : null;
-  const src = rev ?? smooth?.url ?? steady ?? 'media:' + c.media;
+  // Big videos play a lighter preview proxy once it is made (lib/proxy.ts); exports use the original.
+  const proxy = !rev && !smooth && !steady && c.kind === 'video' ? proxyUrlFor(c.media) : null;
+  const src = rev ?? smooth?.url ?? steady ?? proxy ?? 'media:' + c.media;
   const existing = slots.get(c.id);
   if (existing && existing.src === src) return existing;
-  const url = rev ?? smooth?.url ?? steady ?? mediaUrl(c.media!);
+  const url = rev ?? smooth?.url ?? steady ?? proxy ?? mediaUrl(c.media!);
   if (!url) return existing ?? null;
   if (existing) dispose(existing);
   const el = document.createElement(c.kind === 'video' ? 'video' : 'audio');

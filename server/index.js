@@ -6,7 +6,7 @@ import express from 'express';
 import { fileURLToPath } from 'node:url';
 import { ROOT, DATA, DIRS, SESSION_FILE, ensureDirs, safeJoin, uniquePath } from './paths.js';
 import { listLuts, watchLuts, LUT_EXT } from './luts.js';
-import { listMedia, thumbnail, filmstrip, ensurePreview, trashMedia, waveform, MEDIA_EXT, STRIP_FRAMES } from './media.js';
+import { listMedia, thumbnail, filmstrip, ensurePreview, trashMedia, waveform, registerProxies, MEDIA_EXT, STRIP_FRAMES } from './media.js';
 import { startExport } from './export.js';
 import { getJob, cancelJob } from './jobs.js';
 import { startStabilize, stabilizeStatus } from './stabilize.js';
@@ -16,6 +16,7 @@ import { streamFrames } from './frames.js';
 import { startRenderExport, postFrames, finishRender, warmEncoders } from './render-export.js';
 import { listVoices, makeSpeech, previewSpeech } from './tts.js';
 import { registerProjects } from './projects.js';
+import { registerSettings } from './settings.js';
 import { FFMPEG } from './bin.js';
 import { startCaptions, captionsStatus, cancelCaptions } from './captions.js';
 import { silences, scenes, pcm } from './smart.js';
@@ -156,8 +157,10 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1' 
     res.json({ ok: true });
   }));
 
-  // ---------- Saved projects + frame stills (projects.js) ----------
+  // ---------- Saved projects + frame stills (projects.js), settings, preview proxies ----------
   registerProjects(app, h);
+  registerSettings(app, h);
+  registerProxies(app, h, express);
 
   // ---------- Presets ----------
   const presetFile = (name) => safeJoin(DIRS.presets, path.basename(name).replace(/\.json$/i, '') + '.json');
