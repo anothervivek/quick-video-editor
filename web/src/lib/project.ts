@@ -36,7 +36,14 @@ export interface TextStyle {
   caps: 'none' | 'upper' | 'lower';
   preset?: string; // style preset id that produced this look
   /** Karaoke-style word highlight (captions). */
-  highlight?: { color: string; words?: { t0: number; t1: number }[] };
+  highlight?: {
+    color: string;
+    words?: { t0: number; t1: number }[];
+    /** How the spoken word stands out (default 'color'): see layout.ts drawText. */
+    mode?: HighlightMode;
+    /** Text color of the spoken word in 'box' mode (default: the text color). */
+    textColor?: string;
+  };
 }
 
 /**
@@ -44,6 +51,9 @@ export interface TextStyle {
  * 'custom' uses `bez` = [x1, y1, x2, y2], a CSS-style cubic bezier over the segment
  * (x = 0..1 of the time between the keys, y = 0..1 of the value change; y may overshoot).
  */
+/** color: the spoken word changes color · box: a box behind it · pop: it grows · fill: words color in as they're said · dim: words not yet said are faded. */
+export type HighlightMode = 'color' | 'box' | 'pop' | 'fill' | 'dim';
+
 export interface Keyframe { t: number; v: number; ease: Ease; bez?: Bezier }
 export type Ease = 'linear' | 'in' | 'out' | 'inout' | 'hold' | 'custom';
 export type Bezier = [number, number, number, number];
