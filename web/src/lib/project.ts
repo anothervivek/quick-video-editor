@@ -3,6 +3,8 @@
 // positions are normalized to the canvas (0..1, center of the layer).
 // Everything here is pure so the timeline, preview and exporter agree.
 
+import { DEFAULT_PARAMS, type GradeParams } from './grade';
+
 export type TrackType = 'media' | 'text' | 'audio' | 'effect';
 export type ClipKind = 'video' | 'image' | 'text' | 'audio' | 'sticker' | 'effect';
 
@@ -74,6 +76,11 @@ export interface ClipAdjust {
   brightness: number; contrast: number; saturation: number; exposure: number; temperature: number; tint: number;
   highlights: number; shadows: number; vibrance: number; hue: number; sharpen: number; fade: number; vignette: number;
   lut: { id: string | null; intensity: number };
+  // Color tools (round 3). Optional so older files and partial objects still type-check; normalizeProject fills them.
+  whites?: number; blacks?: number;
+  wheels?: GradeParams['wheels'];
+  curves?: GradeParams['curves'];
+  hsl?: GradeParams['hsl'];
 }
 /** One effect in a clip's audio rack (catalog in shared/audiofx.js). */
 export interface AudioFx { id: string; on: boolean; params: Record<string, number> }
@@ -111,6 +118,7 @@ export const DEFAULT_ADJUST: ClipAdjust = {
   brightness: 0, contrast: 0, saturation: 0, exposure: 0, temperature: 0, tint: 0,
   highlights: 0, shadows: 0, vibrance: 0, hue: 0, sharpen: 0, fade: 0, vignette: 0,
   lut: { id: null, intensity: 100 },
+  whites: 0, blacks: 0, wheels: DEFAULT_PARAMS.wheels, curves: DEFAULT_PARAMS.curves, hsl: DEFAULT_PARAMS.hsl,
 };
 export const DEFAULT_DUCK: AudioDuck = { on: false, amount: 12, attack: 0.4, release: 0.8 };
 export const DEFAULT_CLIP_AUDIO: ClipAudio = {
@@ -442,7 +450,10 @@ export function normalizeProject(raw: Partial<Project> | undefined): Project {
         ...base, ...c,
         text: c.kind === 'text' ? { ...DEFAULT_TEXT, ...c.text } : undefined,
         crop: { ...DEFAULT_CROP, ...c.crop }, mask: { ...DEFAULT_MASK, ...c.mask }, chroma: { ...DEFAULT_CHROMA, ...c.chroma },
-        adjust: { ...DEFAULT_ADJUST, ...c.adjust, lut: { ...DEFAULT_ADJUST.lut, ...c.adjust?.lut } },
+        adjust: {
+          ...DEFAULT_ADJUST, ...c.adjust, lut: { ...DEFAULT_ADJUST.lut, ...c.adjust?.lut },
+          wheels: { ...DEFAULT_PARAMS.wheels, ...c.adjust?.wheels }, curves: { ...DEFAULT_PARAMS.curves, ...c.adjust?.curves }, hsl: { ...DEFAULT_PARAMS.hsl, ...c.adjust?.hsl },
+        },
         audio: { ...DEFAULT_CLIP_AUDIO, ...c.audio, duck: { ...DEFAULT_DUCK, ...c.audio?.duck }, fx: c.audio?.fx ?? [] }, kf: c.kf ?? {}, anim: c.anim ?? {}, effects: c.effects ?? [],
       };
     });

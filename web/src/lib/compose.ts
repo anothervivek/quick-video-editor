@@ -41,8 +41,11 @@ export function adjustParams(a: ClipAdjust): GradeParams {
   return {
     ...d,
     lut: { id: a.lut.id, intensity: a.lut.intensity, order: 'before' },
-    light: { ...d.light, exposure: a.exposure, brightness: a.brightness, contrast: a.contrast, highlights: a.highlights, shadows: a.shadows },
+    light: { ...d.light, exposure: a.exposure, brightness: a.brightness, contrast: a.contrast, highlights: a.highlights, shadows: a.shadows, whites: a.whites ?? 0, blacks: a.blacks ?? 0 },
     color: { ...d.color, temperature: a.temperature, tint: a.tint, vibrance: a.vibrance, saturation: a.saturation, hue: a.hue },
+    wheels: { ...d.wheels, ...a.wheels },
+    curves: { ...d.curves, ...a.curves },
+    hsl: { ...d.hsl, ...a.hsl },
     finish: { ...d.finish, fade: a.fade },
   };
 }
@@ -51,7 +54,7 @@ export function adjustParams(a: ClipAdjust): GradeParams {
 function clipLutKey(c: Clip, r: Renderer, getLut: ComposeState['getLut']): string | null {
   if (!c.adjust) return null;
   // Keyframed values change every frame: whole steps look the same and bake far fewer LUTs.
-  const a = Object.fromEntries(Object.entries(c.adjust).map(([k, v]) => [k, typeof v === 'number' ? Math.round(v) : v])) as unknown as ClipAdjust;
+  const a = Object.fromEntries(Object.entries({ ...DEFAULT_ADJUST, ...c.adjust }).map(([k, v]) => [k, typeof v === 'number' ? Math.round(v) : v])) as unknown as ClipAdjust;
   if (isDefaultAdjust({ ...a, sharpen: 0, vignette: 0 } as ClipAdjust) && !a.lut.id) return null;
   const { sharpen: _s, vignette: _v, ...rest } = a;
   const key = 'adj:' + JSON.stringify(rest);

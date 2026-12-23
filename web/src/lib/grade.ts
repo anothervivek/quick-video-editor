@@ -9,12 +9,32 @@ import { Pt, IDENTITY_CURVE, curveTable, applyTable } from './curves';
 
 export interface Wheel { x: number; y: number; l: number } // x,y in unit disk (screen space, y down), l -100..100
 
+/** Eight hue bands for the HSL panel (centers in degrees). Neighbors blend smoothly. */
+export const HSL_BANDS = [
+  { id: 'red', label: 'Reds', hue: 0, color: '#ff4b4b' },
+  { id: 'orange', label: 'Oranges', hue: 30, color: '#ff9a3c' },
+  { id: 'yellow', label: 'Yellows', hue: 60, color: '#ffe04a' },
+  { id: 'green', label: 'Greens', hue: 120, color: '#4fd66a' },
+  { id: 'aqua', label: 'Aquas', hue: 180, color: '#45d8e0' },
+  { id: 'blue', label: 'Blues', hue: 225, color: '#4a7dff' },
+  { id: 'purple', label: 'Purples', hue: 270, color: '#9b5cff' },
+  { id: 'magenta', label: 'Magentas', hue: 315, color: '#ff4fc4' },
+] as const;
+export type HslBand = (typeof HSL_BANDS)[number]['id'];
+/** Shifts for one hue band, each -100..100: hue (±30°), saturation, luminance. */
+export interface HslShift { h: number; s: number; l: number }
+export type HslParams = Record<HslBand, HslShift>;
+const H0: HslShift = { h: 0, s: 0, l: 0 };
+export const DEFAULT_HSL: HslParams = { red: H0, orange: H0, yellow: H0, green: H0, aqua: H0, blue: H0, purple: H0, magenta: H0 };
+export const isDefaultHsl = (h: HslParams | undefined) => !h || HSL_BANDS.every((b) => { const x = h[b.id]; return !x || (!x.h && !x.s && !x.l); });
+
 export interface GradeParams {
   lut: { id: string | null; intensity: number; order: 'before' | 'after' }; // intensity 0..100
   light: { exposure: number; brightness: number; contrast: number; highlights: number; shadows: number; whites: number; blacks: number };
   color: { temperature: number; tint: number; vibrance: number; saturation: number; hue: number };
   wheels: { shadows: Wheel; midtones: Wheel; highlights: Wheel };
   curves: { rgb: Pt[]; r: Pt[]; g: Pt[]; b: Pt[] };
+  hsl: HslParams;
   finish: { fade: number; vignette: number; vignetteSize: number; grain: number; sharpen: number };
 }
 
@@ -26,6 +46,7 @@ export const DEFAULT_PARAMS: GradeParams = {
   color: { temperature: 0, tint: 0, vibrance: 0, saturation: 0, hue: 0 },
   wheels: { shadows: W0, midtones: W0, highlights: W0 },
   curves: { rgb: IDENTITY_CURVE, r: IDENTITY_CURVE, g: IDENTITY_CURVE, b: IDENTITY_CURVE },
+  hsl: DEFAULT_HSL,
   finish: { fade: 0, vignette: 0, vignetteSize: 50, grain: 0, sharpen: 0 },
 };
 
@@ -38,6 +59,7 @@ export function normalizeParams(p: Partial<GradeParams> | undefined): GradeParam
     color: { ...d.color, ...p?.color },
     wheels: { ...d.wheels, ...p?.wheels },
     curves: { ...d.curves, ...p?.curves },
+    hsl: { ...d.hsl, ...p?.hsl },
     finish: { ...d.finish, ...p?.finish },
   };
 }
@@ -65,10 +87,54 @@ function wheelVector(w: Wheel): [number, number, number] {
   return [(c[0] - mean) * amt, (c[1] - mean) * amt, (c[2] - mean) * amt];
 }
 
-type Grader = (r: number, g: number, b: number, out: Float32Array) => void;
+export type Grader = (r: number, g: number, b: number, out: Float32Array) => void;
 
-/** Build the per-pixel adjustment function (without the creative LUT). */
-function makeAdjust(p: GradeParams): Grader {
+/**
+ * The HSL stage: per hue band shifts, faded out on near-neutral pixels so grays
+ * never pick up color. Returns null when every band is zero.
+ */
+function makeHsl(h: HslParams | undefined): ((c: Float32Array) => void) | null {
+  if (isDefaultHsl(h)) return null;
+  const bands = HSL_BANDS.map((b) => ({ hue: b.hue, ...(h![b.id] ?? H0) }));
+  const n = bands.length;
+  return (c) => {
+    const r = c[0], g = c[1], b = c[2];
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+    if (d < 1e-5 || mx <= 0) return;
+    let hue = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    hue = (hue * 60 + 360) % 360;
+    const sat = d / mx;
+    // Blend the two neighboring bands (raised cosine).
+    let i = n - 1;
+    for (let k = 0; k < n; k++) if (hue >= bands[k].hue) i = k;
+    const a = bands[i], bb = bands[(i + 1) % n];
+    const span = ((bb.hue - a.hue + 360) % 360) || 360;
+    const t = ((hue - a.hue + 360) % 360) / span;
+    const wa = 0.5 + 0.5 * Math.cos(Math.PI * t), wb = 1 - wa;
+    const k = Math.min(1, Math.max(0, (sat - 0.04) / 0.2)) * Math.min(1, Math.max(0, (mx - 0.02) / 0.1));
+    if (k <= 0) return;
+    const dh = (wa * a.h + wb * bb.h) / 100 * 30 * k;
+    const ds = (wa * a.s + wb * bb.s) / 100 * k;
+    const dl = (wa * a.l + wb * bb.l) / 100 * k;
+    if (!dh && !ds && !dl) return;
+    const H = (hue + dh + 360) % 360;
+    const S = Math.min(1, Math.max(0, sat * (1 + ds)));
+    // Luminance: brighten toward white / darken toward black, keeping hue.
+    let V = mx;
+    V = dl >= 0 ? V + (1 - V) * dl * 0.5 * V : V * (1 + dl * 0.6);
+    const C = V * S, X = C * (1 - Math.abs(((H / 60) % 2) - 1)), m = V - C;
+    const sx = Math.floor(H / 60) % 6;
+    const rgb = sx === 0 ? [C, X, 0] : sx === 1 ? [X, C, 0] : sx === 2 ? [0, C, X] : sx === 3 ? [0, X, C] : sx === 4 ? [X, 0, C] : [C, 0, X];
+    c[0] = rgb[0] + m; c[1] = rgb[1] + m; c[2] = rgb[2] + m;
+  };
+}
+
+/**
+ * The per-pixel adjustment function (without the creative LUT), on sRGB values
+ * 0..1. Exported for analysis (auto color / match color evaluate candidate
+ * settings through exactly what the renderer will bake).
+ */
+export function makeAdjust(p: GradeParams): Grader {
   const L = p.light, C = p.color, F = p.finish;
 
   const t = C.temperature / 100, ti = C.tint / 100;
@@ -104,6 +170,7 @@ function makeAdjust(p: GradeParams): Grader {
 
   const tm = curveTable(p.curves.rgb), tr = curveTable(p.curves.r), tg = curveTable(p.curves.g), tb = curveTable(p.curves.b);
   const fade = F.fade / 100;
+  const hslFn = makeHsl(p.hsl);
 
   const c = new Float32Array(3);
   return (r, g, b, out) => {
@@ -145,6 +212,10 @@ function makeAdjust(p: GradeParams): Grader {
       const chroma = Math.max(c[0], c[1], c[2]) - Math.min(c[0], c[1], c[2]);
       const f = sat * (1 + vib * (1 - Math.min(1, chroma * 1.6)));
       for (let i = 0; i < 3; i++) c[i] = Y + (c[i] - Y) * f;
+    }
+    if (hslFn) {
+      c[0] = clamp01(c[0]); c[1] = clamp01(c[1]); c[2] = clamp01(c[2]);
+      hslFn(c);
     }
     if (tm || tr || tg || tb) {
       c[0] = applyTable(tr, applyTable(tm, c[0]));
