@@ -167,7 +167,7 @@ export function findNeutrals(s: Samples): Neutrals {
     if (y < 0.08 || Math.max(r, g, b) > 0.985 || Math.min(r, g, b) < 0.01) continue;
     const R = toLinear(r), G = toLinear(g), B = toLinear(b);
     U[i] = Math.log(R / G); V[i] = Math.log(B / G);
-    W[i] = Math.sqrt(y); // brighter = more reliable
+    W[i] = y * y * y; // brighter = more reliable (white things are usually the brightest)
     usable[i] = 1; ur += R; ug += G; ub += B; un++;
   }
   if (un < 20) return { idx: new Uint32Array(0), rgb: [0.5, 0.5, 0.5], gains: [1, 1, 1], frac: 0 };
@@ -191,12 +191,14 @@ export function findNeutrals(s: Samples): Neutrals {
   };
   const Hs = blur(blur(H));
   let best = -1, bx = 0, by = 0;
+  // The prior leans toward the gray-world estimate (half way): with few true grays it decides between candidates.
+  const gu = 0.5 * Math.log(ur / ug), gv = 0.5 * Math.log(ub / ug);
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-    const u = lo + ((x + 0.5) / N) * span, v = lo + ((y + 0.5) / N) * span;
+    const u = lo + ((x + 0.5) / N) * span - gu, v = lo + ((y + 0.5) / N) * span - gv;
     // Prefer neutral-ish peaks; casts mostly run along the blue-amber axis (u and v opposite).
     const along = (u - v) / Math.SQRT2, across = (u + v) / Math.SQRT2;
     const score = Hs[y * N + x] * Math.exp(-(along * along) / (2 * 0.6 * 0.6) - (across * across) / (2 * 0.35 * 0.35));
-    if (score > best) { best = score; bx = u; by = v; }
+    if (score > best) { best = score; bx = u + gu; by = v + gv; }
   }
   // Refine the peak with the mean of nearby pixels, then select around it.
   let idx: number[] = [];

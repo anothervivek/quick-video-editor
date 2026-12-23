@@ -187,8 +187,8 @@ export async function runAutoColor(ids?: string[]) {
   try {
     toast('Analyzing color…');
     const r = await autoColor(ids);
-    const weak = r.some((x) => x.result.report.neutralFrac < 0.01);
-    toast(`Auto color applied to ${r.length} clip${r.length > 1 ? 's' : ''}${weak ? ' · few gray areas, white balance is a gentle guess' : ''} · fine-tune below`);
+    const weak = r.some((x) => !x.result.report.whiteBalanced);
+    toast(`Auto color applied to ${r.length} clip${r.length > 1 ? 's' : ''}${weak ? ' · no gray or white areas found, so white balance was left as shot' : ''} · fine-tune below`);
   } catch (e) { toast((e as Error).message); }
 }
 

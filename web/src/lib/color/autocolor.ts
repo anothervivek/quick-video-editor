@@ -129,11 +129,16 @@ function quickStats(s: Samples, fn: (r: number, g: number, b: number, o: Float32
   return { y02: p(0.02), y50: p(0.5), y98: p(0.98), C: sC / n, L, Lsd: Math.sqrt(Math.max(0, sL2 / n - L * L)), a: sA / n, b: sB / n, neutral: [nr, ng, nb] as [number, number, number], spread };
 }
 
+/** Share of gray / white area needed before Auto color changes the white balance. */
+export const WB_MIN_NEUTRAL = 0.03;
+
 export interface AutoColorResult {
   adjust: ClipAdjust;
   /** Before / after numbers for the UI and for checks. */
   report: {
     neutralFrac: number;
+    /** False when the picture had too little gray area to judge the white balance (left as shot). */
+    whiteBalanced: boolean;
     neutralBefore: [number, number, number];
     neutralAfter: [number, number, number];
     lumaBefore: [number, number, number]; // y02, y50, y98
@@ -165,7 +170,9 @@ export function solveAutoColor(samples: Samples, base: ClipAdjust = DEFAULT_ADJU
   const strength = opts.strength ?? 1;
   const s = thin(samples);
   const neutrals = findNeutrals(s);
-  const nIdx = neutrals.idx.length ? neutrals.idx : null;
+  // White balance only when the picture has enough gray / white area to trust; otherwise leave the color as shot.
+  const confident = neutrals.frac >= WB_MIN_NEUTRAL;
+  const nIdx = confident && neutrals.idx.length ? neutrals.idx : null;
   // Start from the clip with the solved fields at zero: Auto is repeatable.
   const start: ClipAdjust = { ...DEFAULT_ADJUST, ...base };
   for (const k of SOLVED_KEYS) (start as unknown as Record<string, number>)[k] = 0;
@@ -173,34 +180,39 @@ export function solveAutoColor(samples: Samples, base: ClipAdjust = DEFAULT_ADJU
   const src = quickStats(s, (r, g, b, o) => { o[0] = r; o[1] = g; o[2] = b; }, nIdx);
 
   // Targets.
-  const t50 = src.y50 + (0.45 - src.y50) * 0.75 * strength;
+  let t50 = src.y50 + (0.36 - src.y50) * 0.6 * strength;
+  if (src.y98 > 0.99) t50 = Math.min(t50, src.y50 - 0.06 * strength); // clipped: bring it down
   const t98 = src.y98 < 0.9 ? src.y98 + (0.9 - src.y98) * strength : src.y98 > 0.965 ? src.y98 + (0.955 - src.y98) * strength : src.y98;
   const t02 = src.y02 > 0.07 ? src.y02 + (0.04 - src.y02) * strength : src.y02 < 0.01 ? src.y02 + (0.015 - src.y02) * strength : src.y02;
   // Chroma measured after white balance only, then nudged toward a natural level.
-  const wbW = nIdx ? 400 : 120; // weak guess without gray areas
+  const wbW = 400;
   const gray = (n: [number, number, number]) => {
     const m = (n[0] + n[1] + n[2]) / 3;
     return m > 1e-5 ? ((n[0] - n[1]) ** 2 + (n[2] - n[1]) ** 2) / (m * m) : 0;
   };
-  const grayWorld = (st: { a: number; b: number }) => (st.a * st.a + st.b * st.b) * 120;
 
   // Stage 1: white balance (temperature, tint, then the gain wheel for what's left).
   const wbVars = [VARS.temperature, VARS.tint];
   const wbCost = (vars: Var[]) => (x: number[]) => {
     const fn = makeAdjust(adjustParams(toAdjust(start, vars, x)));
     const q = quickStats(s, fn, nIdx);
-    return (nIdx ? (gray(q.neutral) + 0.5 * q.spread) * wbW : grayWorld(q) * 0.5) + reg(vars, x);
+    return (gray(q.neutral) + 0.5 * q.spread) * wbW + reg(vars, x);
   };
-  let wbX = minimize(wbCost(wbVars), wbVars, [0, 0], 400);
-  let wb = toAdjust(start, wbVars, wbX);
-  let vars = [...wbVars];
-  let x0 = wbX;
-  const resid = nIdx ? gray(quickStats(s, makeAdjust(adjustParams(wb)), nIdx).neutral) : 0;
-  if (resid > 0.0015) {
-    vars = [...wbVars, VARS.gx, VARS.gy];
-    wbX = minimize(wbCost(vars), vars, [...wbX, 0, 0], 600);
-    wb = toAdjust(start, vars, wbX);
+  let vars: Var[] = [];
+  let x0: number[] = [];
+  let wb = start;
+  if (nIdx) {
+    let wbX = minimize(wbCost(wbVars), wbVars, [0, 0], 400);
+    wb = toAdjust(start, wbVars, wbX);
+    vars = [...wbVars];
     x0 = wbX;
+    const resid = gray(quickStats(s, makeAdjust(adjustParams(wb)), nIdx).neutral);
+    if (resid > 0.0015) {
+      vars = [...wbVars, VARS.gx, VARS.gy];
+      wbX = minimize(wbCost(vars), vars, [...wbX, 0, 0], 600);
+      wb = toAdjust(start, vars, wbX);
+      x0 = wbX;
+    }
   }
   const afterWb = quickStats(s, makeAdjust(adjustParams(wb)), null);
   const tC = afterWb.C < 0.07 ? afterWb.C + (0.07 - afterWb.C) * 0.35 * strength : afterWb.C > 0.16 ? afterWb.C + (0.14 - afterWb.C) * 0.5 * strength : afterWb.C;
@@ -211,7 +223,7 @@ export function solveAutoColor(samples: Samples, base: ClipAdjust = DEFAULT_ADJU
   const cost = (x: number[]) => {
     const fn = makeAdjust(adjustParams(toAdjust(start, all, x)));
     const q = quickStats(s, fn, nIdx);
-    const wbErr = nIdx ? (gray(q.neutral) + 0.5 * q.spread) * wbW : grayWorld(q) * 0.5;
+    const wbErr = nIdx ? (gray(q.neutral) + 0.5 * q.spread) * wbW : 0;
     return wbErr
       + 40 * (q.y50 - t50) ** 2 + 25 * (q.y98 - t98) ** 2 + 25 * (q.y02 - t02) ** 2
       + reg(all, x);
@@ -232,6 +244,7 @@ export function solveAutoColor(samples: Samples, base: ClipAdjust = DEFAULT_ADJU
     adjust,
     report: {
       neutralFrac: neutrals.frac,
+      whiteBalanced: !!nIdx,
       neutralBefore: neutralMean(s, neutrals.idx),
       neutralAfter: neutralMean(s, neutrals.idx, fn),
       lumaBefore: [src.y02, src.y50, src.y98],
@@ -275,18 +288,30 @@ export function solveMatchColor(samples: Samples, reference: Samples, base: Clip
     for (let i = 0; i < s.n; i++) if (ys[i] >= cut && ys[i] < 0.985) idx.push(i);
     return Uint32Array.from(idx);
   })();
-  const lab = new Float32Array(3);
+  const lab = new Float32Array(3), nlab = new Float32Array(3);
+  // When both pictures have gray / white areas, their grays must end up the same color too (the light's white point).
+  const refN = findNeutrals(reference), tgtN = findNeutrals(s);
+  const useN = refN.frac >= WB_MIN_NEUTRAL && tgtN.frac >= WB_MIN_NEUTRAL;
+  const refNLab = oklab(...refN.rgb, new Float32Array(3));
+  const lin2s = (v: number) => Math.pow(Math.max(0, v), 1 / 2.2);
   const cost = (x: number[]) => {
     const fn = makeAdjust(adjustParams(toAdjust(start, all, x)));
     const q = quickStats(s, fn, hiIdx);
     const k = Math.max(1, hiIdx.length);
-    const hl = [q.neutral[0] / k, q.neutral[1] / k, q.neutral[2] / k].map((v) => Math.pow(Math.max(0, v), 1 / 2.2));
+    const hl = [q.neutral[0] / k, q.neutral[1] / k, q.neutral[2] / k].map(lin2s);
     oklab(hl[0], hl[1], hl[2], lab);
+    let nErr = 0;
+    if (useN) {
+      const m = neutralMean(s, tgtN.idx, fn);
+      oklab(m[0], m[1], m[2], nlab);
+      nErr = 400 * ((nlab[1] - refNLab[1]) ** 2 + (nlab[2] - refNLab[2]) ** 2);
+    }
     return 60 * (q.L - ref.L) ** 2 + 40 * (q.Lsd - ref.Lsd) ** 2
       + 15 * (q.y02 - refY.y02) ** 2 + 15 * (q.y98 - refY.y98) ** 2
       + 400 * ((q.a - ref.a) ** 2 + (q.b - ref.b) ** 2)
       + 150 * ((lab[1] - ref.hiA) ** 2 + (lab[2] - ref.hiB) ** 2)
       + 120 * (q.C - ref.C) ** 2
+      + nErr
       + reg(all, x) * 0.3;
   };
   const best = minimize(cost, all, all.map(() => 0), 2500);
