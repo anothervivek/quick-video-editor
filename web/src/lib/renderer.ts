@@ -214,6 +214,7 @@ uniform sampler2D uBack;
 uniform sampler2D uLayer;
 uniform float uOpacity;
 uniform int uMode;
+uniform bool uOpaque; // the composite is opaque (the usual case): exactly the classic math
 vec3 overlay(vec3 b, vec3 s) { return mix(2.0 * b * s, 1.0 - 2.0 * (1.0 - b) * (1.0 - s), step(0.5, b)); }
 vec3 softLight(vec3 b, vec3 s) {
   vec3 d = mix(sqrt(b), ((16.0 * b - 12.0) * b + 4.0) * b, step(b, vec3(0.25)));
@@ -241,8 +242,16 @@ void main() {
   vec4 l = texture(uLayer, vUv);
   float a = l.a * uOpacity;
   vec3 s = l.a > 1e-5 ? l.rgb / l.a : vec3(0.0);
-  vec3 c = uMode == 0 ? s : blendFn(back.rgb, s);
-  outColor = vec4(mix(back.rgb, c, a), 1.0);
+  if (uOpaque) {
+    vec3 c = uMode == 0 ? s : blendFn(back.rgb, s);
+    outColor = vec4(mix(back.rgb, c, a), 1.0);
+    return;
+  }
+  // Transparent canvas: the composite is premultiplied. Blend modes act where the
+  // backdrop is (W3C compositing), then source-over.
+  vec3 b = back.a > 1e-5 ? back.rgb / back.a : vec3(0.0);
+  vec3 c = uMode == 0 ? s : mix(s, blendFn(b, s), back.a);
+  outColor = vec4(mix(back.rgb, c, a), a + back.a * (1.0 - a));
 }`;
 
 const FINAL_FRAG = `#version 300 es
@@ -256,6 +265,7 @@ uniform float uGrain;
 uniform float uSeed;
 uniform float uSplit;
 uniform bool uFlipY;
+uniform bool uAlphaOut; // keep the alpha channel: straight (unpremultiplied) color + alpha
 ${VIGNETTE_GLSL}
 float hash(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -264,11 +274,18 @@ float hash(vec2 p) {
 }
 void main() {
   vec2 uv = uFlipY ? vec2(vUv.x, 1.0 - vUv.y) : vUv;
-  vec3 c = texture(uComp, uv).rgb;
+  vec4 comp = texture(uComp, uv);
+  vec3 c = comp.rgb;
   if (gl_FragCoord.x >= uSplit) {
     if (uVig > 0.0) c *= vignetteAt(vec2(uv.x, 1.0 - uv.y), uVig, uVigSize);
-    if (uGrain > 0.0) c += (hash(gl_FragCoord.xy + uSeed) - 0.5) * uGrain;
+    if (uGrain > 0.0) c += (hash(gl_FragCoord.xy + uSeed) - 0.5) * uGrain * (uAlphaOut ? comp.a : 1.0);
   }
+  if (uAlphaOut) {
+    // Unpremultiply in float, before the 8-bit read-back.
+    outColor = comp.a > 1e-5 ? vec4(clamp(c / comp.a, 0.0, 1.0), comp.a) : vec4(0.0);
+    return;
+  }
+  // Opaque output (a transparent canvas lands on black here: premultiplied = over black).
   outColor = vec4(clamp(c, 0.0, 1.0), 1.0);
 }`;
 
@@ -358,6 +375,10 @@ export class Renderer {
   private blank: WebGLTexture;
   split = -1; // 0..1 of the width, -1 = off
   bypass = false;
+  /** Transparent canvas: the composite starts empty (alpha 0) instead of the background color. */
+  private transparent = false;
+  /** Output straight color + alpha (alpha exports, PNG stills, the preview over a checkerboard). */
+  private alphaOut = false;
 
   constructor(readonly canvas: HTMLCanvasElement | OffscreenCanvas) {
     const gl = canvas.getContext('webgl2', { antialias: false, premultipliedAlpha: false, preserveDrawingBuffer: true }) as WebGL2RenderingContext | null;
@@ -537,6 +558,15 @@ export class Renderer {
     if (this.canvas.width !== outW || this.canvas.height !== outH) this.resize(outW, outH);
     const hex = /^#?([0-9a-f]{6})$/i.exec(background)?.[1] ?? '000000';
     this.bg = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number];
+  }
+
+  /**
+   * Transparent canvas (project background 'transparent'). With `alphaOut` the
+   * output keeps the alpha channel; without it the picture lands on black.
+   */
+  setTransparent(transparent: boolean, alphaOut = transparent) {
+    this.transparent = transparent;
+    this.alphaOut = transparent && alphaOut;
   }
 
   /** Device px per canvas px. */
@@ -920,6 +950,7 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE0);
     gl.uniform1f(this.blendP.u.uOpacity, opacity);
     gl.uniform1i(this.blendP.u.uMode, BLEND_INDEX[mode] ?? 0);
+    gl.uniform1i(this.blendP.u.uOpaque, this.transparent ? 0 : 1);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     return out;
   }
@@ -960,7 +991,8 @@ export class Renderer {
     const T = this.targets;
 
     let comp = T.compA, next = T.compB;
-    this.clear(comp, this.bg[0], this.bg[1], this.bg[2], 1);
+    if (this.transparent) this.clear(comp, 0, 0, 0, 0);
+    else this.clear(comp, this.bg[0], this.bg[1], this.bg[2], 1);
     if (frame.bg) this.drawBackground(frame.bg, comp, splitPx);
 
     for (const item of frame.items) {
@@ -1001,6 +1033,7 @@ export class Renderer {
     gl.uniform1f(F.u.uSeed, Math.random() * 1000);
     gl.uniform1f(F.u.uSplit, splitPx);
     gl.uniform1i(F.u.uFlipY, toScreen ? 0 : 1);
+    gl.uniform1i(F.u.uAlphaOut, this.alphaOut ? 1 : 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 

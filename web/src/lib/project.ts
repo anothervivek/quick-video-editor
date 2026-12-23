@@ -198,7 +198,8 @@ export interface Canvas {
   fps: number;
   background: string;
   auto: boolean; // follow the first clip until the user picks a size
-  bgMode: 'color' | 'blur' | 'image';
+  /** 'transparent': nothing (alpha 0) where no layer covers the canvas; kept by alpha exports (ProRes 4444, WebM, PNG). */
+  bgMode: 'color' | 'blur' | 'image' | 'transparent';
   bgBlur: number; // 0..100
   bgImage: string | null; // media name
 }
@@ -211,6 +212,12 @@ export interface Project {
   markers: Marker[];
   /** Master fader, dB. */
   masterVolume?: number;
+  /**
+   * Clips whose media file is missing (moved, renamed or deleted). They are kept
+   * out of `clips` so nothing tries to play them, and saved with the project so
+   * "Relink media" (lib/versions/relink.ts) can bring them back.
+   */
+  offline?: Clip[];
 }
 
 export const DEFAULT_CANVAS: Canvas = { w: 1920, h: 1080, fps: 30, background: '#000000', auto: true, bgMode: 'color', bgBlur: 50, bgImage: null };
@@ -446,5 +453,6 @@ export function normalizeProject(raw: Partial<Project> | undefined): Project {
         audio: { ...DEFAULT_CLIP_AUDIO, ...c.audio, duck: { ...DEFAULT_DUCK, ...c.audio?.duck }, fx: c.audio?.fx ?? [] }, kf: c.kf ?? {}, anim: c.anim ?? {}, effects: c.effects ?? [],
       };
     });
-  return { ...(raw?.name ? { name: String(raw.name) } : {}), canvas, tracks, clips, markers: raw?.markers ?? [], masterVolume: raw?.masterVolume ?? 0 };
+  const offline = Array.isArray(raw?.offline) && raw!.offline.length ? { offline: raw!.offline } : {};
+  return { ...(raw?.name ? { name: String(raw.name) } : {}), canvas, tracks, clips, markers: raw?.markers ?? [], masterVolume: raw?.masterVolume ?? 0, ...offline };
 }

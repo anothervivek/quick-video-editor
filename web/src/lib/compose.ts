@@ -247,7 +247,7 @@ function premulOpacity(l: LayerDesc): LayerDesc {
 function background(t: number, st: ComposeState, r: Renderer, src: SourceProvider): FrameBackground | undefined {
   const p = st.project;
   const cv = p.canvas;
-  if (!cv.bgMode || cv.bgMode === 'color') return undefined;
+  if (!cv.bgMode || cv.bgMode === 'color' || cv.bgMode === 'transparent') return undefined;
   if (cv.bgMode === 'image') {
     if (!cv.bgImage) return undefined;
     const key = src.image(cv.bgImage, r);
