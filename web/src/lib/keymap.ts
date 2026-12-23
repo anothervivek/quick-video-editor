@@ -75,6 +75,11 @@ export const ACTIONS: ActionDef[] = [
   { id: 'compare', label: 'Before / after split view', group: 'View', keys: ['C'] },
   { id: 'bypass', label: 'Show the original (hold)', group: 'View', keys: ['\\'], hold: true },
   { id: 'grid', label: 'Grid on / off', group: 'View', keys: ['G'] },
+  { id: 'scopes', label: 'Video scopes on / off', group: 'View', keys: ['Mod+Alt+S'] },
+  { id: 'falseColor', label: 'False color exposure check', group: 'View', keys: ['Mod+Alt+F'] },
+  { id: 'autoColor', label: 'Auto color for the selected clips', group: 'Editing', keys: ['Mod+Alt+A'] },
+  { id: 'copyColor', label: 'Copy color', group: 'Editing', keys: ['Mod+Alt+C'] },
+  { id: 'pasteColor', label: 'Paste color', group: 'Editing', keys: ['Mod+Alt+V'] },
 
   { id: 'export', label: 'Export', group: 'File', keys: ['Mod+E'] },
   { id: 'saveFrame', label: 'Save the frame as PNG', group: 'File', keys: ['Mod+Shift+E'] },

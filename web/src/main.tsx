@@ -31,10 +31,11 @@ import * as transcript from './lib/transcript/transcript';
 import * as multicam from './lib/multicam/multicam';
 
 // Handle for automated checks (Electron snapshot runs) and the console.
+import * as color from './lib/color';
 (window as unknown as { __qveDebug: unknown }).__qveDebug = {
   editor, setProject, actions, engine, project, renderer: rendererMod, effects, transitions, exporter, timeline,
   appState, settings, keymap, exportQueue, proxy, compose, textStyles, stickers, animations,
-  library, layouts, templates, audioFx, audioActions, mcp, editing, transcript, multicam,
+  library, layouts, templates, audioFx, audioActions, color, mcp, editing, transcript, multicam,
 };
 
 createRoot(document.getElementById('root')!).render(<App />);

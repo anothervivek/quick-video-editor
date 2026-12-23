@@ -8,6 +8,7 @@ import { fmtTime } from '../Controls';
 import { Play, Pause, StepBack, StepFwd, Loop, Split, Eye, Volume, Mute, ChevDown } from '../Icons';
 import { QUALITY, ZOOMS, setOverlay, setQuality, setZoom, useView } from './viewState';
 import { saveFrame } from './snapshot';
+import { ExposureMenu, ScopesButton } from '../color/ScopesPanel';
 
 /** A button with a pop-up menu above it; closes on outside click or after a pick. */
 export function Dropdown({ label, title, className, children }: { label: ReactNode; title: string; className?: string; children: (close: () => void) => ReactNode }) {
@@ -55,6 +56,8 @@ export function Transport({ fullscreen, onFullscreen }: { fullscreen: boolean; o
         <RatioMenu />
         <ViewMenu />
         <span className="tl-sep" />
+        <ExposureMenu />
+        <ScopesButton />
         <button className={'icon-btn' + (grid || safe ? ' on' : '')} onClick={() => setOverlay('grid', !(grid || safe))} title="Grid and safe zones (G) · more in the View menu"><Grid3x3 size={15} strokeWidth={1.6} /></button>
         <button className="icon-btn" onClick={() => saveFrame()} disabled={empty} title="Save this frame as a PNG (⇧⌘S)"><Camera size={15} strokeWidth={1.6} /></button>
         <button className={'icon-btn' + (looping ? ' on' : '')} onClick={() => editor.set({ loop: !looping })} title="Loop (⇧L)"><Loop /></button>

@@ -81,6 +81,8 @@ Long tasks report progress (`notifications/progress`) when the client sends a pr
 
 **Sync and multicam**: `sync_by_audio`, `create_multicam`, `switch_angle`, `set_multicam_audio`, `list_multicams`
 
+**Color**: `auto_color`, `match_color`, `copy_color`, `reset_color`, `measure_color` (scope numbers for a clip or the preview), `show_scopes`. Wheels, curves and HSL are set with `set_clip_properties` (`adjust.wheels`, `adjust.curves`, `adjust.hsl`; partial values merge)
+
 **Projects and export**: `list_projects`, `save_project`, `open_project`, `new_project`, `export` (any preset such as `tiktok`, `reels`, `shorts`, `youtube`, or custom settings, MP3/WAV, a range, YouTube chapters; goes through the export queue), `get_export_status`, `cancel_export`
 
 Each tool call appears in the History panel as one named step ("Claude: Ripple trim"). Every tool carries MCP annotations (`readOnlyHint`, `destructiveHint`). Bad arguments come back as a clear error that lists the known fields; unknown clip ids suggest how to find the right ones.

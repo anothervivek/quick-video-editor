@@ -144,7 +144,7 @@ void main() {
     }
     if (uUseClipLut) c = texture(uClipLut, c * ((uClipLutSize - 1.0) / uClipLutSize) + 0.5 / uClipLutSize).rgb;
     c = texture(uLut, c * ((uLutSize - 1.0) / uLutSize) + 0.5 / uLutSize).rgb;
-  } else if (uUseClipLut) {
+  } else if (uUseClipLut && vSplitX >= uSplit) { // left of the split = the original
     c = texture(uClipLut, c * ((uClipLutSize - 1.0) / uClipLutSize) + 0.5 / uClipLutSize).rgb;
   }
   alpha *= maskAlpha(q);
@@ -265,7 +265,23 @@ uniform float uGrain;
 uniform float uSeed;
 uniform float uSplit;
 uniform bool uFlipY;
+uniform int uOverlay; // viewer only: 0 none, 1 false color, 2 zebra
+uniform float uZebra; // zebra threshold (luma 0..1)
 ${VIGNETTE_GLSL}
+// Exposure check colors by luma (Rec. 709 on the encoded values, like the waveform).
+vec3 falseColor(float y) {
+  vec3 g = vec3(y * 0.85 + 0.05);
+  if (y < 0.02) return vec3(0.45, 0.1, 0.65);   // crushed blacks
+  if (y < 0.10) return vec3(0.1, 0.35, 0.95);   // deep shadows
+  if (y < 0.38) return g * 0.8;
+  if (y < 0.48) return vec3(0.25, 0.8, 0.3);    // middle gray
+  if (y < 0.56) return g;
+  if (y < 0.70) return vec3(0.95, 0.6, 0.7);    // skin
+  if (y < 0.90) return g;
+  if (y < 0.97) return vec3(0.98, 0.88, 0.2);   // bright highlights
+  if (y < 0.995) return vec3(1.0, 0.55, 0.1);   // near clipping
+  return vec3(1.0, 0.1, 0.1);                   // clipped
+}
 float hash(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
   p3 += dot(p3, p3.yzx + 33.33);
@@ -278,7 +294,13 @@ void main() {
     if (uVig > 0.0) c *= vignetteAt(vec2(uv.x, 1.0 - uv.y), uVig, uVigSize);
     if (uGrain > 0.0) c += (hash(gl_FragCoord.xy + uSeed) - 0.5) * uGrain;
   }
-  outColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+  c = clamp(c, 0.0, 1.0);
+  if (uOverlay == 1) c = falseColor(dot(c, vec3(0.2126, 0.7152, 0.0722)));
+  else if (uOverlay == 2 && dot(c, vec3(0.2126, 0.7152, 0.0722)) >= uZebra) {
+    float s = mod(gl_FragCoord.x + gl_FragCoord.y, 12.0);
+    if (s < 5.0) c = mix(c, vec3(0.0), 0.55); else c = mix(c, vec3(1.0), 0.35);
+  }
+  outColor = vec4(c, 1.0);
 }`;
 
 export const BLEND_MODES: { value: BlendMode; label: string }[] = [
@@ -1025,7 +1047,78 @@ export class Renderer {
     gl.uniform1f(F.u.uSeed, Math.random() * 1000);
     gl.uniform1f(F.u.uSplit, splitPx);
     gl.uniform1i(F.u.uFlipY, toScreen ? 0 : 1);
+    gl.uniform1i(F.u.uOverlay, toScreen ? Renderer.overlay.mode : 0);
+    gl.uniform1f(F.u.uZebra, Renderer.overlay.zebra);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    this.lastComp = comp;
+    this.lastSplit = splitPx;
+    if (toScreen) Renderer.afterScreenDraw?.(this);
+  }
+
+  // ------------------------------------------------------------ scopes (viewer only)
+
+  /** Exposure overlay drawn on the player only (never in exports): 0 none, 1 false color, 2 zebra. */
+  static overlay = { mode: 0, zebra: 0.95 };
+  /** Called after each preview frame reaches the screen (the scopes module hooks in here). */
+  static afterScreenDraw: ((r: Renderer) => void) | null = null;
+  private lastComp: Target | null = null;
+  private lastSplit = -1;
+  private scopeRead: { pbo: WebGLBuffer; sync: WebGLSync | null; w: number; h: number } | null = null;
+
+  /**
+   * Start an asynchronous read-back of the last composed frame at w x h (the
+   * finished picture without the exposure overlay), so scopes never stall
+   * playback. Returns false while one is still in flight.
+   */
+  requestScope(w: number, h: number): boolean {
+    const gl = this.gl;
+    if (!this.lastComp) return false;
+    if (this.scopeRead?.sync) return false;
+    w = Math.max(2, Math.round(w)); h = Math.max(2, Math.round(h));
+    const t = this.acquire(w, h);
+    this.bindTarget(t);
+    gl.disable(gl.BLEND);
+    const F = this.finalP;
+    gl.useProgram(F.p);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.lastComp.tex);
+    gl.uniform1i(F.u.uComp, 0);
+    gl.uniform1f(F.u.uVig, this.finish.vignette);
+    gl.uniform1f(F.u.uVigSize, this.finish.vignetteSize);
+    gl.uniform1f(F.u.uGrain, 0);
+    gl.uniform1f(F.u.uSeed, 0);
+    gl.uniform1f(F.u.uSplit, this.lastSplit < 0 ? -1 : this.lastSplit * (w / this.canvas.width));
+    gl.uniform1i(F.u.uFlipY, 1);
+    gl.uniform1i(F.u.uOverlay, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (!this.scopeRead) this.scopeRead = { pbo: gl.createBuffer()!, sync: null, w, h };
+    const sr = this.scopeRead;
+    sr.w = w; sr.h = h;
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, sr.pbo);
+    gl.bufferData(gl.PIXEL_PACK_BUFFER, w * h * 4, gl.STREAM_READ);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    sr.sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    this.release(t);
+    return true;
+  }
+
+  /** The read-back started by requestScope once the GPU has it (RGBA, top row first), else null. */
+  pollScope(): { data: Uint8Array; w: number; h: number } | null {
+    const gl = this.gl;
+    const sr = this.scopeRead;
+    if (!sr?.sync) return null;
+    const st = gl.clientWaitSync(sr.sync, 0, 0);
+    if (st !== gl.ALREADY_SIGNALED && st !== gl.CONDITION_SATISFIED) return null;
+    gl.deleteSync(sr.sync);
+    sr.sync = null;
+    const data = new Uint8Array(sr.w * sr.h * 4);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, sr.pbo);
+    gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, data);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    return { data, w: sr.w, h: sr.h };
   }
 
   /** Background + every item of a frame onto compA/compB; returns the one holding the result. */
