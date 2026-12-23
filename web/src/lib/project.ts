@@ -60,6 +60,16 @@ export interface ClipAdjust {
   lut: { id: string | null; intensity: number };
 }
 export interface ClipAudio { denoise: boolean; normalize: boolean; voice: string }
+/** Smooth slow motion for clips slowed below 1x: generated in-between frames (server/smooth.js). */
+export type SmoothMode = 'off' | 'blend' | 'flow';
+/**
+ * AI object cutout (lib/ai/cutout.ts): points clicked on the object, in source
+ * coordinates (0..1 of the whole, uncropped and unflipped frame) at clip-local
+ * time t. `track` (filled by the follow pass) moves the points with the object:
+ * samples at local time t with one [x, y] per point (NaN = lost).
+ */
+export interface CutoutPoint { x: number; y: number; t: number; add: boolean }
+export interface ObjectCutout { on: boolean; points: CutoutPoint[]; track?: { t: number; p: number[] }[]; trackKey?: string }
 
 export const DEFAULT_MASK: Mask = { shape: 'none', cx: 0.5, cy: 0.5, w: 0.5, h: 0.5, rot: 0, feather: 0, round: 0, invert: false };
 export const DEFAULT_CHROMA: Chroma = { on: false, color: '#00ff00', strength: 40, shadow: 20 };
@@ -111,6 +121,7 @@ export interface Clip {
   reverse: boolean;
   preservePitch: boolean;
   freeze: boolean; // still of the source frame at `in`
+  smooth?: SmoothMode; // in-between frames when slowed down
 
   // Motion
   kf: Record<string, Keyframe[]>; // keyframes by property path
@@ -123,6 +134,7 @@ export interface Clip {
   mask: Mask;
   chroma: Chroma;
   removeBg: boolean;
+  cutout?: ObjectCutout;
   adjust: ClipAdjust;
   effects: EffectRef[];
 

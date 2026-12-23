@@ -13,6 +13,7 @@ import { FFMPEG, track } from './bin.js';
 import { probe, mediaPath, inputColor } from './media.js';
 import { stabilizedPath } from './stabilize.js';
 import { reversedPath } from './reverse.js';
+import { smoothedPath } from './smooth.js';
 
 const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
 const f6 = (v) => num(v).toFixed(6);
@@ -24,7 +25,7 @@ export async function streamFrames(req, res) {
   const fps = num(q.fps, 30);
   const w = Math.round(num(q.w));
   const h = Math.round(num(q.h));
-  const from = Math.max(0, num(q.from));
+  let from = Math.max(0, num(q.from));
   const dur = num(q.dur);
   if (!(fps > 0 && fps <= 240)) throw fail(400, 'fps must be between 0 and 240');
   if (!(w >= 1 && h >= 1 && w <= 8192 && h <= 8192)) throw fail(400, 'w and h must be between 1 and 8192');
@@ -32,7 +33,14 @@ export async function streamFrames(req, res) {
 
   let file = mediaPath(name);
   const reverse = q.reverse === '1' || q.reverse === 'true';
-  if (reverse) {
+  if (q.smooth) {
+    // Smooth slow motion copy (smooth.js): `smooth` = mode:mult:from:to; its time 0 is source time `offset`.
+    const [mode, mult, sFrom, sTo] = String(q.smooth).split(':');
+    const got = await smoothedPath(name, { mode, mult, from: sFrom, to: sTo, stab: q.stab });
+    if (!got) throw fail(409, `${name} has no smooth slow motion copy yet`);
+    file = got.file;
+    from = Math.max(0, from - got.offset);
+  } else if (reverse) {
     file = await reversedPath(name);
     if (!file) throw fail(409, `${name} has no reversed copy yet`);
   } else if (q.stab && q.stab !== 'off') {

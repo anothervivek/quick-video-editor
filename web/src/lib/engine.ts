@@ -13,6 +13,7 @@ import type { Renderer } from './renderer';
 import { stabUrl } from './stabilize';
 import { revUrl } from './reverse';
 import { fxUrl } from './audiofx';
+import { smoothSource } from './ai/smooth';
 import { applyKeyframes, sourceTimeAt, speedAt } from './anim';
 import { SourceProvider, composeFrame } from './compose';
 
@@ -38,6 +39,7 @@ interface Slot {
   clip: string;
   src: string; // what the element plays: the media file, its stabilized or reversed copy
   reversed: boolean; // element plays the reversed copy (its time = duration - source time)
+  offset: number; // source time of the element's time 0 (smooth slow motion copies cover part of the source)
   el: HTMLMediaElement;
   gain: GainNode | null;
   /** Processed sound (noise reduction / voice effect) played instead of the element's own. */
@@ -200,12 +202,14 @@ function disposeEl(el: HTMLMediaElement) {
 
 function slotFor(c: Clip): Slot | null {
   // Reversed clips play their reversed copy; stabilized clips their steadied copy once rendered.
+  // Smooth slow motion plays its copy with in-between frames once rendered.
   const rev = c.reverse ? revUrl(c) : null;
-  const steady = !rev && c.kind === 'video' ? stabUrl(c) : null;
-  const src = rev ?? steady ?? 'media:' + c.media;
+  const smooth = !rev && c.kind === 'video' ? smoothSource(c) : null;
+  const steady = !rev && !smooth && c.kind === 'video' ? stabUrl(c) : null;
+  const src = rev ?? smooth?.url ?? steady ?? 'media:' + c.media;
   const existing = slots.get(c.id);
   if (existing && existing.src === src) return existing;
-  const url = rev ?? steady ?? mediaUrl(c.media!);
+  const url = rev ?? smooth?.url ?? steady ?? mediaUrl(c.media!);
   if (!url) return existing ?? null;
   if (existing) dispose(existing);
   const el = document.createElement(c.kind === 'video' ? 'video' : 'audio');
@@ -216,7 +220,7 @@ function slotFor(c: Clip): Slot | null {
   el.addEventListener('seeked', () => { dirty = true; });
   el.addEventListener('loadeddata', () => { dirty = true; });
   host.appendChild(el);
-  const slot: Slot = { clip: c.id, src, reversed: !!rev, el, gain: null, snd: null };
+  const slot: Slot = { clip: c.id, src, reversed: !!rev, offset: smooth?.offset ?? 0, el, gain: null, snd: null };
   connect(slot);
   slots.set(c.id, slot);
   return slot;
@@ -296,7 +300,7 @@ function sync(t: number) {
     const el = sl.el;
     const mediaDur = s.media.find((m) => m.name === c.media)?.duration || el.duration || 0;
     const toEl = (src: number) => {
-      const v = sl.reversed ? mediaDur - src : src;
+      const v = sl.reversed ? mediaDur - src : src - sl.offset;
       return Math.max(0, mediaDur ? Math.min(mediaDur - 0.5 / fps, v) : v);
     };
     // Reversed but the reversed copy isn't ready: step through the original frame by frame.
@@ -318,7 +322,8 @@ function sync(t: number) {
         }
       } else {
         if (!m.paused) m.pause();
-        if (!m.seeking && Math.abs(m.currentTime - target) > 0.5 / fps) m.currentTime = target;
+        // Half an output frame in the element's time (finer for slowed clips, so smooth slow motion steps frame by frame).
+        if (!m.seeking && Math.abs(m.currentTime - target) > (0.5 / fps) * Math.min(1, rate)) m.currentTime = target;
       }
     };
     const park = (m: HTMLMediaElement) => {

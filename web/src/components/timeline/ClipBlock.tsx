@@ -8,6 +8,7 @@ import { keyframeTimes, sourceTimeAt } from '../../lib/anim';
 import { loadSticker, stickerById, stickerCanvas } from '../../lib/stickers';
 import { effectName } from '../../lib/timeline-actions';
 import { stabOf } from '../../lib/stabilize';
+import { SmoothBadge } from '../inspector/SmoothSlowMo';
 import { fmtTime } from '../Controls';
 import { Stabilize } from '../Icons';
 import './Timeline.css';
@@ -77,7 +78,7 @@ export const ClipBlock = memo(function ClipBlock({ clip, pps, selected, focus, i
         {clip.kind === 'effect' && <Sparkles size={11} strokeWidth={2} />}
         {label}
       </span>
-      {!narrow && (speedBadge || clip.reverse || clip.freeze || st) && (
+      {!narrow && (speedBadge || clip.reverse || clip.freeze || st || (clip.smooth && clip.smooth !== 'off')) && (
         <span className="tlx-badges">
           {clip.freeze && <span className="tlx-badge" title="Freeze frame"><Snowflake size={10} strokeWidth={2.2} /></span>}
           {speedBadge === 'curve' && <span className="tlx-badge" title="Speed curve"><Activity size={10} strokeWidth={2.2} /></span>}
@@ -88,6 +89,7 @@ export const ClipBlock = memo(function ClipBlock({ clip, pps, selected, focus, i
               {rev?.state === 'running' && <span className="num">{Math.round(rev.progress * 100)}%</span>}
             </span>
           )}
+          <SmoothBadge clip={clip} />
           {st && (
             <span className={'tlx-badge' + (st.state === 'error' ? ' bad' : '')} title={st.state === 'done' ? 'Stabilized' : st.state === 'error' ? 'Stabilization failed' : 'Stabilizing…'}>
               <Stabilize width={10} height={10} />

@@ -14,7 +14,8 @@ import { sourceTimeAt } from './anim';
 import { SourceProvider, composeFrame } from './compose';
 import { Renderer } from './renderer';
 import { loadSticker } from './stickers';
-import { exportSegmenter } from './matte';
+import { exportSegmenter, needsMatte } from './matte';
+import { smoothSource } from './ai/smooth';
 
 export type VideoFormat = 'h264' | 'hevc' | 'prores' | 'gif';
 export type AudioFormat = 'mp3' | 'wav';
@@ -140,7 +141,9 @@ function streamFor(c: Clip, item: MediaItem, outW: number, outH: number, pads: {
   const toStream = (src: number) => (reversed ? mediaDur - src : src);
   const a = toStream(sourceTimeAt(c, -pads.before));
   const b = toStream(sourceTimeAt(c, clipDur(c) + pads.after));
-  const fps = Math.min(120, Math.max(1, Math.round(item.fps || 30)));
+  // Smooth slow motion: read the copy with in-between frames, at its frame rate.
+  const smooth = !reversed && c.kind === 'video' ? smoothSource(c) : null;
+  const fps = smooth ? Math.min(240, smooth.fps) : Math.min(120, Math.max(1, Math.round(item.fps || 30)));
   const from = Math.max(0, Math.min(a, b) - 1 / fps);
   const to = Math.min(mediaDur || Infinity, Math.max(a, b) + 2 / fps);
   // Decode at the size the layer can reach on the output (with headroom for zoom), never above the source.
@@ -150,6 +153,7 @@ function streamFor(c: Clip, item: MediaItem, outW: number, outH: number, pads: {
   const w = even(sw * k), h = even(sh * k);
   const q: Record<string, string | number> = { media: c.media!, from: from.toFixed(4), dur: Math.max(1 / fps, to - from).toFixed(4), fps, w, h };
   if (reversed) q.reverse = 1;
+  else if (smooth) { q.smooth = smooth.frames; if (smooth.stab) q.stab = smooth.stab; }
   else if (c.kind === 'video' && c.stabilize !== 'off') q.stab = c.stabilize;
   return { stream: new FrameStream(api.framesUrl(q), from, fps, w, h), reversed, mediaDur };
 }
@@ -224,6 +228,16 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
         img.src = url;
         await img.decode();
         r.upload('img:' + name, img, img.naturalWidth, img.naturalHeight);
+        // Photos with an AI matte: segment once.
+        for (const c of p.clips) {
+          if (c.kind !== 'image' || c.media !== name || !needsMatte(c) || !exportSegmenter) continue;
+          const cv = new OffscreenCanvas(img.naturalWidth, img.naturalHeight);
+          const ctx = cv.getContext('2d')!;
+          ctx.drawImage(img, 0, 0);
+          const px = new Uint8Array(ctx.getImageData(0, 0, cv.width, cv.height).data.buffer);
+          const m = await exportSegmenter(px, cv.width, cv.height, c, 0);
+          if (m) r.uploadRaw('matte:' + c.id, m.mask, m.w, m.h);
+        }
       }
       for (const c of p.clips) if (c.kind === 'sticker' && c.sticker) {
         const cv = await loadSticker(c.sticker);
@@ -273,8 +287,8 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
           const streamT = src.reversed ? src.mediaDur - orig : orig;
           if (await src.stream.at(streamT)) {
             r.uploadRaw(c.id, src.stream.frame, src.stream.w, src.stream.h);
-            if (c.removeBg && exportSegmenter) {
-              const m = await exportSegmenter(src.stream.frame, src.stream.w, src.stream.h);
+            if (needsMatte(c) && exportSegmenter) {
+              const m = await exportSegmenter(src.stream.frame, src.stream.w, src.stream.h, c, t - c.start);
               if (m) r.uploadRaw('matte:' + c.id, m.mask, m.w, m.h);
             }
           }

@@ -1,0 +1,16 @@
+/* ---------- AI vision sections (auto reframe, motion tracking, object cutout) ---------- */
+.vision-title { display: inline-flex; align-items: center; gap: 6px; }
+.vision-aspects { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+.vision-aspects button {
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 5px; height: 48px; padding: 6px 0;
+  border: 1px solid var(--line-2); border-radius: 8px; color: var(--muted); font-size: 11px;
+}
+.vision-aspects button .ratio-box { border: 1.5px solid currentColor; border-radius: 2px; display: block; }
+.vision-aspects button:hover:not(:disabled) { border-color: #4a4a52; color: var(--text); }
+.vision-aspects button.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.vision-go { align-self: flex-start; gap: 6px; }
+.vision-row { gap: 8px; align-items: center; flex-wrap: wrap; }
+.vision-row .btn { gap: 6px; }
+.stab-status .spin { vertical-align: -2px; margin-right: 4px; }
+.spin { animation: vision-spin 0.9s linear infinite; }
+@keyframes vision-spin { to { transform: rotate(360deg); } }

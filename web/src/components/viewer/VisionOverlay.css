@@ -1,0 +1,28 @@
+/* ---------- AI vision tools on the player (object cutout picking, tracking box) ---------- */
+.vision-layer { position: absolute; inset: 0; z-index: 4; touch-action: none; }
+.vision-layer.pick { cursor: crosshair; }
+.vision-layer.pick.removing { cursor: cell; }
+.vision-layer.box { cursor: crosshair; }
+.vision-tint { position: absolute; transform-origin: center; pointer-events: none; }
+.vision-dot {
+  position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%;
+  display: grid; place-items: center; font: 700 13px/1 var(--mono); font-style: normal; pointer-events: none;
+  background: var(--accent); color: var(--accent-ink); box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.5);
+}
+.vision-dot.minus { background: #ff5d6c; color: #2b0007; }
+.vision-box {
+  position: absolute; border: 1.5px solid var(--accent); border-radius: 3px; pointer-events: none;
+  background: rgba(32, 208, 218, 0.1); box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.35);
+  display: grid; place-items: center; color: var(--accent);
+}
+.vision-box.running { animation: vision-pulse 1.2s ease-in-out infinite; }
+@keyframes vision-pulse { 50% { border-color: rgba(32, 208, 218, 0.35); } }
+.vision-bar { white-space: nowrap; }
+.vision-bar .crop-ratios button { display: inline-flex; align-items: center; gap: 4px; }
+.vision-hint { display: inline-flex; align-items: center; gap: 6px; padding: 0 6px; font-size: 11.5px; color: var(--muted); }
+.vision-progress { width: 120px; height: 4px; border-radius: 2px; background: var(--panel-3); overflow: hidden; }
+.vision-progress > div { height: 100%; }
+.vision-check { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--muted); padding: 0 4px; cursor: pointer; }
+.vision-check input { accent-color: var(--accent); }
+.spin { animation: vision-spin 0.9s linear infinite; }
+@keyframes vision-spin { to { transform: rotate(360deg); } }

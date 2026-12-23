@@ -7,6 +7,7 @@ import { projectDuration } from '../lib/project';
 import { ExportRun, OutputOptions, outputSize, runExport } from '../lib/exporter';
 import { pendingStab } from '../lib/stabilize';
 import { pendingReverse } from '../lib/reverse';
+import { pendingSmooth, useSmoothMap } from '../lib/ai/smooth';
 import { Segmented, fmtTime } from './Controls';
 import { Close } from './Icons';
 
@@ -27,7 +28,8 @@ export function ExportModal() {
   const media = useEditor((s) => s.media);
   const stab = useEditor((s) => s.stab);
   const rev = useEditor((s) => s.rev);
-  const waiting = [...pendingStab(project.clips, stab), ...pendingReverse(project.clips, rev)];
+  useSmoothMap();
+  const waiting = [...pendingStab(project.clips, stab), ...pendingReverse(project.clips, rev), ...pendingSmooth(project.clips)];
   const stabPct = waiting.length ? Math.round((waiting.reduce((a, c) => a + (stab[`${c.media}|${c.stabilize}`]?.progress ?? 0), 0) / waiting.length) * 100) : 100;
   const duration = projectDuration(project);
   const hasEdit = duration > 0;
