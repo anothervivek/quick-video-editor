@@ -61,7 +61,7 @@ export function TransitionsPanel() {
               name={t.name}
               on={used === t.id}
               title={target ? `Put ${t.name} on the cut at ${fmtTime(target.t)}` : t.name}
-              still={(out) => drawTransition(t.id, 0.35, out)}
+              still={(out) => drawTransition(t.id, t.thumbP ?? 0.35, out)}
               frame={(time, out) => drawTransition(t.id, transitionProgress(time), out)}
               onClick={() => { applyTransition(t.id); setAllId(t.id); }}
               onDragStart={(e) => { dnd.item = { type: 'transition', id: t.id }; e.dataTransfer.effectAllowed = 'copy'; e.dataTransfer.setData('text/plain', t.name); }}
