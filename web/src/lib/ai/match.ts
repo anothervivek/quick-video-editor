@@ -88,6 +88,17 @@ export function matchNCC(g: Gray, t: Gray, cx: number, cy: number, r: number): M
   return { x: sx, y: sy, score: best };
 }
 
+/** The image with `p` px of repeated edge on every side. */
+export function padGray(g: Gray, p: number): Gray {
+  const W = g.w + 2 * p, H = g.h + 2 * p;
+  const d = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) {
+    const sy = Math.max(0, Math.min(g.h - 1, y - p)) * g.w;
+    for (let x = 0; x < W; x++) d[y * W + x] = g.d[sy + Math.max(0, Math.min(g.w - 1, x - p))];
+  }
+  return { w: W, h: H, d };
+}
+
 /** Patch statistics for "is there texture to track here?" (std of luma). */
 export function contrast(t: Gray): number {
   let m = 0;
@@ -146,12 +157,16 @@ export class BoxTracker {
   /** Track into the next frame (full analysis-size gray image). */
   step(g: Gray): TrackStep {
     const px = this.x + this.vx, py = this.y + this.vy;
-    // Coarse search around the prediction (wider while lost).
-    const small = resample(g.d, g.w, g.h, this.k);
-    const kx = small.w / g.w;
+    // Coarse search around the prediction; once lost, over the whole frame. The frame is padded
+    // (edges repeated) so an object partly out of the picture can still be matched.
+    const small0 = resample(g.d, g.w, g.h, this.k);
+    const kx = small0.w / g.w;
     const ct = this.c;
-    const r = Math.max(6, (Math.hypot(this.vx, this.vy) * kx) * 1.5 + ct.w * 0.6) * (this.lostFor ? 2 : 1);
-    const m0 = matchNCC(small, ct, px * kx, py * kx, Math.min(r, Math.max(small.w, small.h)));
+    const pad = Math.ceil(Math.max(ct.w, ct.h) / 2) + 2;
+    const small = padGray(small0, pad);
+    const r = this.lostFor > 2 ? Math.max(small.w, small.h) : Math.max(6, (Math.hypot(this.vx, this.vy) * kx) * 1.5 + ct.w * 0.6) * (this.lostFor ? 2 : 1);
+    const m1 = matchNCC(small, ct, px * kx + pad, py * kx + pad, r);
+    const m0 = { ...m1, x: m1.x - pad, y: m1.y - pad };
     let cx = m0.x / kx, cy = m0.y / kx;
     // Fine search at a few scales around the coarse hit.
     let best: Match & { s: number } = { x: cx, y: cy, score: -1, s: this.s };
@@ -167,7 +182,7 @@ export class BoxTracker {
       const m = matchNCC(area, blended, (nw - 1) / 2, (nh - 1) / 2, rad);
       if (m.score > best.score) best = { x: cx + (m.x - (nw - 1) / 2) * st, y: cy + (m.y - (nh - 1) / 2) * st, score: m.score, s };
     }
-    const ok = best.score > 0.5 && m0.score > 0.35;
+    const ok = best.score > (this.lostFor > 2 ? 0.65 : 0.5) && m0.score > (this.lostFor > 2 ? 0.55 : 0.35);
     if (ok) {
       const nvx = best.x - this.x, nvy = best.y - this.y;
       this.vx = this.vx * 0.5 + nvx * 0.5; this.vy = this.vy * 0.5 + nvy * 0.5;

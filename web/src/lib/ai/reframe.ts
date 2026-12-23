@@ -184,15 +184,18 @@ async function reframeClip(c: Clip, canvas: { w: number; h: number }, opts: Refr
     const stab = c.stabilize !== 'off' && stabUrl(c) ? c.stabilize : null;
     const a = Math.min(c.in, c.out), b = Math.max(c.in, c.out);
     const srcFps = Math.min(60, item.fps || 30);
-    const rate = c.freeze ? 1 : Math.min(srcFps, DETECT_FPS * Math.max(1, Math.min(4, c.speed || 1)));
-    const total = Math.max(1, Math.ceil((b - a) * rate));
+    // Every `step`-th source frame (reading at the source rate keeps each frame's time exact).
+    const fps = Math.round(srcFps);
+    const step = c.freeze ? 1 : Math.max(1, Math.round(fps / (DETECT_FPS * Math.max(1, Math.min(4, c.speed || 1)))));
+    const total = Math.max(1, Math.ceil(((b - a) * fps) / step));
     abort = new AbortController();
-    await readFrames({ media: c.media, from: a, dur: c.freeze ? 1 / srcFps : b - a, fps: rate, w, h, stab }, async (i, rgba) => {
+    await readFrames({ media: c.media, from: a, dur: c.freeze ? 1 / fps : b - a, fps, w, h, stab }, async (i, rgba) => {
       if (cancelFlag) throw new Error('canceled');
-      const src = a + i / rate;
+      if (i % step) return;
+      const src = a + i / fps;
       await handle(c.freeze ? 0 : localTimeOf(c, src), rgba);
-      report(Math.min(1, (i + 1) / total));
-      if (i % 3 === 0) await new Promise((r) => setTimeout(r, 0));
+      report(Math.min(1, (i / step + 1) / total));
+      if ((i / step) % 3 === 0) await new Promise((r) => setTimeout(r, 0));
     }, abort.signal);
   }
   aims.sort((p, q) => p.t - q.t);

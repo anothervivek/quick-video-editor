@@ -300,21 +300,24 @@ async function analyze(clipId: string): Promise<boolean> {
 
     // 3. Segment sample frames with the clicks moved along the track.
     const cut: ObjectCutout = { ...c.cutout!, track };
-    const sfps = Math.min(fps, SAMPLE_FPS);
+    // Read every source frame and segment every `step`-th: the server's fps filter would pick
+    // frames up to half a sample late at a low rate, and the masks must match their moment exactly.
+    const step = Math.max(1, Math.round(fps / SAMPLE_FPS));
     const times: number[] = [];
     const masks: (Uint8Array | null)[] = [];
     let mw = 1, mh = 1;
-    const count = Math.max(1, Math.round((span.to - span.from) * sfps));
+    const count = Math.max(1, Math.ceil(((span.to - span.from) * fps) / step));
     setJob(clipId, { phase: 'segment', progress: 0 });
-    await readFrames({ media: c.media!, from: span.from, dur: span.to - span.from, fps: sfps, w: seg0.w, h: seg0.h, stab }, async (i, rgba) => {
+    await readFrames({ media: c.media!, from: span.from, dur: span.to - span.from, fps, w: seg0.w, h: seg0.h, stab }, async (i, rgba) => {
       if (stale()) throw new Error('stale');
-      const t = span.from + i / sfps;
+      if (i % step) return;
+      const t = span.from + i / fps;
       input.put(rgba, seg0.w, seg0.h);
       const m = segmentInput(s, pointsAt(cut, t), `sample:${key}:${i}`);
       times.push(t);
       masks.push(m?.data ?? null);
       if (m) { mw = m.w; mh = m.h; }
-      setJob(clipId, { phase: 'segment', progress: Math.min(1, (i + 1) / count) });
+      setJob(clipId, { phase: 'segment', progress: Math.min(1, times.length / count) });
       await sleep(0); // let the UI breathe between the (slow) model runs
     });
     if (stale()) return false;
