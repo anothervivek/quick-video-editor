@@ -1,10 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, FilePlus2, FolderOpen, Save, SaveAll, Trash2 } from 'lucide-react';
+import { ChevronDown, FilePlus2, FolderOpen, House, Save, SaveAll, Settings, Trash2 } from 'lucide-react';
 import { editor, redo, setProject, toast, undo, useEditor } from '../../lib/editor';
 import { projectDuration } from '../../lib/project';
 import { fmtTime } from '../Controls';
 import { Undo, Redo, Export, Keyboard, Close } from '../Icons';
 import { ProjectEntry, deleteProject, listProjects, newProject, openProject, saveProjectAs, useFiles } from './projectFiles';
+import { registerActions, shortcutLabel } from '../../lib/keymap';
+import { openSettings } from '../../lib/appState';
+import { openHome } from '../home/HomeScreen';
+import { ExportQueue, ProxyChip } from './ExportQueue';
 import './TopBar.css';
 
 type Dialog = null | { kind: 'save' } | { kind: 'open' } | { kind: 'new' };
@@ -30,20 +34,16 @@ export function TopBar() {
       open: () => setDialog({ kind: 'open' }),
       save,
       saveAs: () => setDialog({ kind: 'save' }),
+      home: openHome,
     };
   });
 
-  // ⌘S save, ⇧⌘S save as, ⌘O open.
-  useEffect(() => {
-    const down = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
-      const k = e.key.toLowerCase();
-      if (k === 's') { e.preventDefault(); e.stopImmediatePropagation(); if (e.shiftKey) setDialog({ kind: 'save' }); else save(); }
-      else if (k === 'o' && !e.shiftKey) { e.preventDefault(); e.stopImmediatePropagation(); setDialog({ kind: 'open' }); }
-    };
-    window.addEventListener('keydown', down, true);
-    return () => window.removeEventListener('keydown', down, true);
-  });
+  // ⌘S save, ⇧⌘S save as, ⌘O open (bindings in lib/keymap.ts).
+  useEffect(() => registerActions({
+    save: () => { save(); },
+    saveAs: () => setDialog({ kind: 'save' }),
+    open: () => setDialog({ kind: 'open' }),
+  }));
 
   return (
     <header className="topbar">
@@ -56,11 +56,15 @@ export function TopBar() {
         )}
       </div>
       <div className="row">
-        <button className="icon-btn" onClick={() => editor.set({ helpOpen: true })} title="Keyboard shortcuts (?)"><Keyboard /></button>
+        <ProxyChip />
+        <ExportQueue />
+        <button className="icon-btn" onClick={openHome} title="Home: recent projects"><House size={16} strokeWidth={1.8} /></button>
+        <button className="icon-btn" onClick={() => editor.set({ helpOpen: true })} title={`Keyboard shortcuts (${shortcutLabel('help')})`}><Keyboard /></button>
+        <button className="icon-btn" onClick={() => openSettings()} title={`Settings (${shortcutLabel('settings')})`}><Settings size={16} strokeWidth={1.8} /></button>
         <span className="tl-sep" />
-        <button className="icon-btn" onClick={undo} disabled={!canUndo} title="Undo (⌘Z)"><Undo /></button>
-        <button className="icon-btn" onClick={redo} disabled={!canRedo} title="Redo (⇧⌘Z)"><Redo /></button>
-        <button className="btn primary" onClick={() => editor.set({ exportOpen: true })} disabled={!project.clips.length} title="Export (⌘E)"><Export width={14} height={14} /> Export</button>
+        <button className="icon-btn" onClick={undo} disabled={!canUndo} title={`Undo (${shortcutLabel('undo')})`}><Undo /></button>
+        <button className="icon-btn" onClick={redo} disabled={!canRedo} title={`Redo (${shortcutLabel('redo')})`}><Redo /></button>
+        <button className="btn primary" data-tour="export" onClick={() => editor.set({ exportOpen: true })} disabled={!project.clips.length} title={`Export (${shortcutLabel('export')})`}><Export width={14} height={14} /> Export</button>
       </div>
       {dialog?.kind === 'save' && <SaveDialog initial={project.name ?? ''} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'open' && <OpenDialog onClose={() => setDialog(null)} unsaved={project.clips.length > 0 && (!savedName || dirty)} />}
@@ -125,11 +129,14 @@ function FileMenu({ onNew, onOpen, onSave, onSaveAs }: { onNew: () => void; onOp
       <button className={'icon-btn sm' + (open ? ' on' : '')} onClick={() => setOpen(!open)} title="Project: new, open, save"><ChevronDown size={14} /></button>
       {open && (
         <div className="menu down">
+          {item(<House size={14} />, 'Home', '', openHome)}
           {item(<FilePlus2 size={14} />, 'New project', '', onNew)}
           {item(<FolderOpen size={14} />, 'Open…', '⌘O', onOpen)}
           <div className="menu-sep" />
           {item(<Save size={14} />, 'Save project', '⌘S', onSave)}
           {item(<SaveAll size={14} />, 'Save as…', '⇧⌘S', onSaveAs)}
+          <div className="menu-sep" />
+          {item(<Settings size={14} />, 'Settings…', '⌘,', () => openSettings())}
           <div className="menu-hint">Your edit is also saved automatically while you work.</div>
         </div>
       )}

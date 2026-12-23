@@ -1,0 +1,30 @@
+.xq { position: relative; }
+.xq-btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 99px;
+  border: 1px solid var(--line-2); background: var(--panel-2); color: var(--muted); font-size: 11.5px; white-space: nowrap;
+}
+.xq-btn:hover, .xq-btn.on { color: var(--text); background: var(--panel-3); }
+.xq-btn.busy { color: var(--text); border-color: color-mix(in srgb, var(--accent) 50%, var(--line-2)); }
+.xq-btn.fresh { border-color: color-mix(in srgb, var(--accent) 60%, var(--line-2)); color: var(--text); }
+.xq-btn.proxy { color: var(--muted); }
+.xq-btn.proxy svg { color: #ffd60a; }
+.xq-badge { padding: 0 5px; border-radius: 99px; background: var(--panel-3); color: var(--muted); font-size: 10px; }
+.xq-ring-bg { stroke: var(--line-2); }
+.xq-ring-fg { stroke: var(--accent); transition: stroke-dashoffset 0.3s; }
+.xq-ok { color: #32d74b; }
+.xq-bad { color: #ff7b72; }
+.menu.xq-pop { top: calc(100% + 8px); bottom: auto; right: 0; width: 360px; padding: 8px; }
+.xq-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 8px; }
+.xq-head b { display: inline-flex; align-items: center; gap: 6px; }
+.xq-list { display: flex; flex-direction: column; gap: 4px; max-height: 360px; overflow-y: auto; }
+.xq-item { display: flex; flex-direction: column; gap: 5px; padding: 8px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); }
+.xq-item.canceled { opacity: 0.6; }
+.xq-row { display: flex; align-items: center; gap: 8px; }
+.xq-icon { width: 20px; display: grid; place-items: center; color: var(--muted); flex: none; }
+.xq-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.xq-meta b { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.xq-meta span { color: var(--dim); font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.xq-actions { display: flex; gap: 2px; flex: none; }
+.xq-label { color: var(--dim); font-size: 10.5px; font-family: var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.xq-label.xq-bad { white-space: normal; font-family: inherit; }
+.xq-link:hover { color: var(--accent); }

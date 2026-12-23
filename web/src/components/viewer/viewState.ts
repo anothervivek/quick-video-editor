@@ -4,6 +4,7 @@
 import { createStore, useStore } from '../../lib/store';
 import type { Box, Crop } from '../../lib/project';
 import * as engine from '../../lib/engine';
+import { setProxyQuality } from '../../lib/proxy';
 
 export type Zoom = 'fit' | 0.5 | 1 | 2;
 export type Quality = 'full' | 'half' | 'quarter';
@@ -53,8 +54,10 @@ export function setQuality(q: Quality) {
   view.set({ quality: q });
   localStorage.setItem('qve.viewer.quality', q);
   engine.setPreviewMax(QUALITY.find((x) => x.value === q)!.px);
+  setProxyQuality(q);
 }
 engine.setPreviewMax(QUALITY.find((x) => x.value === view.get().quality)!.px);
+setProxyQuality(view.get().quality);
 
 export function setOverlay(k: 'grid' | 'safe', on: boolean) {
   view.set({ [k]: on } as Partial<ViewState>);
