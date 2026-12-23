@@ -1,0 +1,50 @@
+// Where the running editor tells MCP clients how to reach it. Shared by the
+// app's server (writes the file) and the stdio bridge (reads it). Plain Node,
+// no dependencies: the bridge runs outside the app's asar archive.
+//
+// The file is JSON: { version, pid, port, url, token, app, dataDir, startedAt }
+// and readable only by the user (mode 0600). Location:
+//   macOS:  ~/Library/Application Support/Quick Video Editor/mcp.json
+//   other:  $XDG_CONFIG_HOME/quick-video-editor/mcp.json (~/.config/...)
+//   QVE_MCP_DISCOVERY=/abs/path.json overrides both (tests, several installs).
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+export function discoveryFile() {
+  if (process.env.QVE_MCP_DISCOVERY) return path.resolve(process.env.QVE_MCP_DISCOVERY);
+  if (process.platform === 'darwin') return path.join(os.homedir(), 'Library', 'Application Support', 'Quick Video Editor', 'mcp.json');
+  const base = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
+  return path.join(base, 'quick-video-editor', 'mcp.json');
+}
+
+export function readDiscovery() {
+  try {
+    const info = JSON.parse(fs.readFileSync(discoveryFile(), 'utf8'));
+    return info && typeof info.url === 'string' && typeof info.token === 'string' ? info : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeDiscovery(info) {
+  const file = discoveryFile();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = file + '.' + process.pid + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(info, null, 2), { mode: 0o600 });
+  fs.renameSync(tmp, file);
+}
+
+/** Remove the file if it still describes this process. */
+export function clearDiscovery(pid = process.pid) {
+  try {
+    const info = readDiscovery();
+    if (info && info.pid === pid) fs.unlinkSync(discoveryFile());
+  } catch { /* already gone */ }
+}
+
+export function pidAlive(pid) {
+  if (!pid) return false;
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
+}

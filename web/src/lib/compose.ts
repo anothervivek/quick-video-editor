@@ -15,6 +15,7 @@ import type { AnimOffset } from './animations';
 import type { EffectPass, FrameBackground, FrameDesc, FrameItem, LayerDesc, Renderer } from './renderer';
 import { stickerCanvas } from './stickers';
 import { needsMatte } from './matte';
+import { compoundView, playable } from './compound';
 
 export interface SourceProvider {
   /** Upload the video frame for source time `src` (original media time) and return its texture key, or null if not ready. */
@@ -138,6 +139,9 @@ export function resolveLayer(c: Clip, t: number, st: ComposeState, r: Renderer, 
     }
     // Box from the full text so the block doesn't shift while typing.
     box = clipBox(rc, p.canvas, st.media);
+  } else if (c.kind === 'compound') {
+    key = nestedPicture(c, t, st, r, src);
+    box = clipBox(rc, p.canvas, st.media);
   } else {
     return null;
   }
@@ -174,10 +178,11 @@ export function resolveLayer(c: Clip, t: number, st: ComposeState, r: Renderer, 
     opacity: Math.max(0, Math.min(1, (rc.opacity / 100) * fade * off.opacity)),
     blend: rc.blend ?? 'normal',
     graded: rc.graded && (c.kind === 'video' || c.kind === 'image'),
+    premul: c.kind === 'compound',
     flipH: rc.flipH,
     flipV: rc.flipV,
     crop: c.kind === 'video' || c.kind === 'image' ? rc.crop : null,
-    clipLut: c.kind === 'video' || c.kind === 'image' ? clipLutKey(rc, r, st.getLut) : null,
+    clipLut: c.kind === 'video' || c.kind === 'image' || c.kind === 'compound' ? clipLutKey(rc, r, st.getLut) : null,
     chroma: rc.chroma?.on ? rc.chroma : null,
     mask: rc.mask?.shape && rc.mask.shape !== 'none' ? rc.mask : null,
     matte: needsMatte(rc) && src.matte ? src.matte(c, key, r) : null,
@@ -187,11 +192,36 @@ export function resolveLayer(c: Clip, t: number, st: ComposeState, r: Renderer, 
   return { clip: c, local, layer };
 }
 
+// ---------------------------------------------------------------- compound clips
+
+let nestDepth = 0;
+
+/**
+ * Draw the timeline inside compound clip c at time t into its own texture
+ * (lib/compound.ts compoundView places the nested clips at timeline time) and
+ * return the texture key. Nests inside nests recurse, up to 6 deep.
+ */
+function nestedPicture(c: Clip, t: number, st: ComposeState, r: Renderer, src: SourceProvider): string | null {
+  if (nestDepth >= 6 || !c.nest || !st.project.compounds?.[c.nest]) return null;
+  const view = compoundView(st.project, c);
+  // A transition shows the compound's first / last frame in its pads.
+  const tn = Math.max(c.start, Math.min(clipEnd(c) - 1e-4, t));
+  nestDepth++;
+  try {
+    const frame = composeFrame(tn, { ...st, project: view }, r, src);
+    r.drawToTexture('nest:' + c.id, frame);
+  } finally {
+    nestDepth--;
+  }
+  return 'nest:' + c.id;
+}
+
 // ---------------------------------------------------------------- frame
 
-/** Everything visible at timeline time t. */
-export function composeFrame(t: number, st: ComposeState, r: Renderer, src: SourceProvider): FrameDesc {
-  const p = st.project;
+/** Everything visible at timeline time t (disabled clips are skipped). */
+export function composeFrame(t: number, st0: ComposeState, r: Renderer, src: SourceProvider): FrameDesc {
+  const p = playable(st0.project);
+  const st = p === st0.project ? st0 : { ...st0, project: p };
   const items: FrameItem[] = [];
   const visible = visibleAt(p, t);
 
