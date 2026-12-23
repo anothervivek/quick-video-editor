@@ -5,6 +5,7 @@
 import './tools-inspect';
 import './tools-view';
 import './tools-edit';
+import './tools-editing';
 import './tools-audio';
 import './tools-ai';
 import './tools-project';

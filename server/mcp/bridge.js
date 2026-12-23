@@ -25,6 +25,8 @@ export function createBridge({ onNeedWindow, onManifest } = {}) {
   const pending = new Map(); // call id -> { bid, resolve, reject, onProgress, timer }
   const waiters = new Set();
   let manifest = null;
+  let fresh = false; // a page of this run sent its tool list
+  let waitedFresh = false;
   try { manifest = JSON.parse(fs.readFileSync(MANIFEST_FILE(), 'utf8')); } catch { /* first run */ }
 
   const newest = () => [...pages.values()].sort((a, b) => b.at - a.at)[0] ?? null;
@@ -95,6 +97,7 @@ export function createBridge({ onNeedWindow, onManifest } = {}) {
       const next = { tools: Array.isArray(req.body?.tools) ? req.body.tools : [], resources: req.body?.resources ?? [] };
       const changed = JSON.stringify(next) !== JSON.stringify(manifest);
       manifest = next;
+      fresh = true;
       if (changed) {
         try { fs.writeFileSync(MANIFEST_FILE(), JSON.stringify(next)); } catch { /* cache only */ }
         onManifest?.(next);
@@ -120,6 +123,18 @@ export function createBridge({ onNeedWindow, onManifest } = {}) {
     call,
     get manifest() { return manifest; },
     get connected() { return pages.size > 0; },
+    /**
+     * The tool list from this run's page. The cached list can be from an older
+     * version, so the first listing waits a little for the page to send its own.
+     */
+    async freshManifest(ms = 10_000) {
+      if (!fresh && !waitedFresh) {
+        waitedFresh = true;
+        const t0 = Date.now();
+        while (!fresh && Date.now() - t0 < ms) await new Promise((r) => setTimeout(r, 100));
+      }
+      return manifest;
+    },
     /** Wait for the page's tool list (first run, before the page ever connected). */
     async waitManifest() {
       if (manifest) return manifest;

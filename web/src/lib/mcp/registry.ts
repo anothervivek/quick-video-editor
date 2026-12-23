@@ -130,7 +130,7 @@ function normalize(r: ToolResult | string | object): ToolResult {
  * Run fn so everything it changes is one undo step: steps it pushed after the
  * first are dropped from history (the state before the call is kept).
  */
-export async function asOneStep<T>(fn: () => Promise<T>): Promise<T> {
+export async function asOneStep<T>(fn: () => Promise<T>, label?: string): Promise<T> {
   const s0 = editor.get();
   const before = { project: s0.project, params: s0.params };
   try {
@@ -139,8 +139,23 @@ export async function asOneStep<T>(fn: () => Promise<T>): Promise<T> {
     const s = editor.get();
     let i = -1;
     for (let k = s.past.length - 1; k >= 0; k--) if (s.past[k].project === before.project && s.past[k].params === before.params) { i = k; break; }
-    if (i >= 0 && i < s.past.length - 1) editor.set({ past: s.past.slice(0, i + 1) });
+    if (i >= 0) {
+      // The History panel names the step after the tool call ("Claude: Remove silences").
+      const past = s.past.slice(0, i + 1);
+      if (label) past[i] = { ...past[i], label };
+      if (past.length !== s.past.length || label) editor.set({ past });
+    }
   }
+}
+
+/** Clips on locked tracks can't be edited (same rule as the timeline). */
+function lockedClips(args: Args): string[] {
+  const p = editor.get().project;
+  const ids = [args.clip_id, ...(Array.isArray(args.clip_ids) ? args.clip_ids : [])].filter((x) => typeof x === 'string');
+  return ids.filter((id) => {
+    const c = p.clips.find((x) => x.id === id);
+    return !!c && !!p.tracks.find((t) => t.id === c.track)?.locked;
+  });
 }
 
 /** Run a tool by name: validate, keep edits as one undo step, turn errors into tool errors. */
@@ -150,7 +165,12 @@ export async function runTool(name: string, args: Args, ctx: ToolCtx): Promise<T
   const errs = validate(args, t.input);
   if (errs.length) return { isError: true, content: [{ type: 'text', text: `Invalid arguments for ${name}: ${errs.join('; ')}` }] };
   try {
-    const r = t.readOnly ? await t.run(args ?? {}, ctx) : await asOneStep(async () => t.run(args ?? {}, ctx));
+    if (!t.readOnly) {
+      const locked = lockedClips(args ?? {});
+      if (locked.length) fail(`${locked.join(', ')} ${locked.length > 1 ? 'are' : 'is'} on a locked track. Unlock it first (set_track with locked: false).`);
+    }
+    const label = `${ctx.client}: ${t.label?.(args ?? {}) ?? t.title}`;
+    const r = t.readOnly ? await t.run(args ?? {}, ctx) : await asOneStep(async () => t.run(args ?? {}, ctx), label);
     return normalize(r);
   } catch (err) {
     return { isError: true, content: [{ type: 'text', text: (err as Error).message || String(err) }] };

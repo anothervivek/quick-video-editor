@@ -1,7 +1,7 @@
 // Project files and exports. Exports go through the export queue, so the user
 // (and the assistant) can keep editing while they render.
 
-import { editor } from '../editor';
+import { editor, rootProject } from '../editor';
 import { aspectOf, projectDuration } from '../project';
 import { OutputOptions, VideoFormat, exportRange, outputLayout } from '../exporter';
 import { cancelExport, enqueueExport, queue, QueueItem } from '../exportQueue';
@@ -95,7 +95,7 @@ defineTools([
     }),
     description: 'Render the edit to a video file in the export folder, through the export queue (the editor stays usable). Returns a job_id; get_export_status reports progress and the file path when done. A preset made for another shape letterboxes the edit: set_canvas (or auto_reframe) to that aspect first for a full-frame result.',
     run: async (a, ctx) => {
-      const p = P();
+      const p = rootProject(P()); // the whole edit, also while a compound clip is open
       if (!p.clips.length || projectDuration(p) <= 0) fail('The timeline is empty');
       const range = a.from !== undefined || a.to !== undefined ? { from: a.from ?? 0, to: a.to ?? projectDuration(p) } : undefined;
       const span = exportRange(p, range);

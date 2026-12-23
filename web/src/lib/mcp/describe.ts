@@ -6,6 +6,7 @@ import { Clip, DEFAULT_CLIP_AUDIO, Project, aspectOf, clipDur, clipEnd, projectD
 import { effectById } from '../effects';
 import { transitionById } from '../transitions';
 import { mainTrack } from '../timeline-actions';
+import { nestPath } from '../compound';
 import { ToolError } from './registry';
 
 export const r3 = (v: number) => Math.round(v * 1000) / 1000;
@@ -70,6 +71,10 @@ export function clipSummary(c: Clip): Record<string, unknown> {
   if (a.pan) au.pan = a.pan;
   if (Object.keys(au).length) o.audio = au;
   if (c.linkedTo) o.linkedTo = c.linkedTo;
+  if (c.group) o.group = c.group;
+  if (c.disabled) o.disabled = true;
+  if (c.color) o.label = c.color;
+  if (c.nest) o.compound = c.nest;
   return o;
 }
 
@@ -84,7 +89,7 @@ export function projectSummary(p: Project = editor.get().project) {
     selection: s.selection,
     tracks: p.tracks.map((t) => ({
       id: t.id, type: t.type, name: t.name, ...(t.id === main?.id ? { main: true } : {}),
-      ...(t.hidden ? { hidden: true } : {}), ...(t.muted ? { muted: true } : {}), ...(t.solo ? { solo: true } : {}), ...(t.volume ? { volume: t.volume } : {}),
+      ...(t.hidden ? { hidden: true } : {}), ...(t.muted ? { muted: true } : {}), ...(t.solo ? { solo: true } : {}), ...(t.locked ? { locked: true } : {}), ...(t.volume ? { volume: t.volume } : {}),
       clips: p.clips.filter((c) => c.track === t.id).length,
     })),
     clips: [...p.clips].sort((a, b) => a.start - b.start).map(clipSummary),
@@ -100,8 +105,12 @@ function clipLine(c: Clip): string {
   else if (c.kind === 'video' || c.kind === 'audio') what = `${c.kind} ${c.media} (source ${c.in.toFixed(1)}–${c.out.toFixed(1)} s)`;
   else if (c.kind === 'image') what = `image ${c.media}`;
   else if (c.kind === 'sticker') what = c.sticker?.startsWith('qs:') ? 'shape' : `sticker ${c.sticker}`;
+  else if (c.kind === 'compound') what = `compound clip (${c.nest})`;
   else if (c.kind === 'effect') what = `effect layer ${effectById(c.effect?.id ?? '')?.name ?? c.effect?.id}`;
   const extra: string[] = [];
+  if (c.disabled) extra.push('DISABLED');
+  if (c.group) extra.push(`group ${c.group}`);
+  if (c.color) extra.push(`label ${c.color}`);
   if (c.speed !== 1) extra.push(`${c.speed}x`);
   if (c.reverse) extra.push('reversed');
   if (c.effects.length) extra.push(`effects: ${c.effects.map((e) => effectById(e.id)?.name ?? e.id).join(', ')}`);
@@ -121,10 +130,12 @@ export function describeTimeline(p: Project = editor.get().project): string {
   const lines: string[] = [];
   const a = aspectOf(p.canvas);
   lines.push(`Project "${p.name ?? 'Untitled'}": canvas ${p.canvas.w}×${p.canvas.h}${a ? ` (${a})` : ''} at ${p.canvas.fps} fps, duration ${stamp(projectDuration(p))}, ${p.tracks.length} tracks, ${p.clips.length} clips. Playhead ${stamp(s.time)}.`);
+  const open = nestPath();
+  if (open.length) lines.push(`Showing the inside of compound clip "${open[open.length - 1]}" (main timeline › ${open.join(" › ")}); edits apply inside it. close_compound goes back to the main timeline.`);
   if (!p.clips.length) lines.push('The timeline is empty. Use list_media, then add_to_timeline (or import_media for local files).');
   lines.push('Tracks, top layer first:');
   for (const t of p.tracks) {
-    const flags = [t.id === main?.id ? 'main' : '', t.hidden ? 'hidden' : '', t.muted ? 'muted' : '', t.solo ? 'solo' : ''].filter(Boolean).join(', ');
+    const flags = [t.id === main?.id ? 'main' : '', t.hidden ? 'hidden' : '', t.muted ? 'muted' : '', t.solo ? 'solo' : '', t.locked ? 'locked' : ''].filter(Boolean).join(', ');
     lines.push(`Track "${t.name}" (${t.type}${flags ? ', ' + flags : ''}) id=${t.id}`);
     const clips = p.clips.filter((c) => c.track === t.id).sort((x, y) => x.start - y.start);
     const show = clips.length > 24 ? clips.slice(0, 18) : clips;

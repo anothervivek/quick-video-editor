@@ -16,6 +16,7 @@ import {
   setTransition, trimClip, trimRange, updateMarker, MARKER_COLORS,
 } from '../timeline-actions';
 import { cutsOf, targetCut, clearTransitions } from '../library-actions';
+import { moveTrackTo, setTrackHeight, setTrackLocked } from '../track-tools';
 import { effectById, defaultParams } from '../effects';
 import { transitionById, DEFAULT_TRANSITION_DUR } from '../transitions';
 import { ANIMATIONS } from '../animations';
@@ -558,15 +559,22 @@ defineTools([
     input: obj({
       track_id: str('Track id'), name: str('New name'), hidden: bool('Hide the track (picture)'), muted: bool('Mute the track'),
       solo: bool('Solo: only soloed tracks are heard'), volume: num('Track fader in dB (0 = unchanged)', { min: -60, max: 12 }), pan: num('-100 left .. 100 right', { min: -100, max: 100 }),
+      locked: bool('Lock the track: its clips can\'t be selected or edited (by you or the user) until unlocked'),
+      index: int('Move the track to this position, 0 = top layer (drawn on top)', { min: 0 }),
+      height: int('Row height in the timeline, pixels (26–160)', { min: 26, max: 160 }),
     }, ['track_id']),
-    description: 'Rename, hide, mute, solo or set the volume/pan of a whole track.',
+    description: 'Rename, lock, reorder, hide, mute, solo or set the volume/pan of a whole track.',
     run: (a) => {
       const t = P().tracks.find((x) => x.id === a.track_id);
-      if (!t) fail(`No track ${a.track_id}`);
+      if (!t) fail(`No track ${a.track_id}. describe_timeline lists the track ids.`);
       const patch: Args = {};
       for (const k of ['name', 'hidden', 'muted', 'solo', 'volume', 'pan']) if (a[k] !== undefined) patch[k] = a[k];
-      setProject((p) => ({ ...p, tracks: p.tracks.map((x) => (x.id === a.track_id ? { ...x, ...patch } : x)) }));
-      return reply(`Track "${t!.name}" updated`, P().tracks.find((x) => x.id === a.track_id));
+      if (Object.keys(patch).length) setProject((p) => ({ ...p, tracks: p.tracks.map((x) => (x.id === a.track_id ? { ...x, ...patch } : x)) }));
+      if (a.locked !== undefined) setTrackLocked(a.track_id, a.locked);
+      if (a.index !== undefined) moveTrackTo(a.track_id, a.index);
+      if (a.height !== undefined) setTrackHeight(a.track_id, a.height);
+      const p = P();
+      return reply(`Track "${p.tracks.find((x) => x.id === a.track_id)!.name}" updated (position ${p.tracks.findIndex((x) => x.id === a.track_id)} of ${p.tracks.length})`, p.tracks.find((x) => x.id === a.track_id));
     },
   },
   {

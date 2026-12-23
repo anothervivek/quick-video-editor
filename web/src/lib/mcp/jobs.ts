@@ -49,7 +49,7 @@ export function startJob(
     setProgress(job.progress);
     notify();
   };
-  job.done = asOneStep(() => fn(progress, job.signal)).then(
+  job.done = asOneStep(() => fn(progress, job.signal), `${client}: ${label}`).then(
     (r) => {
       job.status = job.signal.canceled ? 'canceled' : 'done';
       job.progress = 1;

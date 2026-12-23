@@ -71,13 +71,15 @@ Long tasks report progress (`notifications/progress`) when the client sends a pr
 
 **Edit**: `add_to_timeline`, `split_clip`, `trim_clip`, `move_clip`, `delete_clips`, `duplicate_clips`, `set_clip_properties`, `set_keyframes`, `apply_effect`, `remove_effects`, `apply_transition`, `apply_animation`, `add_text`, `apply_template`, `apply_layout`, `add_sticker`, `set_canvas`, `add_marker`, `delete_markers`, `set_track`, `select_clips`, `seek`, `play`, `pause`, `undo`, `redo`
 
+**Pro editing**: `group_clips`, `ungroup_clips`, `make_compound`, `break_compound`, `rename_compound`, `open_compound`, `close_compound`, `enable_clips`, `label_clips`, `ripple_trim`, `roll_edit`, `slip_clip`, `slide_clip`, `list_history`, `jump_history`. `set_track` also locks, renames, reorders and sizes tracks; clips on locked tracks can't be edited until the track is unlocked.
+
 **Audio**: `audio_gain`, `normalize_audio`, `add_audio_effect`, `remove_audio_effects`, `apply_audio_preset`, `set_audio_role`, `set_ducking`, `set_clip_audio`, `add_music`, `add_sfx`
 
 **AI (on device)**: `generate_captions`, `style_captions`, `remove_captions`, `remove_silences`, `remove_filler_words`, `detect_scenes`, `split_scenes`, `beat_markers`, `cut_to_beats`, `remove_background`, `auto_reframe`, `stabilize`, `track_motion`
 
 **Projects and export**: `list_projects`, `save_project`, `open_project`, `new_project`, `export` (any preset such as `tiktok`, `reels`, `shorts`, `youtube`, or custom settings, MP3/WAV, a range, YouTube chapters; goes through the export queue), `get_export_status`, `cancel_export`
 
-Every tool carries MCP annotations (`readOnlyHint`, `destructiveHint`). Bad arguments come back as a clear error that lists the known fields; unknown clip ids suggest how to find the right ones.
+Each tool call appears in the History panel as one named step ("Claude: Ripple trim"). Every tool carries MCP annotations (`readOnlyHint`, `destructiveHint`). Bad arguments come back as a clear error that lists the known fields; unknown clip ids suggest how to find the right ones.
 
 **Resources**: `qve://project` (project settings), `qve://timeline` (the timeline as text), `qve://media` (the media library).
 

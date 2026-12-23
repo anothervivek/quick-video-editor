@@ -208,7 +208,7 @@ export function registerMcp(app, { onNeedWindow } = {}) {
   }];
 
   async function listTools() {
-    const m = bridge.manifest ?? await bridge.waitManifest();
+    const m = (await bridge.freshManifest()) ?? await bridge.waitManifest();
     const page = (m?.tools ?? []).filter((t) => !NATIVE.some((n) => n.name === t.name));
     return [...NATIVE.map(({ run, ...t }) => t), ...page];
   }
