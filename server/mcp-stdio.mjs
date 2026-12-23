@@ -49,12 +49,16 @@ async function alive(info) {
 }
 
 let launchedAt = 0;
+// The bridge itself runs with ELECTRON_RUN_AS_NODE=1; the editor it starts must not
+// inherit it, or the app binary would run as plain Node and exit.
+const { ELECTRON_RUN_AS_NODE: _asNode, ...launchEnv } = process.env;
+
 function launchApp() {
   if (Date.now() - launchedAt < 120_000) return;
   launchedAt = Date.now();
   if (process.env.QVE_MCP_LAUNCH) {
     log('starting the editor:', process.env.QVE_MCP_LAUNCH);
-    spawn(process.env.QVE_MCP_LAUNCH, { shell: true, detached: true, stdio: 'ignore' }).unref();
+    spawn(process.env.QVE_MCP_LAUNCH, { shell: true, detached: true, stdio: 'ignore', env: launchEnv }).unref();
     return;
   }
   if (process.platform !== 'darwin') { log('Quick Video Editor is not running; open it first.'); return; }
@@ -62,7 +66,7 @@ function launchApp() {
   const bundle = /^(.*?\.app)\/Contents\/MacOS\//.exec(process.execPath)?.[1];
   const args = bundle && !/Electron\.app$/.test(bundle) ? [bundle] : ['-a', 'Quick Video Editor'];
   log('starting the editor: open', ...args);
-  spawn('open', args, { detached: true, stdio: 'ignore' }).unref();
+  spawn('open', args, { detached: true, stdio: 'ignore', env: launchEnv }).unref();
 }
 
 async function discover() {
