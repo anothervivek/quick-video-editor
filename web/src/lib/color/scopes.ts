@@ -183,7 +183,20 @@ export function drawVectorscope(ctx: CanvasRenderingContext2D, f: Frame, w: numb
   const S = Math.min(w, h) - 8;
   const ox = (w - S) / 2, oy = (h - S) / 2;
   const size = 200;
-  const { n, col } = vectorscopeCounts(f, size);
+  const raw = vectorscopeCounts(f, size);
+  // Spread each bin over its neighbors so flat colors (bars, graphics) read as visible dots.
+  const n = new Float32Array(size * size), col = new Float32Array(size * size * 3);
+  for (let y = 1; y < size - 1; y++)
+    for (let x = 1; x < size - 1; x++) {
+      const j = y * size + x;
+      const c = raw.n[j];
+      if (!c) continue;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const w = dx || dy ? (dx && dy ? 0.35 : 0.6) : 1;
+        const k = j + dy * size + dx;
+        n[k] += c * w; col[k * 3] += raw.col[j * 3] * w; col[k * 3 + 1] += raw.col[j * 3 + 1] * w; col[k * 3 + 2] += raw.col[j * 3 + 2] * w;
+      }
+    }
   const img = new ImageData(size, size);
   const ref = Math.max(4, (f.w * f.h) / 400);
   // Zoom magnifies around the center (for low-saturation footage).
@@ -234,6 +247,9 @@ export function drawVectorscope(ctx: CanvasRenderingContext2D, f: Frame, w: numb
 export function drawHistogram(ctx: CanvasRenderingContext2D, f: Frame, w: number, h: number) {
   const a = { x: 8, y: 6, w: w - 16, h: h - 20 };
   const hist = histogram(f);
+  // Light smoothing for display (a downsampled frame leaves comb gaps between levels).
+  const smooth = (a: Uint32Array) => { const o = new Uint32Array(256); for (let i = 0; i < 256; i++) o[i] = Math.round((a[Math.max(0, i - 1)] + 2 * a[i] + a[Math.min(255, i + 1)]) / 4); return o; };
+  hist.r = smooth(hist.r); hist.g = smooth(hist.g); hist.b = smooth(hist.b); hist.y = smooth(hist.y);
   // Scale by the tallest bin away from the ends (pure black/white spikes would flatten everything).
   let peak = 1;
   for (const arr of [hist.r, hist.g, hist.b, hist.y]) for (let i = 2; i < 254; i++) peak = Math.max(peak, arr[i]);
