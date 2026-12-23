@@ -58,7 +58,7 @@ const summaries = (idList: string[]) => idList.map((id) => P().clips.find((c) =>
 // ---------------------------------------------------------------- property schemas
 
 const TEXT_FIELDS = 'content, font (CSS font family), size (px on a 1080p canvas), bold, italic, align (left|center|right), color (#rrggbb), stroke (outline px), strokeColor, background (bool), bgColor, bgOpacity (0..100), bgRadius, bgPad, shadow (bool), shadowColor, shadowBlur, shadowDist, glow (0..100), glowColor, spacing, lineHeight, caps (none|upper|lower), curve (-100..100)';
-const ADJUST_FIELDS = 'brightness, contrast, saturation, exposure, temperature, tint, highlights, shadows, vibrance, hue, sharpen, fade, vignette (each about -100..100, 0 = unchanged)';
+const ADJUST_FIELDS = 'brightness, contrast, saturation, exposure, temperature, tint, highlights, shadows, whites, blacks, vibrance, hue, sharpen, fade, vignette (each about -100..100, 0 = unchanged); wheels {shadows|midtones|highlights: {x, y in the unit disk = color push, l -100..100 = level}}; curves {rgb|r|g|b: [[in, out], ...] points 0..1, [[0,0],[1,1]] = unchanged}; hsl {red|orange|yellow|green|aqua|blue|purple|magenta: {h, s, l each -100..100}}';
 
 const PROPS = obj({
   x: num('Center x, 0..1 of the canvas (0.5 = middle)'),
@@ -96,7 +96,14 @@ function applyProps(c: Clip, a: Args): Clip {
   if (a.crop) n.crop = { ...c.crop, ...a.crop };
   if (a.mask) n.mask = { ...c.mask, ...a.mask };
   if (a.chroma) n.chroma = { ...c.chroma, ...a.chroma };
-  if (a.adjust) n.adjust = { ...c.adjust, ...a.adjust, lut: { ...c.adjust.lut, ...(a.adjust.lut ?? {}) } };
+  if (a.adjust) {
+    const j = a.adjust;
+    n.adjust = { ...c.adjust, ...j, lut: { ...c.adjust.lut, ...(j.lut ?? {}) } };
+    // Partial wheels / curves / HSL only change the parts given.
+    if (j.wheels) n.adjust.wheels = Object.fromEntries(Object.entries({ ...c.adjust.wheels, ...j.wheels }).map(([k, v]) => [k, { x: 0, y: 0, l: 0, ...(c.adjust.wheels as Args)?.[k], ...(v as Args) }])) as never;
+    if (j.curves) n.adjust.curves = { ...c.adjust.curves, ...j.curves } as never;
+    if (j.hsl) n.adjust.hsl = Object.fromEntries(Object.entries({ ...c.adjust.hsl, ...j.hsl }).map(([k, v]) => [k, { h: 0, s: 0, l: 0, ...(c.adjust.hsl as Args)?.[k], ...(v as Args) }])) as never;
+  }
   if (a.text) {
     if (!c.text) fail(`Clip ${c.id} is not a text clip; "text" only applies to text clips`);
     n.text = { ...c.text!, ...a.text } as TextStyle;
