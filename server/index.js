@@ -24,13 +24,14 @@ import { modelStatus, ensureSegmenter, mediapipeWasmDir } from './models.js';
 import { SFX_DIR, listSfx, useSfx } from './sfx.js';
 import { extractAudio, saveRecording } from './extract.js';
 import { registerVision } from './vision.js';
+import { registerMcp } from './mcp/index.js';
 
 /**
  * Start the editor's local server. `dev` serves the UI through Vite with hot
  * reload; otherwise the prebuilt UI in web/dist is served (the desktop app).
  * Resolves with the URL once it is listening.
  */
-export async function startServer({ port = 5317, dev = true, host = '127.0.0.1' } = {}) {
+export async function startServer({ port = 5317, dev = true, host = '127.0.0.1', onNeedWindow } = {}) {
   ensureDirs();
 
   const app = express();
@@ -220,6 +221,17 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1' 
     res.json({ ok: true });
   }));
 
+  // ---------- MCP: AI assistants drive the editor (server/mcp, docs/MCP.md) ----------
+  // Without a desktop window (npm start), a call with no editor tab open opens one in the browser.
+  let lastOpen = 0;
+  const mcp = registerMcp(app, {
+    onNeedWindow: onNeedWindow ?? (() => {
+      if (process.env.NO_OPEN || Date.now() - lastOpen < 60_000) return;
+      lastOpen = Date.now();
+      spawn('open', [`http://localhost:${server.address().port}`]);
+    }),
+  });
+
   // ---------- Frontend ----------
   if (dev) {
     const { createServer: createVite } = await import('vite');
@@ -240,6 +252,8 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1' 
     server.listen(port, host, resolve);
   });
   const url = `http://localhost:${server.address().port}`;
+  mcp.started(server.address().port);
+  server.on('close', () => mcp.close());
   console.log(`\n  Quick Video Editor running at ${url}\n  Files: ${DATA}\n  ffmpeg: ${FFMPEG}\n`);
   return { url, server };
 }

@@ -37,6 +37,11 @@ The desktop app keeps your files in **~/Documents/Quick Video Editor** (File ›
 
 The AI models download once on first use into `.cache/models` (Whisper base ≈135 MB, MIT; MediaPipe segmenters and detectors, Apache-2.0; RNNoise voice isolation, BSD). Your videos never leave the Mac.
 
+## AI assistants (MCP)
+Quick Video Editor is an MCP server, so Claude Desktop, Claude Code or any MCP client can edit with you in the open editor: ask for "cut the silences, add captions, put a lower third with my name, make it 9:16 and export for TikTok" and watch it happen. Assistants can inspect the timeline, look at rendered frames, import media, edit, mix audio, run the on-device AI tools and export. Every tool call is one undo step, and a "Claude is editing…" pill shows what's going on.
+
+Set it up in **Settings (⌘,) › AI assistants**: click **Add to Claude Desktop** (it backs up your config and keeps your other servers), or copy the Claude Code command. The connection is local only and protected by a token. Tools, prompts and the security model: `docs/MCP.md`.
+
 ## Stabilization
 Select a video and turn on **Stabilize** (right panel, or the timeline toolbar). Pick a strength:
 

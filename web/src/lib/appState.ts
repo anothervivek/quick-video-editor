@@ -3,7 +3,7 @@
 
 import { createStore, useStore } from './store';
 
-export type SettingsTab = 'general' | 'preview' | 'export' | 'shortcuts' | 'about';
+export type SettingsTab = 'general' | 'preview' | 'export' | 'shortcuts' | 'assistants' | 'about';
 
 export interface AppState {
   homeOpen: boolean;

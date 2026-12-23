@@ -357,9 +357,19 @@ function pickTrack(p: Project, type: 'text' | 'media', floorId: string | null, s
 }
 
 /** Insert a template at the playhead (or `at`). Returns the new clip ids (all selected, so they move as a group). */
-export function insertTemplate(id: string, at?: { track?: string | null; start: number }): string[] {
-  const t = templateById(id);
-  if (!t) return [];
+export function insertTemplate(id: string, at?: { track?: string | null; start: number }, texts?: string[]): string[] {
+  const t0 = templateById(id);
+  if (!t0) return [];
+  // Replacement words for the template's text elements, in order (MCP apply_template); shapes still fit around them.
+  let n = 0;
+  const t = !texts?.length ? t0 : {
+    ...t0,
+    els: t0.els.map((el) => {
+      if (el.t !== 'text') return el;
+      const word = texts[n++];
+      return word === undefined ? el : { ...el, style: { ...el.style, content: word } };
+    }),
+  };
   const s = editor.get();
   const start = Math.max(0, at?.start ?? s.time);
   const total = t.dur ?? TEMPLATE_DURATION;
