@@ -5,7 +5,7 @@
 
 import { editor, setProject, toast } from './editor';
 import { seek, select } from './actions';
-import { applyKeyframes, shiftKeyframes, sourceTimeAt, splitClip } from './anim';
+import { applyKeyframes, localTimeOf, shiftKeyframes, sourceTimeAt, splitClip } from './anim';
 import {
   Clip, Keyframe, Marker, Project, Track, TrackType,
   clipDur, clipEnd, collides, hasSource, insertTrack, newClip, newTrack, prevAdjacent, srcSpan, uid,
@@ -53,9 +53,26 @@ export function followersOf(p: Project, leader: Clip, mainId: string): Clip[] {
 }
 
 /**
- * With linkage on, move the followers of every main-track clip whose start
- * changed between `before` and `after` by the same amount. Followers in `skip`
- * (being moved by the user) are left alone; a follower that would collide stays put.
+ * Where a follower starting at `fStart` belongs after its leader changed from
+ * `lead` to `moved`: on the same moment of the footage, so trimming the head
+ * or changing the speed keeps text and stickers on what they were placed over.
+ * Null when that moment was cut out of this clip (it stays where it is).
+ */
+function followStart(lead: Clip, moved: Clip, fStart: number): number | null {
+  const shift = fStart + (moved.start - lead.start);
+  const local = fStart - lead.start;
+  const footage = (lead.kind === 'video' || lead.kind === 'audio') && !lead.freeze && !moved.freeze && lead.reverse === moved.reverse;
+  if (!footage || local < 0) return shift;
+  const src = sourceTimeAt(lead, Math.min(local, clipDur(lead)));
+  if (src < moved.in - EPS || src > moved.out + EPS) return null;
+  return moved.start + localTimeOf(moved, Math.max(moved.in, Math.min(moved.out, src)));
+}
+
+/**
+ * With linkage on, keep the followers of every main-track clip that moved,
+ * was trimmed or was retimed on the same moment of that clip (see followStart).
+ * Followers in `skip` (being moved by the user) are left alone; a follower
+ * that would collide stays put.
  */
 export function applyLinkage(before: Project, after: Project, skip: Set<string> = new Set()): Project {
   if (!editor.get().linkage) return after;
@@ -66,10 +83,12 @@ export function applyLinkage(before: Project, after: Project, skip: Set<string> 
   for (const lead of before.clips) {
     if (lead.track !== main.id) continue;
     const moved = now.get(lead.id);
-    if (!moved) continue;
-    const d = moved.start - lead.start;
-    if (Math.abs(d) < EPS) continue;
-    for (const f of followersOf(before, lead, main.id)) if (!skip.has(f.id) && !moves.has(f.id)) moves.set(f.id, Math.max(0, f.start + d));
+    if (!moved || moved === lead) continue;
+    for (const f of followersOf(before, lead, main.id)) {
+      if (skip.has(f.id) || moves.has(f.id)) continue;
+      const start = followStart(lead, moved, f.start);
+      if (start !== null && Math.abs(start - f.start) > EPS) moves.set(f.id, Math.max(0, start));
+    }
   }
   if (!moves.size) return after;
   let p = after;

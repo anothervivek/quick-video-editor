@@ -4,6 +4,7 @@
 
 import { editor, setProject } from '../../lib/editor';
 import { Clip, Project, SpeedPoint, clipDur, clipEnd } from '../../lib/project';
+import { applyLinkage } from '../../lib/timeline-actions';
 
 const EPS = 1e-3;
 
@@ -70,10 +71,12 @@ export function retime(clipId: string, patch: Partial<Clip>, ripple: boolean, ke
       for (const o of proj.clips) if (o.track === c.track && o.id !== c.id && o.start >= oldEnd - EPS) moved.add(o.id);
       for (const o of proj.clips) if (o.linkedTo && moved.has(o.linkedTo)) moved.add(o.id);
     }
-    return {
+    const after = {
       ...proj,
       clips: proj.clips.map((o) => (o.id === c.id ? next : moved.has(o.id) ? { ...o, start: Math.max(0, o.start + delta) } : o)),
     };
+    // Text and stickers over this clip (and the clips moved along) follow the footage.
+    return applyLinkage(proj, after, moved);
   }, key ?? `speed:${c.id}`);
   return { limited, room };
 }
