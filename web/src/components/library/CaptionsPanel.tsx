@@ -3,9 +3,9 @@ import { AudioLines, Download, Eraser, FileUp, Film, ListChecks, Scissors, Spark
 import { PanelHead } from './PanelHead';
 import { Segmented, Slider, Switch } from '../Controls';
 import { toast, useEditor } from '../../lib/editor';
-import { DEFAULT_TEXT } from '../../lib/project';
+import { TextThumb } from './TextPanel';
 import {
-  CAPTION_STYLES, CAPTION_TRACK, CaptionOptions, DEFAULT_CAPTION_OPTIONS, LANGUAGES,
+  CAPTION_POSITIONS, CAPTION_STYLES, CAPTION_TRACK, CaptionOptions, CaptionPosition, DEFAULT_CAPTION_OPTIONS, LANGUAGES, captionText,
   clearCaptions, downloadSrt, generateCaptions, importSrt, removeFillerWordsFromCaptions, restyleCaptions, selectCaptions,
 } from '../../lib/ai/captions';
 import { BEAT_NOTE, DEFAULT_SILENCE, clearBeatMarkers, cutFillerWords, markBeats, removeSilences, splitScenes, toggleRemoveBg } from '../../lib/ai/smart';
@@ -43,7 +43,7 @@ export function CaptionsPanel() {
     const next = { ...opts, ...patch };
     setOpts(next);
     // Restyle captions that are already on the timeline.
-    if (count && ('style' in patch || 'highlight' in patch)) restyleCaptions(next);
+    if (count && ('style' in patch || 'highlight' in patch || 'position' in patch || 'size' in patch)) restyleCaptions(next);
   };
 
   /** Run a tool with a busy state and a toast for the outcome. */
@@ -66,7 +66,9 @@ export function CaptionsPanel() {
     cancel.current = { canceled: false };
     const { count: n, language } = await generateCaptions(opts, progress, cancel.current);
     const lang = LANGUAGES.find((l) => l.value === language)?.label;
-    return `Added ${n} caption${n === 1 ? '' : 's'}${lang && opts.language === 'auto' ? ` (${lang})` : ''}`;
+    const heard = lang && opts.language === 'auto' ? ` (${lang})` : '';
+    if (opts.translate && language && language !== 'en') return `Added ${n} caption${n === 1 ? '' : 's'}, translated from ${lang ?? language} into English`;
+    return `Added ${n} caption${n === 1 ? '' : 's'}${heard}`;
   });
 
   const onSrt = async (file: File | undefined) => {
@@ -99,11 +101,27 @@ export function CaptionsPanel() {
           </label>
 
           <div className="field">
+            <span>Captions in</span>
+            <Segmented<'spoken' | 'en'>
+              value={opts.translate ? 'en' : 'spoken'}
+              options={[{ value: 'spoken', label: 'Spoken language' }, { value: 'en', label: 'English (translate)' }]}
+              onChange={(v) => set({ translate: v === 'en' })}
+            />
+            {opts.translate && <span className="hint inline">Speech in any language becomes English captions. Each line is timed to its phrase.</span>}
+          </div>
+
+          <div className="field">
             <span>Look</span>
             <div className="cap-styles">
               {CAPTION_STYLES.map((st) => <StyleCard key={st.id} id={st.id} on={opts.style === st.id} highlight={opts.highlight} onClick={() => set({ style: st.id })} />)}
             </div>
           </div>
+
+          <div className="field">
+            <span>Position</span>
+            <Segmented<CaptionPosition> value={opts.position} options={CAPTION_POSITIONS} onChange={(position) => set({ position })} />
+          </div>
+          <Slider label="Text size" value={opts.size} min={60} max={160} defaultValue={100} onChange={(v) => set({ size: Math.round(v) })} format={(v) => `${Math.round(v)}%`} />
 
           <SwitchRow label="Highlight each word as it's spoken" checked={opts.highlight} onChange={(v) => set({ highlight: v })} />
           <SwitchRow label="Leave out filler words (um, uh)" checked={opts.dropFillers} onChange={(v) => set({ dropFillers: v })} />
@@ -157,24 +175,17 @@ function SwitchRow({ label, checked, onChange }: { label: string; checked: boole
   );
 }
 
+const MODE_HINT: Record<string, string> = { color: 'spoken word changes color', box: 'box behind the spoken word', pop: 'spoken word grows', fill: 'words fill in as they are said', dim: 'upcoming words faded' };
+
+/** A look drawn by the real text renderer, second word "spoken". */
 function StyleCard({ id, on, highlight, onClick }: { id: string; on: boolean; highlight: boolean; onClick: () => void }) {
   const st = CAPTION_STYLES.find((s) => s.id === id)!;
-  const t = { ...DEFAULT_TEXT, ...st.text };
-  const words = ['Say', 'it', 'loud'];
+  const text = captionText(st, { size: 100 }, 'Say it loud');
+  if (highlight) text.highlight = { color: st.highlight, words: [{ t0: 0, t1: 1 }, { t0: 1, t1: 2 }, { t0: 2, t1: 3 }], ...(st.mode && st.mode !== 'color' ? { mode: st.mode } : {}), ...(st.hlText ? { textColor: st.hlText } : {}) };
   return (
-    <button className={'cap-style' + (on ? ' on' : '')} onClick={onClick} title={st.label}>
-      <span
-        className="cap-style-sample"
-        style={{
-          fontFamily: t.font, fontWeight: t.bold ? 700 : 400, fontStyle: t.italic ? 'italic' : 'normal',
-          color: t.color, textTransform: t.caps === 'upper' ? 'uppercase' : t.caps === 'lower' ? 'lowercase' : 'none',
-          WebkitTextStroke: t.stroke ? `${Math.min(1.2, t.stroke / 5)}px ${t.strokeColor}` : undefined,
-          textShadow: t.glow ? `0 0 6px ${t.glowColor}, 0 0 12px ${t.glowColor}` : t.shadow ? '0 1px 3px #000c' : undefined,
-        }}
-      >
-        <span style={{ background: t.background ? `${t.bgColor}${Math.round((t.bgOpacity / 100) * 255).toString(16).padStart(2, '0')}` : undefined, padding: t.background ? '1px 5px' : undefined, borderRadius: 4 }}>
-          {words.map((w, i) => <span key={i} style={{ color: highlight && i === 1 ? st.highlight : undefined }}>{w}{i < words.length - 1 ? ' ' : ''}</span>)}
-        </span>
+    <button className={'cap-style' + (on ? ' on' : '')} onClick={onClick} title={`${st.label}${highlight ? ' · ' + MODE_HINT[st.mode ?? 'color'] : ''}`}>
+      <span className="cap-style-sample">
+        <TextThumb id={'cap:' + id + (highlight ? ':hl' : '')} style={text} w={92} h={40} opts={highlight ? { activeWord: 1 } : undefined} />
       </span>
       <span className="cap-style-label">{st.label}</span>
     </button>

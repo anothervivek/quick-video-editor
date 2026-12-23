@@ -5,6 +5,8 @@ import { TextStyle } from '../../lib/project';
 import { renderTextCanvas, textLayout, TextDrawOpts } from '../../lib/layout';
 import { ANIMATIONS } from '../../lib/animations';
 import { LOOK_GROUPS, TEXT_LOOKS, TITLES, TextLook, TitleTemplate, lookStyle, titleClips } from '../../lib/text-styles';
+import { TEMPLATES, TEMPLATE_GROUPS, TEMPLATE_PREFIX, Template, TemplateGroup, insertTemplate, templateThumb } from '../../lib/templates';
+import { useEditor } from '../../lib/editor';
 import { dnd } from '../Timeline';
 import { Segmented } from '../Controls';
 import { PanelHead } from './PanelHead';
@@ -74,10 +76,52 @@ function Card({ id, label, hint, children, wide }: { id: string; label: string; 
   );
 }
 
-type Tab = 'styles' | 'titles';
+type Tab = 'templates' | 'styles' | 'titles';
+
+/** A template's finished look, drawn in the canvas' shape. */
+function TemplateThumb({ t, tall }: { t: Template; tall: boolean }) {
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    let live = true;
+    const job = requestAnimationFrame(() => { templateThumb(t, tall ? 135 : 240, tall ? 240 : 135).then((u) => { if (live) setUrl(u); }); });
+    return () => { live = false; cancelAnimationFrame(job); };
+  }, [t, tall]);
+  return url ? <img className="tpl-thumb-img" src={url} alt="" draggable={false} /> : <span className="tpl-thumb-img" />;
+}
+
+function TemplatesTab() {
+  const [group, setGroup] = useState<TemplateGroup | 'all'>(() => (localStorage.getItem('qve.tplGroup') as TemplateGroup) || 'all');
+  useEffect(() => { localStorage.setItem('qve.tplGroup', group); }, [group]);
+  const tall = useEditor((s) => s.project.canvas.h > s.project.canvas.w * 1.2);
+  const list = group === 'all' ? TEMPLATES : TEMPLATES.filter((t) => t.group === group);
+  return (
+    <>
+      <div className="chips text-groups">
+        <button className={group === 'all' ? 'on' : ''} onClick={() => setGroup('all')}>All</button>
+        {TEMPLATE_GROUPS.map((g) => <button key={g.id} className={group === g.id ? 'on' : ''} onClick={() => setGroup(g.id)}>{g.name}</button>)}
+      </div>
+      <div className={'tpl-grid' + (tall ? ' tall' : '')}>
+        {list.map((t) => (
+          <button
+            key={t.id}
+            className="tpl-card"
+            draggable
+            title={`${t.name} · ${t.els.length} layers, animated\nClick to add at the playhead, or drag onto the timeline`}
+            onDragStart={(e) => { dnd.item = { type: 'text', preset: TEMPLATE_PREFIX + t.id }; e.dataTransfer.effectAllowed = 'copy'; e.dataTransfer.setData('text/plain', t.name); }}
+            onDragEnd={() => { dnd.item = null; }}
+            onClick={() => insertTemplate(t.id)}
+          >
+            <span className="tpl-art"><TemplateThumb t={t} tall={tall} /></span>
+            <span className="text-card-label">{t.name}</span>
+          </button>
+        ))}
+      </div>
+    </>
+  );
+}
 
 export function TextPanel() {
-  const [tab, setTab] = useState<Tab>(() => (localStorage.getItem('qve.textTab') as Tab) || 'styles');
+  const [tab, setTab] = useState<Tab>(() => (localStorage.getItem('qve.textTab') as Tab) || 'templates');
   const [group, setGroup] = useState<string>('all');
   useEffect(() => { localStorage.setItem('qve.textTab', tab); }, [tab]);
   const looks = group === 'all' ? TEXT_LOOKS : TEXT_LOOKS.filter((l) => l.group === group);
@@ -98,9 +142,9 @@ export function TextPanel() {
           <Plus size={16} className="dim" />
         </button>
 
-        <Segmented<Tab> value={tab} onChange={setTab} options={[{ value: 'styles', label: 'Styles' }, { value: 'titles', label: 'Titles' }]} />
+        <Segmented<Tab> value={tab} onChange={setTab} options={[{ value: 'templates', label: 'Templates' }, { value: 'styles', label: 'Styles' }, { value: 'titles', label: 'Titles' }]} />
 
-        {tab === 'styles' ? (
+        {tab === 'templates' ? <TemplatesTab /> : tab === 'styles' ? (
           <>
             <div className="chips text-groups">
               <button className={group === 'all' ? 'on' : ''} onClick={() => setGroup('all')}>All</button>
@@ -125,7 +169,9 @@ export function TextPanel() {
             ))}
           </div>
         )}
-        <p className="hint">Click to add at the playhead, or drag onto the timeline. Restyle any text later from the inspector.</p>
+        <p className="hint">{tab === 'templates'
+          ? 'Templates add a few text and shape clips that animate together. They stay selected as a group: edit the words in the inspector, or click one part to change it.'
+          : 'Click to add at the playhead, or drag onto the timeline. Restyle any text later from the inspector.'}</p>
       </div>
     </>
   );

@@ -10,7 +10,8 @@
 
 import { editor, setProject, toast } from '../editor';
 import { select } from '../actions';
-import { Clip, DEFAULT_TEXT, Project, TextStyle, clipDur, clipEnd, insertTrack, newClip, newTrack } from '../project';
+import { Clip, DEFAULT_TEXT, HighlightMode, Project, TextStyle, clipDur, clipEnd, insertTrack, newClip, newTrack } from '../project';
+import { fontByLabel, textLayout } from '../layout';
 import { localTimeOf } from '../anim';
 import { CaptionJob, Word, transcribe } from './api';
 
@@ -29,7 +30,20 @@ export const LANGUAGES: { value: string; label: string }[] = [
   { value: 'sv', label: 'Swedish' },
 ];
 
-export interface CaptionStyle { id: string; label: string; text: Partial<TextStyle>; y: number; highlight: string }
+export interface CaptionStyle {
+  id: string;
+  label: string;
+  text: Partial<TextStyle>;
+  y: number;
+  /** Color of the spoken word (box mode: the box) when word highlighting is on. */
+  highlight: string;
+  mode?: HighlightMode;
+  /** Box mode: text color of the spoken word. */
+  hlText?: string;
+}
+
+const F = (label: string) => fontByLabel(label);
+const NOSH = { shadow: false };
 
 /** Our caption looks. `highlight` is the color of the spoken word when word highlighting is on. */
 export const CAPTION_STYLES: CaptionStyle[] = [
@@ -38,7 +52,37 @@ export const CAPTION_STYLES: CaptionStyle[] = [
   { id: 'punch', label: 'Punch', y: 0.72, highlight: '#ffd60a', text: { size: 78, bold: true, color: '#ffffff', caps: 'upper', stroke: 7, strokeColor: '#000000', shadow: true, shadowBlur: 6, shadowDist: 6, font: 'Impact, "Arial Black", sans-serif', background: false } },
   { id: 'story', label: 'Story', y: 0.84, highlight: '#ffb4a2', text: { size: 60, bold: false, italic: true, color: '#fff8ec', font: 'Georgia, serif', shadow: true, shadowBlur: 20, shadowDist: 2, background: false, stroke: 0 } },
   { id: 'glow', label: 'Glow', y: 0.82, highlight: '#ffffff', text: { size: 60, bold: true, color: '#d9fbff', glow: 60, glowColor: '#20d0da', shadow: false, background: false, stroke: 0 } },
+  // Word-highlight looks
+  { id: 'marker', label: 'Marker', y: 0.8, highlight: '#ffd60a', hlText: '#111111', mode: 'box', text: { size: 62, bold: true, color: '#ffffff', font: F('SF Pro'), shadow: true, shadowBlur: 16, shadowDist: 3, shadowColor: '#000000b3' } },
+  { id: 'hype', label: 'Hype', y: 0.7, highlight: '#5cff8d', mode: 'pop', text: { size: 80, bold: false, color: '#ffffff', caps: 'upper', font: F('Arial Black'), stroke: 8, strokeColor: '#000000', ...NOSH } },
+  { id: 'singalong', label: 'Sing-along', y: 0.8, highlight: '#20d0da', mode: 'fill', text: { size: 62, bold: true, color: '#ffffff', font: F('Avenir Next'), stroke: 5, strokeColor: '#0b1f24', ...NOSH } },
+  { id: 'spotlight', label: 'Spotlight', y: 0.8, highlight: '#ffffff', mode: 'dim', text: { size: 64, bold: true, color: '#ffffff', font: F('SF Pro Rounded'), shadow: true, shadowBlur: 22, shadowDist: 2, shadowColor: '#000000cc' } },
+  { id: 'bubble', label: 'Bubble', y: 0.82, highlight: '#ff5fa2', hlText: '#ffffff', mode: 'box', text: { size: 54, bold: true, color: '#1d1d1f', font: F('SF Pro Rounded'), background: true, bgColor: '#ffffff', bgOpacity: 96, bgRadius: 40, bgPad: 34, ...NOSH } },
+  { id: 'hype-yellow', label: 'Loud', y: 0.68, highlight: '#ffffff', mode: 'pop', text: { size: 84, bold: false, color: '#ffd60a', caps: 'upper', font: F('Impact'), stroke: 7, strokeColor: '#111111', shadow: true, shadowBlur: 0, shadowDist: 7, shadowColor: '#111111ff' } },
+  { id: 'mono', label: 'Terminal', y: 0.84, highlight: '#32d74b', mode: 'fill', text: { size: 46, bold: true, color: '#e6e6e6', font: F('SF Mono'), background: true, bgColor: '#0c0f0c', bgOpacity: 88, bgRadius: 8, bgPad: 30, ...NOSH } },
+  { id: 'classic', label: 'Classic', y: 0.86, highlight: '#f5d27a', mode: 'color', text: { size: 56, bold: false, color: '#ffffff', font: F('New York'), shadow: true, shadowBlur: 14, shadowDist: 2, shadowColor: '#000000cc' } },
+  { id: 'neon', label: 'Neon', y: 0.8, highlight: '#ffffff', mode: 'pop', text: { size: 64, bold: true, color: '#ffd1f4', font: F('Avenir Next'), glow: 70, glowColor: '#ff2bd6', ...NOSH } },
+  { id: 'subtle', label: 'Subtle', y: 0.88, highlight: '#ffffff', mode: 'dim', text: { size: 44, bold: true, color: '#ffffff', font: F('SF Pro'), background: true, bgColor: '#000000', bgOpacity: 45, bgRadius: 12, bgPad: 26, ...NOSH } },
+  { id: 'comic', label: 'Comic', y: 0.74, highlight: '#ff453a', hlText: '#ffffff', mode: 'box', text: { size: 64, bold: true, color: '#111111', caps: 'upper', font: F('Chalkboard'), stroke: 6, strokeColor: '#ffffff', ...NOSH } },
 ];
+
+/** Where the captions sit. 'style' keeps each look's own place. */
+export type CaptionPosition = 'style' | 'top' | 'middle' | 'lower' | 'bottom';
+export const CAPTION_POSITIONS: { value: CaptionPosition; label: string }[] = [
+  { value: 'style', label: 'Auto' }, { value: 'top', label: 'Top' }, { value: 'middle', label: 'Middle' }, { value: 'lower', label: 'Lower' }, { value: 'bottom', label: 'Bottom' },
+];
+
+/** Caption height for a position. Tall canvases keep clear of the app buttons at the bottom of phone screens. */
+export function captionY(pos: CaptionPosition, style: CaptionStyle, canvas: { w: number; h: number }): number {
+  const tall = canvas.h > canvas.w * 1.2;
+  switch (pos) {
+    case 'top': return tall ? 0.18 : 0.13;
+    case 'middle': return 0.5;
+    case 'lower': return tall ? 0.66 : 0.72;
+    case 'bottom': return tall ? 0.78 : 0.87;
+    default: return tall ? Math.min(style.y, 0.78) : style.y;
+  }
+}
 
 export interface CaptionOptions {
   language: string;
@@ -46,9 +90,44 @@ export interface CaptionOptions {
   highlight: boolean;
   maxWords: number;
   dropFillers: boolean;
+  /** Captions in English, whatever language is spoken (Whisper translation). */
+  translate: boolean;
+  position: CaptionPosition;
+  /** Text size, % of the look's size. */
+  size: number;
 }
 
-export const DEFAULT_CAPTION_OPTIONS: CaptionOptions = { language: 'auto', style: 'clean', highlight: true, maxWords: 6, dropFillers: false };
+export const DEFAULT_CAPTION_OPTIONS: CaptionOptions = { language: 'auto', style: 'clean', highlight: true, maxWords: 6, dropFillers: false, translate: false, position: 'style', size: 100 };
+
+/** The caption text and placement for a look and the options. */
+export function captionText(style: CaptionStyle, opts: Pick<CaptionOptions, 'size'>, content: string): TextStyle {
+  const base = { ...DEFAULT_TEXT, ...style.text };
+  return { ...base, size: Math.round(base.size * (opts.size || 100)) / 100, content, preset: 'caption:' + style.id };
+}
+
+/** Break a caption into 2 or 3 balanced lines when one line would run past the canvas edges. */
+export function fitCaption(text: TextStyle, canvas: { w: number; h: number }): TextStyle {
+  const words = text.content.split(/\s+/).filter(Boolean);
+  const one = { ...text, content: words.join(' ') };
+  const maxW = canvas.w * 0.9;
+  if (words.length < 2 || textLayout(one, canvas).w <= maxW) return one;
+  // Try every way to cut into 2 (then 3) lines and keep the one whose widest line is narrowest.
+  let best = one, bestW = Infinity;
+  const tryCuts = (cuts: number[]) => {
+    const edges = [0, ...cuts, words.length];
+    const t = { ...text, content: edges.slice(1).map((e, k) => words.slice(edges[k], e).join(' ')).join('\n') };
+    const w = textLayout(t, canvas).w;
+    if (w < bestW) { best = t; bestW = w; }
+  };
+  for (let a = 1; a < words.length; a++) tryCuts([a]);
+  if (bestW <= maxW || words.length < 3) return best;
+  for (let a = 1; a < words.length - 1; a++) for (let b = a + 1; b < words.length; b++) tryCuts([a, b]);
+  return best;
+}
+
+function highlightOf(style: CaptionStyle, words: { t0: number; t1: number }[] | undefined): TextStyle['highlight'] {
+  return { color: style.highlight, words, ...(style.mode && style.mode !== 'color' ? { mode: style.mode } : {}), ...(style.hlText ? { textColor: style.hlText } : {}) };
+}
 
 // ---------------------------------------------------------------- filler words
 
@@ -130,6 +209,7 @@ export async function transcribeEdit(
   language: string,
   onProgress: (p: number, label: string) => void,
   signal?: { canceled: boolean },
+  task: 'transcribe' | 'translate' = 'transcribe',
 ): Promise<{ words: TimedWord[]; byClip: Map<string, Word[]>; language: string | null }> {
   const { sources, skipped } = speechSources();
   if (!sources.length) throw new Error(skipped ? 'Only reversed clips have sound; captions skip reversed clips' : 'Add a video with sound or an audio clip first');
@@ -146,12 +226,12 @@ export async function transcribeEdit(
   const byClip = new Map<string, Word[]>();
   let language_: string | null = null;
   for (const s of spans) {
-    const job = await transcribe({ media: s.media, in: s.in, out: s.out, language }, (j) => {
+    const job = await transcribe({ media: s.media, in: s.in, out: s.out, language, task }, (j) => {
       if (j.state === 'download') {
         const mb = j.download ? ` ${Math.round(j.download.loaded / 1e6)} of ${Math.round(j.download.total / 1e6)} MB` : '';
         onProgress(j.progress, `Downloading the speech model (first time only)…${mb}`);
       } else {
-        onProgress((done + j.progress * (s.out - s.in)) / total, j.state === 'queued' ? 'Waiting…' : `Listening to ${s.media}…`);
+        onProgress((done + j.progress * (s.out - s.in)) / total, j.state === 'queued' ? 'Waiting…' : task === 'translate' ? `Translating ${s.media}…` : `Listening to ${s.media}…`);
       }
     }, signal);
     language_ ??= job.language;
@@ -223,26 +303,30 @@ export function captionStyle(id: string): CaptionStyle {
   return CAPTION_STYLES.find((s) => s.id === id) ?? CAPTION_STYLES[0];
 }
 
-function phraseClip(ph: Phrase, track: string, style: CaptionStyle, highlight: boolean): Clip {
+function phraseClip(ph: Phrase, track: string, style: CaptionStyle, opts: Pick<CaptionOptions, 'highlight' | 'size' | 'position'>, canvas: { w: number; h: number }): Clip {
   const content = ph.words.map((w) => w.text).join(' ');
-  const text: TextStyle = { ...DEFAULT_TEXT, ...style.text, content, preset: 'caption:' + style.id };
-  if (highlight) text.highlight = { color: style.highlight, words: ph.words.map((w) => ({ t0: +(w.t0 - ph.t0).toFixed(3), t1: +(w.t1 - ph.t0).toFixed(3) })) };
-  return newClip('text', track, ph.t0, ph.t1 - ph.t0, { text, x: 0.5, y: style.y });
+  const text = fitCaption(captionText(style, opts, content), canvas);
+  if (opts.highlight) text.highlight = highlightOf(style, ph.words.map((w) => ({ t0: +(w.t0 - ph.t0).toFixed(3), t1: +(w.t1 - ph.t0).toFixed(3) })));
+  return newClip('text', track, ph.t0, ph.t1 - ph.t0, { text, x: 0.5, y: captionY(opts.position ?? 'style', style, canvas) });
 }
 
+type LookOptions = Pick<CaptionOptions, 'style' | 'highlight'> & Partial<Pick<CaptionOptions, 'size' | 'position'>>;
+const withDefaults = (o: LookOptions) => ({ ...o, size: o.size ?? 100, position: o.position ?? ('style' as CaptionPosition) });
+
 /** Replace the Captions track's clips with these phrases. */
-export function placeCaptions(phrases: Phrase[], opts: Pick<CaptionOptions, 'style' | 'highlight'>) {
+export function placeCaptions(phrases: Phrase[], o: LookOptions) {
+  const opts = withDefaults(o);
   const style = captionStyle(opts.style);
   setProject((p0) => {
     const { p, track } = captionTrack(p0);
-    const clips = phrases.map((ph) => phraseClip(ph, track, style, opts.highlight));
+    const clips = phrases.map((ph) => phraseClip(ph, track, style, opts, p.canvas));
     return { ...p, clips: [...p.clips.filter((c) => c.track !== track), ...clips] };
   });
 }
 
 /** Transcribe and lay out captions for the whole edit. Returns the number of caption clips. */
 export async function generateCaptions(opts: CaptionOptions, onProgress: (p: number, label: string) => void, signal?: { canceled: boolean }) {
-  const { words, language } = await transcribeEdit(opts.language, onProgress, signal);
+  const { words, language } = await transcribeEdit(opts.language, onProgress, signal, opts.translate ? 'translate' : 'transcribe');
   const kept = opts.dropFillers ? withoutFillers(words) : words;
   const phrases = toPhrases(kept, Math.max(1, opts.maxWords));
   if (!phrases.length) throw new Error('No speech found in the edit');
@@ -256,7 +340,8 @@ export function captionClips(p: Project = editor.get().project): Clip[] {
 }
 
 /** Change the look of every caption (keeps words and timing). */
-export function restyleCaptions(opts: Pick<CaptionOptions, 'style' | 'highlight'>) {
+export function restyleCaptions(o: LookOptions) {
+  const opts = withDefaults(o);
   const style = captionStyle(opts.style);
   const ids = new Set(captionClips().map((c) => c.id));
   if (!ids.size) return;
@@ -265,11 +350,11 @@ export function restyleCaptions(opts: Pick<CaptionOptions, 'style' | 'highlight'
     clips: p.clips.map((c) => {
       if (!ids.has(c.id) || !c.text) return c;
       const words = c.text.highlight?.words ?? evenWords(c);
-      const text: TextStyle = { ...DEFAULT_TEXT, ...style.text, content: c.text.content, preset: 'caption:' + style.id };
-      if (opts.highlight) text.highlight = { color: style.highlight, words };
-      return { ...c, y: style.y, text };
+      const text = fitCaption(captionText(style, opts, c.text.content), p.canvas);
+      if (opts.highlight) text.highlight = highlightOf(style, words);
+      return { ...c, y: captionY(opts.position, style, p.canvas), text };
     }),
-  }));
+  }), 'captions:look');
 }
 
 /** Word timings spread evenly over the clip (for captions that came from an SRT file). */
@@ -301,7 +386,7 @@ export function removeFillerWordsFromCaptions(soft = false): number {
       const kept = withoutFillers(words, soft);
       removed += tokens.length - kept.length;
       if (!kept.length) continue; // the whole line was filler
-      const text: TextStyle = { ...c.text, content: kept.map((w) => w.text).join(' ') };
+      const text: TextStyle = fitCaption({ ...c.text, content: kept.map((w) => w.text).join(' ') }, p.canvas);
       if (c.text.highlight) text.highlight = { ...c.text.highlight, words: hw && hw.length === tokens.length ? kept.map((w) => hw[w.i]) : undefined };
       clips.push({ ...c, text });
     }
@@ -343,18 +428,19 @@ export function parseSrt(src: string): { t0: number; t1: number; text: string }[
   return cues;
 }
 
-export function importSrt(src: string, opts: Pick<CaptionOptions, 'style' | 'highlight'>): number {
+export function importSrt(src: string, o: LookOptions): number {
   const cues = parseSrt(src);
   if (!cues.length) throw new Error('No captions found in that file');
+  const opts = withDefaults(o);
   const style = captionStyle(opts.style);
   setProject((p0) => {
     const { p, track } = captionTrack(p0);
     const clips = cues.map((cue, i) => {
       const end = Math.min(cue.t1, cues[i + 1]?.t0 ?? Infinity);
       const c = newClip('text', track, cue.t0, Math.max(0.1, end - cue.t0), {
-        text: { ...DEFAULT_TEXT, ...style.text, content: cue.text, preset: 'caption:' + style.id }, x: 0.5, y: style.y,
+        text: fitCaption(captionText(style, opts, cue.text), p.canvas), x: 0.5, y: captionY(opts.position, style, p.canvas),
       });
-      if (opts.highlight) c.text!.highlight = { color: style.highlight, words: evenWords(c) };
+      if (opts.highlight) c.text!.highlight = highlightOf(style, evenWords(c));
       return c;
     });
     return { ...p, clips: [...p.clips.filter((c) => c.track !== track), ...clips] };

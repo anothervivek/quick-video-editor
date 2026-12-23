@@ -27,7 +27,7 @@ const q = (o: Record<string, string | number | undefined>) =>
 
 export const aiApi = {
   models: () => fetch('/api/ai/models').then((r) => json<ModelStatus>(r)),
-  startCaptions: (body: { media: string; in: number; out: number; language?: string }) =>
+  startCaptions: (body: { media: string; in: number; out: number; language?: string; task?: 'transcribe' | 'translate' }) =>
     fetch('/api/captions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => json<CaptionJob>(r)),
   captions: (id: string) => fetch(`/api/captions/${id}`).then((r) => json<CaptionJob>(r)),
   cancelCaptions: (id: string) => fetch(`/api/captions/${id}/cancel`, { method: 'POST' }).then((r) => json<CaptionJob>(r)),
@@ -48,7 +48,7 @@ export const aiApi = {
 
 /** Run one captions job to the end, reporting progress. */
 export async function transcribe(
-  body: { media: string; in: number; out: number; language?: string },
+  body: { media: string; in: number; out: number; language?: string; task?: 'transcribe' | 'translate' },
   onProgress: (job: CaptionJob) => void,
   signal?: { canceled: boolean },
 ): Promise<CaptionJob> {

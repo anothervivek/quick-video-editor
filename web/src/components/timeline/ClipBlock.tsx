@@ -152,7 +152,9 @@ function stickerThumb(id: string): string | null {
   if (!cv) return null;
   const small = document.createElement('canvas');
   small.width = small.height = 64;
-  small.getContext('2d')!.drawImage(cv, 0, 0, 64, 64);
+  // Keep the art's shape (template shapes are not square).
+  const k = 64 / Math.max(cv.width, cv.height);
+  small.getContext('2d')!.drawImage(cv, (64 - cv.width * k) / 2, (64 - cv.height * k) / 2, cv.width * k, cv.height * k);
   const url = small.toDataURL('image/png');
   stickerThumbs.set(id, url);
   return url;

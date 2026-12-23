@@ -9,6 +9,7 @@ import { ClipInspector } from './inspector/ClipInspector';
 import { TransitionPanel } from './inspector/TransitionPanel';
 import { MultiPanel } from './inspector/MultiPanel';
 import { BackgroundControls } from './inspector/Background';
+import { LayoutSection } from './inspector/LayoutPanel';
 import { ScopeSwitch } from './inspector/AdjustTab';
 import { Reset } from './Icons';
 
@@ -207,6 +208,7 @@ export function ProjectTab() {
         </div>
         <p className="summary">{canvas.w}×{canvas.h}{canvas.auto ? ' · following the first clip' : ''}</p>
       </Section>
+      <LayoutSection compact />
       <Section id="project-fps" title="Frame rate">
         <Segmented value={FPS.includes(canvas.fps) ? canvas.fps : 0} onChange={(fps) => set({ fps })} options={FPS.map((f) => ({ value: f, label: String(f) }))} />
         {!FPS.includes(canvas.fps) && <p className="summary">{canvas.fps} fps</p>}

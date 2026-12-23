@@ -1,0 +1,36 @@
+/* Layout picker (split screen / picture in picture). */
+.layout-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 6px; }
+.layout-card {
+  display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 7px 4px 6px; border-radius: 8px;
+  background: var(--panel-2); border: 1px solid var(--line-2); color: var(--muted); font-size: 10px; line-height: 1.2; text-align: center;
+}
+.layout-card span { min-height: 2.4em; display: flex; align-items: center; }
+.layout-card:hover:not(:disabled) { border-color: #4a4a52; color: var(--text); }
+.layout-card.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; color: var(--text); }
+.layout-card:disabled { opacity: 0.5; }
+.layout-icon { display: block; }
+.layout-frame { fill: #0e0e11; stroke: #3a3a42; stroke-width: 0.8; }
+.layout-cell { fill: #3b3f48; }
+.layout-cell.c0 { fill: #2f6f78; }
+.layout-cell.c1 { fill: #7a5a2e; }
+.layout-cell.c2 { fill: #6b3b5a; }
+.layout-cell.c3 { fill: #3e5c35; }
+.layout-card.on .layout-cell.c0, .layout-card:hover:not(:disabled) .layout-cell.c0 { fill: var(--accent); }
+.layout-icon text { fill: rgba(255, 255, 255, 0.85); font-size: 7px; font-weight: 700; pointer-events: none; }
+.layout-card.on .layout-icon text { fill: #fff; }
+.layout-swap { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.layout-colors { display: flex; flex-wrap: wrap; gap: 6px; }
+.layout-color { width: 20px; height: 20px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.25); padding: 0; cursor: pointer; }
+.layout-color.on { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--accent); }
+.layout-color.custom {
+  position: relative; overflow: hidden;
+  background: conic-gradient(#ff453a, #ffd60a, #32d74b, #0a84ff, #bf5af2, #ff453a);
+}
+.layout-color.custom input { position: absolute; inset: -6px; opacity: 0; cursor: pointer; }
+
+/* Words of a selected group (MultiPanel) */
+.group-text {
+  width: 100%; resize: vertical; padding: 7px 9px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--line-2);
+  color: var(--text); font: inherit; font-size: 12px; line-height: 1.35;
+}
+.group-text:focus { outline: none; border-color: var(--accent); }
