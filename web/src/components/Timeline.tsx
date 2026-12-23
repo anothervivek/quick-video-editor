@@ -789,6 +789,7 @@ export function Timeline() {
       />
 
       <div className="ax-tl-body">
+      <div className="tl-main">
       <div className="tl-scroll" ref={scrollRef} onWheel={onWheel} onPointerMove={onHover} onPointerLeave={hideHover}>
         <div className="tl-grid" ref={gridRef} style={{ width: HEAD + contentW }}>
           <div className="tl-row tl-ruler-row">
@@ -868,6 +869,12 @@ export function Timeline() {
           {marquee && <div className="tlx-marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }} />}
         </div>
       </div>
+      <ZoomBar
+        pps={pps} contentW={contentW} laneW={Math.max(1, viewW - HEAD)} scrollRef={scrollRef}
+        onZoom={(next, t) => { anchor.current = { t, x: HEAD }; editor.set({ pps: clampPps(next) }); }}
+        onFit={zoomFit}
+      />
+      </div>
       {mixerOpen && <MixerPanel />}
       {historyOpen && <HistoryPanel />}
       </div>
@@ -898,4 +905,102 @@ function Playhead({ pps, scrollRef }: { pps: number; scrollRef: React.RefObject<
     if (x > el.scrollLeft + el.clientWidth - 40 || x < el.scrollLeft + HEAD) el.scrollLeft = x - HEAD - 40;
   }, [x, playing]);
   return <div className="tl-playhead" style={{ left: x }} />;
+}
+
+/**
+ * The timeline's scrollbar, stretchable: drag its ends to zoom (the other end
+ * stays put), the middle to scroll, click the track to jump there, double-click
+ * to fit. Behind it, a mini-map of the whole edit with the playhead and markers.
+ */
+function ZoomBar({ pps, contentW, laneW, scrollRef, onZoom, onFit }: {
+  pps: number; contentW: number; laneW: number; scrollRef: React.RefObject<HTMLDivElement>;
+  onZoom: (pps: number, leftTime: number) => void; onFit: () => void;
+}) {
+  const project = useEditor((s) => s.project);
+  const time = useEditor((s) => s.time);
+  const barRef = useRef<HTMLDivElement>(null);
+  const [scroll, setScroll] = useState(0);
+  const [barW, setBarW] = useState(0);
+  const [drag, setDrag] = useState<null | 'move' | 'l' | 'r'>(null);
+  useEffect(() => {
+    const el = scrollRef.current, bar = barRef.current;
+    if (!el || !bar) return;
+    let raf = 0;
+    const on = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => setScroll(el.scrollLeft)); };
+    el.addEventListener('scroll', on, { passive: true });
+    const ro = new ResizeObserver(() => setBarW(bar.clientWidth));
+    ro.observe(bar);
+    setScroll(el.scrollLeft);
+    return () => { el.removeEventListener('scroll', on); ro.disconnect(); cancelAnimationFrame(raf); };
+  }, []);
+  useEffect(() => { if (scrollRef.current) setScroll(scrollRef.current.scrollLeft); }, [pps, contentW]);
+
+  const total = Math.max(0.001, contentW / pps); // seconds the scroll area spans
+  const t0 = scroll / pps;
+  const span = laneW / pps;
+  const toX = (t: number) => (t / total) * barW;
+  const left = toX(t0);
+  const width = Math.max(28, Math.min(barW, toX(span)));
+  const fitsAll = span >= total - 1e-6;
+
+  const begin = (e: React.PointerEvent, mode: 'move' | 'l' | 'r') => {
+    e.preventDefault();
+    e.stopPropagation();
+    const el = scrollRef.current, bar = barRef.current;
+    if (!el || !bar) return;
+    const rect = bar.getBoundingClientRect();
+    const S0 = total, a0 = t0, b0 = t0 + span, sl0 = el.scrollLeft, x0 = e.clientX;
+    const minSpan = laneW / MAX_PPS, maxSpan = laneW / MIN_PPS;
+    setDrag(mode);
+    const move = (ev: PointerEvent) => {
+      const t = Math.max(0, Math.min(S0, ((ev.clientX - rect.left) / rect.width) * S0));
+      if (mode === 'move') el.scrollLeft = sl0 + (ev.clientX - x0) * (contentW / rect.width);
+      else if (mode === 'r') {
+        const b = Math.min(a0 + maxSpan, Math.max(t, a0 + minSpan));
+        onZoom(laneW / (b - a0), a0);
+      } else {
+        const a = Math.max(0, Math.max(b0 - maxSpan, Math.min(t, b0 - minSpan)));
+        onZoom(laneW / (b0 - a), a);
+      }
+    };
+    const up = () => { setDrag(null); window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  const jump = (e: React.PointerEvent) => {
+    const el = scrollRef.current, bar = barRef.current;
+    if (!el || !bar || e.button !== 0) return;
+    const r = bar.getBoundingClientRect();
+    const t = ((e.clientX - r.left) / r.width) * total;
+    el.scrollTo({ left: Math.max(0, (t - span / 2) * pps), behavior: 'smooth' });
+  };
+
+  const rows = Math.max(1, Math.min(4, project.tracks.length));
+  const rowOf = new Map(project.tracks.map((t, i) => [t.id, Math.min(rows - 1, i)]));
+  return (
+    <div className="tl-zoombar">
+      <div className="tl-zoombar-head" title="Drag the ends of the bar to zoom">
+        <span className="dim small">{fitsAll ? 'Whole edit' : `${fmtTime(t0)}–${fmtTime(t0 + span)}`}</span>
+      </div>
+      <div className={'tl-zoombar-track' + (drag ? ' dragging' : '')} ref={barRef} onPointerDown={jump} data-testid="zoombar">
+        <div className="tl-zoombar-map">
+          {barW > 0 && project.clips.map((c) => (
+            <i key={c.id} className={'zb-clip zb-' + c.kind} style={{ left: toX(c.start), width: Math.max(1, toX(clipDur(c))), top: `${(rowOf.get(c.track) ?? 0) * (100 / rows)}%`, height: `${100 / rows}%` }} />
+          ))}
+          {barW > 0 && project.markers.map((m) => <i key={m.id} className="zb-marker" style={{ left: toX(m.t) }} />)}
+          {barW > 0 && <i className="zb-playhead" style={{ left: toX(time) }} />}
+        </div>
+        <div
+          className={'tl-zoombar-thumb' + (drag ? ' on' : '')}
+          style={{ left: Math.max(0, Math.min(barW - width, left)), width }}
+          onPointerDown={(e) => begin(e, 'move')}
+          onDoubleClick={(e) => { e.stopPropagation(); onFit(); }}
+          title="Drag to scroll · drag the ends to zoom · double-click to fit"
+        >
+          <span className="zb-grip l" onPointerDown={(e) => begin(e, 'l')} />
+          <span className="zb-grip r" onPointerDown={(e) => begin(e, 'r')} />
+        </div>
+      </div>
+    </div>
+  );
 }

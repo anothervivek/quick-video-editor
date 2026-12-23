@@ -20,7 +20,7 @@
 
 /* ---------- audio: mixer ---------- */
 .ax-tl-body { flex: 1; min-height: 0; display: flex; }
-.ax-tl-body > .tl-scroll { min-width: 0; }
+.ax-tl-body > .tl-scroll, .ax-tl-body > .tl-main { min-width: 0; }
 .ax-mixer {
   flex: none; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--panel);
   max-width: 62%; min-width: 0;
