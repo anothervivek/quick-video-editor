@@ -52,7 +52,8 @@ interface Slot extends Chain {
   clip: string;
   src: string; // what the element plays: the media file, its stabilized or reversed copy
   reversed: boolean; // element plays the reversed copy (its time = duration - source time)
-  offset: number; // source time of the element's time 0 (smooth slow motion copies cover part of the source)
+  offset: number; // source time of the element's time 0 (smooth slow motion copies cover part of the source; a
+  // quarter frame early so seeks land inside a frame, not on the boundary between two)
   /** Processed sound (effects) played instead of the element's own; it starts at `from` s of the source window. */
   snd: (Chain & { src: string; from: number; len: number; el: HTMLAudioElement }) | null;
 }
@@ -314,7 +315,7 @@ function slotFor(c: Clip): Slot | null {
   el.addEventListener('seeked', () => { dirty = true; });
   el.addEventListener('loadeddata', () => { dirty = true; });
   host.appendChild(el);
-  const slot: Slot = { clip: c.id, src, reversed: !!rev, offset: smooth?.offset ?? 0, el, gain: null, l: null, r: null, out: null, bus: null, snd: null };
+  const slot: Slot = { clip: c.id, src, reversed: !!rev, offset: smooth ? smooth.offset - 0.25 / smooth.fps : 0, el, gain: null, l: null, r: null, out: null, bus: null, snd: null };
   connect(slot, c.track);
   slots.set(c.id, slot);
   return slot;
