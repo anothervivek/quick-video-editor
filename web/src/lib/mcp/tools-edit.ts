@@ -8,14 +8,14 @@ import { editor, setProject, undo, redo, refreshMedia } from '../editor';
 import { MediaItem } from '../api';
 import * as actions from '../actions';
 import { addMedia, seek, select, TEXT_PRESETS, TEXT_DURATION } from '../actions';
-import { splitClip, getPath } from '../anim';
+import { getPath } from '../anim';
 import {
-  ASPECT_PRESETS, Clip, DEFAULT_ADJUST, DEFAULT_CHROMA, DEFAULT_MASK, DEFAULT_TEXT, Keyframe, Project, TextStyle, canvasFor, clipDur, clipEnd, collides, freeStart,
-  insertTrack, newClip, newTrack, projectDuration, trackAccepts, uid, aspectOf,
+  ASPECT_PRESETS, Clip, DEFAULT_ADJUST, DEFAULT_CHROMA, DEFAULT_MASK, DEFAULT_TEXT, Keyframe, Project, TextStyle, canvasFor, clipDur, clipEnd, collides, fpsOf, freeStart,
+  insertTrack, newClip, newTrack, projectDuration, toFrame, trackAccepts, aspectOf,
 } from '../project';
 import {
-  addEffectClip, addMarker, addSticker, applyLinkage, clampTransitions, maxTransitionDur, removeClips, rippleTrim, setSpeed,
-  setTransition, trimClip, trimRange, updateMarker, MARKER_COLORS,
+  addEffectClip, addMarker, addSticker, applyLinkage, canCut, clampTransitions, maxTransitionDur, removeClips, rippleTrim, setSpeed,
+  setTransition, splitClipsAt, trimClip, trimRange, updateMarker, MARKER_COLORS,
 } from '../timeline-actions';
 import { cutsOf, targetCut, clearTransitions } from '../library-actions';
 import { moveTrackTo, setTrackHeight, setTrackLocked } from '../track-tools';
@@ -32,6 +32,8 @@ import { Args, arr, bool, color, defineTools, fail, ids, int, like, must, num, o
 import { clipSummary, findClip, findClips, r3, stamp, unlocked } from './describe';
 
 const P = () => editor.get().project;
+/** Cuts and edges land on whole frames, as they do in the timeline. */
+const onFrame = (t: number) => toFrame(t, fpsOf(P()));
 const EASES = ['linear', 'in', 'out', 'inout', 'hold'] as const;
 
 function mediaItem(name: string): MediaItem {
@@ -204,21 +206,16 @@ defineTools([
     input: obj({ time: num('Timeline time of the cut, seconds', { min: 0 }), clip_ids: ids('Clips to split (default: every clip under that time)') }, ['time']),
     description: 'Cut clips in two at a timeline time (the right part gets a new id; speed, keyframes and effects carry over). Use it to remove a middle part: split at both ends, then delete_clips the middle with ripple.',
     run: (a) => {
-      const t = a.time;
-      const under = (c: Clip) => t > c.start + 0.01 && t < clipEnd(c) - 0.01;
+      const t = onFrame(a.time);
+      const under = (c: Clip) => canCut(P(), c, t);
       const targets = a.clip_ids ? findClips(a.clip_ids).filter(under) : unlocked(P().clips).filter(under);
       if (!targets.length) fail(`No clip${a.clip_ids ? ' of those' : ''} spans ${t} s (a cut must be inside a clip)`);
-      const ids2 = new Set(targets.map((c) => c.id));
-      const made: { left: string; right: string }[] = [];
-      setProject((p) => ({
-        ...p,
-        clips: p.clips.flatMap((c) => {
-          if (!ids2.has(c.id)) return [c];
-          const [l, r] = splitClip(c, t - c.start, uid('c'));
-          made.push({ left: l.id, right: r.id });
-          return [l, r];
-        }),
-      }));
+      let made: { left: string; right: string }[] = [];
+      setProject((p) => {
+        const cut = splitClipsAt(p, new Set(targets.map((c) => c.id)), t);
+        made = [...cut.right].map(([left, right]) => ({ left, right }));
+        return cut.p;
+      });
       return reply(`Split ${made.length} clip(s) at ${stamp(t)}`, made);
     },
   },
@@ -241,8 +238,8 @@ defineTools([
         const p = P();
         c = findClip(a.clip_id, p);
         const { lo, hi } = trimRange(p, c, side, !!a.ripple);
-        const edge = Math.max(lo, Math.min(hi, want));
-        if (Math.abs(edge - want) > 1e-3) notes.push(`${side === 'l' ? 'start' : 'end'} limited to ${edge.toFixed(2)} s (source or neighbouring clip)`);
+        const edge = Math.max(lo, Math.min(hi, onFrame(want)));
+        if (Math.abs(edge - onFrame(want)) > 1e-3) notes.push(`${side === 'l' ? 'start' : 'end'} limited to ${edge.toFixed(2)} s (source or neighbouring clip)`);
         const cc = c;
         setProject((p0) => clampTransitions(a.ripple ? rippleTrim(p0, cc, side, edge) : applyLinkage(p0, { ...p0, clips: p0.clips.map((x) => (x.id === cc.id ? trimClip(cc, side, edge) : x)) })));
       }
@@ -260,13 +257,14 @@ defineTools([
       const t = p0.tracks.find((x) => x.id === track);
       if (!t) fail(`No track ${track}`);
       if (!trackAccepts(t!, c.kind)) fail(`A ${c.kind} clip can't go on a ${t!.type} track`);
-      const dur = clipDur(c);
-      if (collides(p0, track, a.start, a.start + dur, new Set([c.id]))) {
-        const free = freeStart(p0, track, a.start, dur, new Set([c.id]));
+      if (t!.locked) fail(`Track ${track} is locked`);
+      const dur = clipDur(c), start = onFrame(a.start);
+      if (collides(p0, track, start, start + dur, new Set([c.id]))) {
+        const free = freeStart(p0, track, start, dur, new Set([c.id]));
         fail(`That overlaps another clip on the track${free !== null ? `; the nearest free start is ${free.toFixed(2)} s` : ''}. Use another track, or delete/trim the clip in the way.`);
       }
-      setProject((q) => clampTransitions(applyLinkage(q, { ...q, clips: q.clips.map((x) => (x.id === c.id ? { ...x, start: a.start, track } : x)) })));
-      return reply(`Moved ${c.id} to ${stamp(a.start)}`, summaries([c.id])[0]);
+      setProject((q) => clampTransitions(applyLinkage(q, { ...q, clips: q.clips.map((x) => (x.id === c.id ? { ...x, start, track } : x)) })));
+      return reply(`Moved ${c.id} to ${stamp(start)}`, summaries([c.id])[0]);
     },
   },
   {

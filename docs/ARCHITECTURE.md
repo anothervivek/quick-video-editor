@@ -54,7 +54,9 @@ Project: `canvas.bgMode: 'color' | 'blur' | 'image'`, `canvas.bgBlur` (0..100), 
 - `GET /api/frames?media=&from=&dur=&fps=&w=&h=[&stab=level][&reverse=1]`: raw RGBA frames,
   `w*h*4` bytes each, top row first, source time `from + i/fps` (fps filter), scaled to exactly w×h,
   same color conversion as the preview proxy. Aborting the request kills ffmpeg.
-- `POST /api/render-export` `{canvas: {w,h,fps}, duration, audio: AudioClip[], output}` -> job.
+  With `yuv=1` the clip's own planar YUV may come instead: `X-Pixel-Format` names it (yuv420p, yuv420p10le, yuv444p or rgba), `X-Color` its matrix and range.
+- `POST /api/render-export` `{canvas: {w,h,fps,pix?}, duration, audio: AudioClip[], output}` -> job.
+  `canvas.pix: 'nv12'` sends frames already converted to BT.709 limited range (h264, hevc, webm; even sizes); the job's `frame.pix` says what was agreed.
   `POST /api/render-export/:id/frames` (octet-stream, N whole frames) answers after the write drained.
   `POST /api/render-export/:id/finish` closes the video input. Poll `GET /api/export/:id`; cancel with
   `POST /api/export/:id/cancel`.

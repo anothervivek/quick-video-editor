@@ -3,8 +3,8 @@
 // move with it (ripple) or the change is limited so nothing overlaps.
 
 import { editor, setProject } from '../../lib/editor';
-import { Clip, Project, SpeedPoint, clipDur, clipEnd } from '../../lib/project';
-import { applyLinkage } from '../../lib/timeline-actions';
+import { Clip, Project, SpeedPoint, clipDur, clipEnd, tidyProject } from '../../lib/project';
+import { applyLinkage, timedSource, wholeFrames } from '../../lib/timeline-actions';
 
 const EPS = 1e-3;
 
@@ -48,6 +48,9 @@ export function retime(clipId: string, patch: Partial<Clip>, ripple: boolean, ke
     else if (!next.freeze) next = { ...next, speed: Math.min(100, (next.out - next.in) / room) };
   }
 
+  // The new end lands on a whole frame, as in setSpeed.
+  if (timedSource(next) && !next.curve) next = wholeFrames(p, next);
+
   const newDur = clipDur(next);
   // Keyframes stay on the same moment of the picture.
   if (oldDur > 0 && Math.abs(newDur - oldDur) > 1e-6 && Object.keys(c.kf ?? {}).length) {
@@ -76,7 +79,7 @@ export function retime(clipId: string, patch: Partial<Clip>, ripple: boolean, ke
       clips: proj.clips.map((o) => (o.id === c.id ? next : moved.has(o.id) ? { ...o, start: Math.max(0, o.start + delta) } : o)),
     };
     // Text and stickers over this clip (and the clips moved along) follow the footage.
-    return applyLinkage(proj, after, moved);
+    return tidyProject(applyLinkage(proj, after, moved));
   }, key ?? `speed:${c.id}`);
   return { limited, room };
 }

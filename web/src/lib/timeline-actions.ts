@@ -388,7 +388,7 @@ export function freezeFrame() {
 }
 
 /** A retimed clip ending on a whole frame: its last source moment shifts by under half a frame. */
-function wholeFrames(p: Project, c: Clip): Clip {
+export function wholeFrames(p: Project, c: Clip): Clip {
   const rate = fpsOf(p);
   const span = (frames: number) => srcSpan(c, Math.max(1, frames) / rate);
   const room = c.reverse ? c.out : mediaDuration(c) - c.in; // source there is
