@@ -113,7 +113,7 @@
 .transport.tight { padding: 0 10px; column-gap: 4px; }
 .transport.tight .ratio-auto, .transport.tight .view-menu > .btn > svg:first-child { display: none; }
 .transport.tight .transport-center { gap: 4px; }
-.transport.tight .tl-sep { margin: 0 3px; }
+.transport.tight .tl-sep { display: none; }
 .menu-seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; padding: 2px; margin: 0 6px; background: var(--panel); border-radius: 7px; }
 .menu-seg button { height: 26px; border-radius: 5px; color: var(--muted); font-size: 11.5px; }
 .menu-seg button:hover { color: var(--text); }

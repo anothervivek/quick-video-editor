@@ -8,6 +8,7 @@
 .project-title:hover { border-color: var(--line-2); }
 .project-title:focus { border-color: var(--accent); background: var(--panel-2); }
 .dirty-dot { width: 6px; height: 6px; border-radius: 50%; background: #ffb340; margin-left: 2px; flex: none; }
+.topbar > .row { flex: none; }
 .topbar-info { margin-left: 6px; font-family: var(--mono); font-size: 11px; }
 .file-menu { position: relative; }
 .file-menu .icon-btn { width: 22px; height: 22px; }

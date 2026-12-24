@@ -69,7 +69,7 @@ export function Transport({ fullscreen, onFullscreen }: { fullscreen: boolean; o
     return () => ro.disconnect();
   }, []);
   const tight = width < 560;
-  const room = Math.floor((width - (tight ? 360 : 520)) / TOOL_W); // left over beside the time, play and the two menus
+  const room = Math.floor((width - (tight ? 370 : 535)) / TOOL_W); // left over beside the time, play and the two menus
   const hidden = new Set(room >= LAST_IN.length ? [] : LAST_IN.slice(0, LAST_IN.length - Math.max(0, room - 1)));
 
   const tools = [

@@ -181,6 +181,7 @@ export function audit(page) {
     };
 
     if (document.documentElement.scrollWidth > W || document.documentElement.scrollHeight > H || scrollX || scrollY) bad.push('the page scrolls');
+    for (const el of document.querySelectorAll('.topbar, .transport, .panel-head, .scopes-head, .home-head, .modal header')) if (el.scrollWidth > el.clientWidth + 1) bad.push(`does not fit its bar (${el.scrollWidth} of ${el.clientWidth}px): ${el.className || el.tagName}`);
     for (const el of document.querySelectorAll('body *')) {
       if (inTimeline(el) || !visible(el) || el.closest('.media-host, .hidden-video, .tour-spot')) continue;
       const s = getComputedStyle(el);

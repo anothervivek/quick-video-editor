@@ -1,5 +1,5 @@
-// Opens every tab, menu and dialog in the real app, at the smallest window and
-// at a common one, and checks each by measuring (see `audit` in ui-states.mjs):
+// Opens every tab, menu and dialog in the real app, at the smallest window,
+// a scaled Windows laptop and a big screen, and checks each by measuring (see `audit` in ui-states.mjs):
 // nothing outside the window or cut off, every control named, text readable.
 
 import assert from 'node:assert/strict';
@@ -9,7 +9,7 @@ import { audit, fakeCapture, fillProject, reset, states } from './ui-states.mjs'
 
 const EMPTY_TABS = ['media', 'audio', 'text', 'stickers', 'effects', 'transitions', 'filters', 'captions', 'transcript', 'multicam', 'script', 'review'];
 
-for (const [width, height] of [[1100, 680], [1920, 1080]]) {
+for (const [width, height] of [[1024, 680], [1280, 672], [1920, 1080]]) {
   test(`every screen at ${width}x${height}`, { timeout: 170_000 }, async () => {
     const { page, errors, close } = await launch({ media: ['landscape.mp4', 'vertical.mp4', 'silent.mp4', 'photo.jpg', 'beeps.wav'] });
     page.setDefaultTimeout(5000);
