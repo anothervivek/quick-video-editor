@@ -2,19 +2,23 @@ import { Fragment, memo } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { useEditor } from '../../lib/editor';
 import { cutOnBeat } from '../../lib/audio/beatgrid';
-import { Clip, Project } from '../../lib/project';
+import { Clip, Project, clipDur } from '../../lib/project';
 import { TRANSITIONS, TRANSITION_CATEGORIES, TransitionDef, transitionById } from '../../lib/transitions';
 import { cutsOn, maxTransitionDur, removeTransition, setTransition, setTransitionDur } from '../../lib/timeline-actions';
 import { Slider } from '../Controls';
 import { Anchor, Popover, anchorOf } from './Popover';
 import './Timeline.css';
 
-/** Cut handles and transition markers on one lane. */
-export const CutLayer = memo(function CutLayer({ project, track, pps, selectedTransition, dropCut, onOpen, beats }: {
-  project: Project; track: string; pps: number; selectedTransition: string | null; dropCut: string | null; beats: number[];
+/** Clips narrower than this on both sides leave no room for a cut's + button. */
+const CUT_ROOM = 22;
+
+/** Cut handles and transition markers on one lane, for the cuts between `from` and `to` (px). */
+export const CutLayer = memo(function CutLayer({ project, track, pps, from, to: until, selectedTransition, dropCut, onOpen, beats }: {
+  project: Project; track: string; pps: number; from: number; to: number; selectedTransition: string | null; dropCut: string | null; beats: number[];
   onOpen: (clipId: string, anchor: Anchor) => void;
 }) {
-  const cuts = cutsOn(project, track);
+  const cuts = cutsOn(project, track).filter((c) => c.t * pps >= from - 40 && c.t * pps <= until + 40
+    && (c.to.transition || c.to.id === dropCut || Math.min(clipDur(c.from), clipDur(c.to)) * pps >= CUT_ROOM));
   return (
     <>
       {cuts.map(({ t, to }) => {

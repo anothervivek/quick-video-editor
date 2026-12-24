@@ -17,23 +17,24 @@ export function groupMembers(p: Project, group: string | null | undefined): Clip
 
 /** `ids` plus every other member of the groups they belong to (locked clips left out). */
 export function withGroups(p: Project, ids: string[]): string[] {
-  const groups = new Set(p.clips.filter((c) => ids.includes(c.id) && c.group).map((c) => c.group!));
-  if (!groups.size) return ids;
   const out = new Set(ids);
+  const groups = new Set(p.clips.filter((c) => c.group && out.has(c.id)).map((c) => c.group!));
+  if (!groups.size) return ids;
   for (const c of p.clips) if (c.group && groups.has(c.group) && !isLocked(p, c)) out.add(c.id);
   return [...out];
 }
 
-/** Is every member of the clip's group selected (the group acts as one)? */
+/** Is every member of the clip's group selected (the group acts as one)? Members on locked tracks don't count: they can't be. */
 export function wholeGroupSelected(p: Project, c: Clip, selection: string[]): boolean {
   if (!c.group) return false;
-  return groupMembers(p, c.group).every((m) => selection.includes(m.id));
+  return groupMembers(p, c.group).every((m) => selection.includes(m.id) || isLocked(p, m));
 }
 
 /** Group the clips (at least two). Clips already in other groups join the new one. Returns the group id. */
 export function groupClips(ids = editor.get().selection): string | null {
   const p = editor.get().project;
-  const picked = p.clips.filter((c) => withGroups(p, ids).includes(c.id) && !isLocked(p, c));
+  const all = new Set(withGroups(p, ids));
+  const picked = p.clips.filter((c) => all.has(c.id) && !isLocked(p, c));
   if (picked.length < 2) { toast('Select two or more clips to group them'); return null; }
   const g = uid('g');
   const set = new Set(picked.map((c) => c.id));
@@ -66,7 +67,7 @@ export function clickSelection(p: Project, c: Clip, single: boolean): string[] {
 export function trimTargets(p: Project, c: Clip, side: 'l' | 'r', selection: string[]): Clip[] {
   if (!wholeGroupSelected(p, c, selection)) return [c];
   const edge = side === 'l' ? c.start : clipEnd(c);
-  return groupMembers(p, c.group).filter((m) => Math.abs((side === 'l' ? m.start : clipEnd(m)) - edge) < EDGE_EPS);
+  return groupMembers(p, c.group).filter((m) => !isLocked(p, m) && Math.abs((side === 'l' ? m.start : clipEnd(m)) - edge) < EDGE_EPS);
 }
 
 /** Groups with their time span and member tracks (for the frames drawn around groups). */

@@ -133,13 +133,21 @@ const KEY_LABELS: Record<string, string> = {
   Space: 'Space', Enter: '↩', Tab: '⇥', PageUp: 'PgUp', PageDown: 'PgDn', '-': '−',
 };
 
-/** "Mod+Shift+B" -> "⇧⌘B" (macOS order: ⌃⌥⇧⌘). */
+export const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
+/** What the modifier keys are called here: "Hold ⌘ while dragging", "Hold Ctrl while dragging". */
+export const MOD_KEY = isMac ? '⌘' : 'Ctrl', ALT_KEY = isMac ? '⌥' : 'Alt', SHIFT_KEY = isMac ? '⇧' : 'Shift';
+/** Is ⌘ (Ctrl on Windows) held? On a Mac, Ctrl-click is a right-click. */
+export const modHeld = (e: { metaKey: boolean; ctrlKey: boolean }) => (isMac ? e.metaKey : e.ctrlKey);
+const PC_LABELS: Record<string, string> = { Backspace: 'Backspace', Delete: 'Del', Enter: 'Enter', Tab: 'Tab' };
+
+/** "Mod+Shift+B" -> "⇧⌘B" (macOS order: ⌃⌥⇧⌘), or "Ctrl+Shift+B" elsewhere. */
 export function comboLabel(combo: string): string {
   const parts = combo.split('+');
   // "Mod++" splits into ['Mod', '', ''].
   let key = parts[parts.length - 1];
   if (key === '' && combo.endsWith('+')) key = '+';
   const mods = new Set(parts.slice(0, -1));
+  if (!isMac) return [mods.has('Mod') && 'Ctrl', mods.has('Shift') && 'Shift', mods.has('Alt') && 'Alt', PC_LABELS[key] ?? KEY_LABELS[key] ?? key].filter(Boolean).join('+');
   return (mods.has('Alt') ? '⌥' : '') + (mods.has('Shift') ? '⇧' : '') + (mods.has('Mod') ? '⌘' : '') + (KEY_LABELS[key] ?? key);
 }
 

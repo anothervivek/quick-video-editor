@@ -9,6 +9,7 @@ import { TwoUpSide, useTwoUp } from '../../lib/trim-tools';
 import { api } from '../../lib/api';
 import { sourceTimeAt } from '../../lib/anim';
 import { fmtTime } from '../Controls';
+import { shortcutLabel } from '../../lib/keymap';
 import './editing.css';
 
 // ---------------------------------------------------------------- history panel
@@ -142,7 +143,7 @@ export function NestBar() {
         </span>
       ))}
       <span className="ed-nest-hint dim small">Editing inside a compound clip</span>
-      <button className="ed-nest-close" onClick={() => closeCompound()} title="Close compound clip (⌘↑)"><CornerLeftUp size={13} /> Close</button>
+      <button className="ed-nest-close" onClick={() => closeCompound()} title={`Close compound clip (${shortcutLabel('closeCompound')})`}><CornerLeftUp size={13} /> Close</button>
     </div>
   );
 }

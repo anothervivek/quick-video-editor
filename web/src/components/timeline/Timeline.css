@@ -94,8 +94,9 @@
 .tlx-trans.hot { box-shadow: inset 0 0 0 2px var(--accent); }
 
 /* ---------- markers ---------- */
-.tlx-marker {
-  position: absolute; top: 0; height: 100%; width: 12px; margin-left: -6px; z-index: 2; cursor: pointer;
+/* .tl-ruler: outranks the ruler's own labels, which are spans too and don't take clicks. */
+.tl-ruler .tlx-marker {
+  position: absolute; top: 0; height: 100%; width: 12px; margin-left: -6px; padding: 0; border: 0; z-index: 3; cursor: pointer; pointer-events: auto;
   display: flex; align-items: flex-start; justify-content: center;
 }
 .tlx-marker svg { width: 10px; height: 14px; margin-top: 1px; }
@@ -276,3 +277,24 @@
 .tlx-vol-pt:hover { r: 5; }
 .tlx-vol-val { fill: #fff; font: 600 10px var(--mono); text-anchor: middle; paint-order: stroke; stroke: rgba(0, 0, 0, 0.75); stroke-width: 3px; pointer-events: none; }
 .tlx-fx-badge { color: #c4a5ff; }
+
+/* ---------- drawing only what is in view ---------- */
+.tlx-strip i { width: var(--tile); background-image: var(--strip); background-size: var(--strip-w) 100%; }
+.tlx-wave { position: absolute; inset: 0; transform-origin: 0 0; }
+.tlx-minimap { position: absolute; inset: 0; width: 100%; height: 100%; }
+.tl-playhead, .tl-ph-knob, .zb-playhead, .tlx-hover { left: 0; will-change: transform; }
+/* Short clips: the trim handles leave the middle free for dragging. */
+.tl-clip .tl-trim { max-width: 30%; }
+
+/* ---------- small windows: the bar gives up what is also elsewhere (the time is under the preview, the bar below zooms too) ---------- */
+@media (max-width: 1440px) { .tlx-bar .timecode, .tlx-bar .timecode + .tl-sep { display: none; } }
+@media (max-width: 1280px) {
+  .tlx-bar .tl-zoom { display: none; }
+  .tlx-bar { padding-left: 6px; padding-right: 6px; }
+  .tlx-bar .tl-sep { margin: 0 3px; }
+}
+@media (max-width: 1200px) {
+  .tlx-bar .tlx-tool { min-width: 25px; padding: 0 4px; }
+  .tlx-bar .ed-tools .tlx-tool { width: 24px; }
+  .tlx-bar .ax-tb-meter { display: none; }
+}

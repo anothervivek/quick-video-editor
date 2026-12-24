@@ -22,18 +22,28 @@ function peaksOf(media: string): Promise<Peaks> {
 
 const TILE = 1024; // css px per canvas
 
+const colors = new Map<string, string>();
+/** The waveform's color from the stylesheet, looked up once per kind (reading styles between drawing canvases is slow). */
+function colorOf(el: Element, kind: string): string {
+  let c = colors.get(kind);
+  if (!c) { c = getComputedStyle(el).color; colors.set(kind, c); }
+  return c;
+}
+
 /**
  * The clip's sound as a waveform, drawn under each pixel from the source time
  * it plays (speed, reverse and curves aware) and scaled by what you'll hear:
  * volume and its keyframes, gain, loudness leveling and ducking. Red marks
- * peaks that would clip. Long clips are drawn in tiles, only where visible.
+ * peaks that would clip. Drawn in tiles, only those between `from` and `to`
+ * (px in the clip), at the zoom `drawPps`; while zooming that one lags and the
+ * drawing is stretched.
  */
-export function Waveform({ clip, pps, width, band }: { clip: Clip; pps: number; width: number; band?: number }) {
+export function Waveform({ clip, pps, drawPps, from, to, height, band }: { clip: Clip; pps: number; drawPps: number; from: number; to: number; height: number; band?: number }) {
   const [data, setData] = useState<Peaks | null>(null);
-  const [, setTick] = useState(0);
+  const [tick, setTick] = useState(0);
   const ducked = audioOf(clip).duck?.on;
   // Ducking depends on the dialogue clips around it.
-  useEditor((s) => (ducked ? s.project.clips : null));
+  const around = useEditor((s) => (ducked ? s.project.clips : null));
   useEffect(() => {
     if (!clip.media) return;
     let live = true;
@@ -46,28 +56,29 @@ export function Waveform({ clip, pps, width, band }: { clip: Clip; pps: number; 
     return () => window.removeEventListener('qve:audio-analysis', on);
   }, []);
   if (!data || !data.peaks.length) return null;
-  const n = Math.max(1, Math.ceil(width / TILE));
+  const k = pps / drawPps;
+  const width = Math.max(1, clipDur(clip) * drawPps);
+  const muted = audioOf(clip).mute;
   const tiles = [];
-  for (let i = 0; i < n; i++) tiles.push(<Tile key={i} i={i} n={n} clip={clip} data={data} pps={pps} width={width} />);
-  return <div className={'ax-wave' + (band ? ' band' : '') + (audioOf(clip).mute ? ' muted' : '')} style={band ? { height: band } : undefined}>{tiles}</div>;
+  for (let i = Math.max(0, Math.floor(from / k / TILE)), n = Math.min(width, to / k); i * TILE < n; i++) {
+    tiles.push(<Tile key={i} i={i} clip={clip} data={data} pps={drawPps} width={width} height={height} kind={(muted ? 'muted' : band ? 'band' : clip.kind)} redraw={tick} around={around} />);
+  }
+  return (
+    <div className={'ax-wave' + (band ? ' band' : '') + (muted ? ' muted' : '')} style={band ? { height: band } : undefined}>
+      <div className="tlx-wave" style={k === 1 ? undefined : { transform: `scaleX(${k})` }}>{tiles}</div>
+    </div>
+  );
 }
 
-function Tile({ i, n, clip, data, pps, width }: { i: number; n: number; clip: Clip; data: Peaks; pps: number; width: number }) {
+function Tile({ i, clip, data, pps, width, height: H, kind, redraw, around }: { i: number; clip: Clip; data: Peaks; pps: number; width: number; height: number; kind: string; redraw: number; around: Clip[] | null }) {
   const ref = useRef<HTMLCanvasElement>(null);
-  const [seen, setSeen] = useState(n === 1);
   const x0 = i * TILE;
   const w = Math.max(1, Math.min(TILE, width - x0));
   useEffect(() => {
-    if (seen || !ref.current) return;
-    const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { setSeen(true); io.disconnect(); } }, { rootMargin: '0px 600px' });
-    io.observe(ref.current);
-    return () => io.disconnect();
-  }, [seen]);
-  useEffect(() => {
     const c = ref.current;
-    if (!c || !seen) return;
+    if (!c) return;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const H = c.clientHeight || 30;
+    const color = colorOf(c, kind);
     const W = Math.ceil(w * dpr), HH = Math.ceil(H * dpr);
     if (c.width !== W || c.height !== HH) { c.width = W; c.height = HH; }
     const ctx = c.getContext('2d')!;
@@ -106,10 +117,11 @@ function Tile({ i, n, clip, data, pps, width }: { i: number; n: number; clip: Cl
     for (let x = 0; x <= w; x++) ctx.lineTo(x, mid - amp(vals[x]));
     for (let x = Math.ceil(w); x >= 0; x--) ctx.lineTo(x, mid + amp(vals[x]));
     ctx.closePath();
-    ctx.fillStyle = getComputedStyle(c).color;
+    ctx.fillStyle = color;
     ctx.fill();
     ctx.fillStyle = '#ff453a';
     for (let x = 0; x <= w; x++) if (vals[x] > 1) { ctx.fillRect(x, 0, 1, 2.5); ctx.fillRect(x, H - 2.5, 1, 2.5); }
-  });
+    // Everything that changes how it looks; a clip that only moves keeps its drawing.
+  }, [data, pps, w, x0, H, kind, redraw, around, clip.in, clip.out, clip.speed, clip.curve, clip.reverse, clip.freeze, clip.volume, clip.kf, clip.audio, clip.fadeIn, clip.fadeOut]);
   return <canvas ref={ref} className="ax-wave-tile" style={{ left: x0, width: w }} />;
 }

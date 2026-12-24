@@ -4,33 +4,38 @@ import { askAboutDuplicates, findDuplicates } from './review/duplicates';
 import { api, uploadFile, MediaItem } from './api';
 import { addToProject, dropFromProject, editor, projectMediaNames, toast, setProject, refreshMedia, looksLikeLut } from './editor';
 import * as engine from './engine';
-import { splitClip } from './anim';
 import { TextClipSpec, textClipsFor } from './text-styles';
 import { insertTemplate, isTemplateId } from './templates';
 import {
   Clip, ClipKind, Project, TextStyle, Track, TrackType, DEFAULT_TEXT,
-  clipDur, clipEnd, collides, freeStart, insertTrack, newClip, newTrack, projectDuration, trackAccepts, trackFor, uid,
+  clipDur, clipEnd, clipsOn, collides, fpsOf, frameFloor, freeStart, insertTrack, newClip, newTrack, projectDuration, tidyProject, toFrame, trackAccepts, trackFor, uid,
 } from './project';
+import { applyLinkage, canCut, copiesOf, mainTrack, playhead, splitClipsAt } from './timeline-actions';
+import { isLocked } from './track-tools';
 
 export const IMAGE_DURATION = 5;
 export const TEXT_DURATION = 3;
 
 // ---------------------------------------------------------------- transport
 
+/** Move the playhead: to a whole frame, or to the very end. */
 export function seek(t: number) {
   const s = editor.get();
-  const time = Math.min(Math.max(t, 0), Math.max(projectDuration(s.project), 0));
+  const end = projectDuration(s.project);
+  const time = t >= end ? end : Math.max(0, Math.min(end, toFrame(t, fpsOf(s.project))));
   editor.set({ time });
   engine.seeked(time);
 }
 
 export function togglePlay() {
-  engine.isPlaying() ? engine.pause() : engine.play();
+  if (!engine.isPlaying()) return engine.play();
+  engine.pause();
+  seek(playhead()); // stay on the frame that was showing
 }
 
 export function stepFrames(n: number) {
   engine.pause();
-  seek(editor.get().time + n / (editor.get().project.canvas.fps || 30));
+  seek(playhead() + n / fpsOf(editor.get().project));
 }
 
 export function select(ids: string[], openLayer = false) {
@@ -151,9 +156,10 @@ export async function removeMedia(item: MediaItem, used = editor.get().project.c
 
 // ---------------------------------------------------------------- adding clips
 
-function clipForMedia(item: MediaItem, track: string, start: number): Clip {
+function clipForMedia(item: MediaItem, track: string, start: number, fps: number): Clip {
   const kind: ClipKind = item.kind === 'audio' ? 'audio' : item.kind === 'image' ? 'image' : 'video';
-  const dur = kind === 'image' ? IMAGE_DURATION : item.duration;
+  // Whole frames, so the clip after it starts on one too. The leftover (under a frame) can't show anyway.
+  const dur = kind === 'image' ? toFrame(IMAGE_DURATION, fps) : frameFloor(item.duration, fps) || item.duration;
   return newClip(kind, track, start, dur, { media: item.name });
 }
 
@@ -161,7 +167,7 @@ function clipForMedia(item: MediaItem, track: string, start: number): Clip {
 export function adoptCanvas(p: Project, item: MediaItem): Project {
   if (!p.canvas.auto || item.kind === 'audio' || p.clips.some((c) => c.kind === 'video' || c.kind === 'image')) return p;
   const even = (n: number) => Math.max(2, Math.round(n / 2) * 2);
-  return { ...p, canvas: { ...p.canvas, w: even(item.width), h: even(item.height), fps: item.fps ? Math.round(item.fps * 100) / 100 : p.canvas.fps } };
+  return { ...p, canvas: { ...p.canvas, w: even(item.width), h: even(item.height), fps: item.fps ? Math.round(item.fps * 1000) / 1000 : p.canvas.fps } };
 }
 
 /** Find (or create) a track of `type` where [start, start+dur) is free. */
@@ -183,19 +189,19 @@ export function addMedia(item: MediaItem, at?: { track: string | null; start: nu
   setProject((p0) => {
     let p = adoptCanvas(p0, item);
     const type = trackFor(item.kind === 'audio' ? 'audio' : item.kind === 'image' ? 'image' : 'video');
-    const probe = clipForMedia(item, '', 0);
+    const probe = clipForMedia(item, '', 0, fpsOf(p));
     const dur = clipDur(probe);
     let track: string;
     let start: number;
     if (at) {
       const target = at.track ? p.tracks.find((t) => t.id === at.track) : undefined;
-      const s0 = Math.max(0, at.start);
+      const s0 = Math.max(0, toFrame(at.start, fpsOf(p)));
       if (at.track === 'new') {
         const t = newTrack(type, p);
         p = insertTrack(p, t);
         track = t.id;
         start = s0;
-      } else if (target && target.type === type && !collides(p, target.id, s0, s0 + dur, new Set())) {
+      } else if (target && target.type === type && !target.locked && !collides(p, target.id, s0, s0 + dur, new Set())) {
         track = target.id;
         start = s0;
       } else {
@@ -203,12 +209,12 @@ export function addMedia(item: MediaItem, at?: { track: string | null; start: nu
         start = s0;
       }
     } else if (type === 'media') {
-      let main = [...p.tracks].reverse().find((t) => t.type === 'media');
+      let main = [...p.tracks].reverse().find((t) => t.type === 'media' && !t.locked);
       if (!main) { main = newTrack('media', p); p = insertTrack(p, main); }
       track = main.id;
-      start = p.clips.filter((c) => c.track === main!.id).reduce((m, c) => Math.max(m, clipEnd(c)), 0);
+      start = clipsOn(p, main.id).reduce((m, c) => Math.max(m, clipEnd(c)), 0);
     } else {
-      start = editor.get().time;
+      start = frameFloor(editor.get().time, fpsOf(p));
       ({ p, track } = placeOnFreeTrack(p, type, start, dur));
     }
     clip = { ...probe, track, start };
@@ -238,13 +244,15 @@ export function addText(presetId = 'title', at?: { track: string | null; start: 
   const specs: TextClipSpec[] = preset
     ? [{ text: { ...DEFAULT_TEXT, ...preset.style }, x: preset.x ?? 0.5, y: preset.y, at: 0, dur: TEXT_DURATION, anim: {} }]
     : textClipsFor(presetId, TEXT_DURATION) ?? [{ text: { ...DEFAULT_TEXT, ...TEXT_PRESETS[0].style }, x: 0.5, y: TEXT_PRESETS[0].y, at: 0, dur: TEXT_DURATION, anim: {} }];
-  const start = Math.max(0, at?.start ?? editor.get().time);
+  const fps = fpsOf(editor.get().project);
+  const start = Math.max(0, at?.start === undefined ? playhead() : toFrame(at.start, fps));
+  for (const c of specs) { const end = toFrame(c.at + c.dur, fps); c.at = toFrame(c.at, fps); c.dur = end - c.at; }
   const span = Math.max(...specs.map((c) => c.at + c.dur));
   const ids: string[] = [];
   setProject((p0) => {
     let p = p0;
     let track: string;
-    const target = at?.track ? p.tracks.find((t) => t.id === at.track && t.type === 'text') : undefined;
+    const target = at?.track ? p.tracks.find((t) => t.id === at.track && t.type === 'text' && !t.locked) : undefined;
     if (at?.track === 'new') { const t = newTrack('text', p); p = insertTrack(p, t); track = t.id; }
     else if (target && !collides(p, target.id, start, start + span, new Set())) track = target.id;
     else ({ p, track } = placeOnFreeTrack(p, 'text', start, span));
@@ -269,85 +277,69 @@ export function updateText(id: string, patch: Partial<TextStyle>) {
 /** Split the selected clips (or every clip under the playhead) at the playhead. */
 export function splitAtPlayhead() {
   const s = editor.get();
-  const t = s.time;
-  const under = (c: Clip) => t > c.start + 0.01 && t < clipEnd(c) - 0.01;
-  let targets = s.project.clips.filter((c) => s.selection.includes(c.id) && under(c));
-  const locked = new Set(s.project.tracks.filter((x) => x.locked).map((x) => x.id));
-  if (!targets.length) targets = s.project.clips.filter((c) => under(c) && !locked.has(c.track));
+  const t = playhead();
+  const under = s.project.clips.filter((c) => !isLocked(s.project, c) && canCut(s.project, c, t));
+  const picked = under.filter((c) => s.selection.includes(c.id));
+  const targets = picked.length ? picked : under;
   if (!targets.length) return toast('Move the playhead over a clip to split it');
-  const ids = new Set(targets.map((c) => c.id));
-  const added: string[] = [];
-  setProject((p) => ({
-    ...p,
-    clips: p.clips.flatMap((c) => {
-      if (!ids.has(c.id)) return [c];
-      const [left, right] = splitClip(c, t - c.start, uid('c'));
-      added.push(right.id);
-      return [left, right];
-    }),
-  }));
+  let added: string[] = [];
+  setProject((p) => {
+    const cut = splitClipsAt(p, new Set(targets.map((c) => c.id)), t);
+    added = [...cut.right.values()];
+    return cut.p;
+  });
   select(added.length === 1 ? added : []);
 }
 
-/** Delete clips. With ripple on, later clips on the same track move left to close the gap. */
-export function deleteClips(ids = editor.get().selection) {
-  if (!ids.length) return;
-  const { ripple } = editor.get();
-  const gone = new Set(ids);
-  setProject((p) => {
-    let clips = p.clips.filter((c) => !gone.has(c.id));
-    if (ripple) {
-      for (const del of p.clips.filter((c) => gone.has(c.id)).sort((a, b) => b.start - a.start)) {
-        const d = clipDur(del);
-        clips = clips.map((c) => (c.track === del.track && c.start >= clipEnd(del) - 1e-4 ? { ...c, start: c.start - d } : c));
-      }
-    }
-    return { ...p, clips };
-  });
-  editor.set({ selection: [] });
-}
-
 export function duplicateClips(ids = editor.get().selection) {
-  if (!ids.length) return;
+  const src = editor.get().project.clips.filter((c) => ids.includes(c.id) && !isLocked(editor.get().project, c)).sort((a, b) => a.start - b.start);
+  if (!src.length) return;
   const added: string[] = [];
   setProject((p) => {
-    let clips = [...p.clips];
-    for (const id of ids) {
-      const c = clips.find((x) => x.id === id);
-      if (!c) continue;
-      const proj = { ...p, clips };
-      const start = freeStart(proj, c.track, clipEnd(c), clipDur(c), new Set());
-      const copy: Clip = { ...c, id: uid('c'), start: start ?? clipEnd(c) };
+    for (const copy of copiesOf(src)) {
+      const start = freeStart(p, copy.track, clipEnd(copy), clipDur(copy), new Set());
       if (start === null) continue;
-      clips = [...clips, copy];
+      p = { ...p, clips: [...p.clips, { ...copy, start }] };
       added.push(copy.id);
     }
-    return { ...p, clips };
+    return p;
   });
   select(added);
 }
 
-/** Trim the selected clip's start (Q) or end (W) to the playhead. */
+/**
+ * Trim a clip's start (Q) or end (W) to the playhead: the selected clip, else the one on the main
+ * track, else any other there. With the main track magnet on, its later clips close up.
+ */
 export function trimToPlayhead(side: 'start' | 'end') {
   const s = editor.get();
-  const t = s.time;
-  const c = s.project.clips.find((x) => s.selection.includes(x.id) && t > x.start && t < clipEnd(x))
-    ?? s.project.clips.find((x) => t > x.start && t < clipEnd(x));
+  const t = playhead();
+  const main = mainTrack(s.project)?.id;
+  const under = s.project.clips.filter((c) => !isLocked(s.project, c) && canCut(s.project, c, t));
+  const c = under.find((x) => s.selection.includes(x.id)) ?? under.find((x) => x.track === main) ?? under[0];
   if (!c) return;
-  const [left, right] = splitClip(c, t - c.start, c.id);
-  setProject((p) => ({ ...p, clips: p.clips.map((x) => (x.id === c.id ? (side === 'start' ? { ...right, fadeIn: c.fadeIn, anim: c.anim, transition: c.transition } : { ...left, fadeOut: c.fadeOut, anim: c.anim }) : x)) }));
+  setProject((p0) => {
+    const cut = splitClipsAt(p0, new Set([c.id]), t);
+    const [l, r] = [c.id, cut.right.get(c.id)].map((id) => cut.p.clips.find((x) => x.id === id)!);
+    const kept = side === 'start' ? { ...r, id: c.id, fadeIn: c.fadeIn, anim: c.anim, transition: c.transition } : { ...l, fadeOut: c.fadeOut, anim: c.anim };
+    const close = s.ripple && c.track === main ? (side === 'start' ? t - c.start : clipEnd(c) - t) : 0;
+    const clips = p0.clips.map((x) => (x.id === c.id ? { ...kept, start: close ? c.start : kept.start }
+      : close && x.track === c.track && x.start > c.start ? { ...x, start: x.start - close } : x));
+    return tidyProject(applyLinkage(p0, { ...p0, clips }));
+  });
 }
 
 /** Remove empty gaps on a track: clips slide left until they touch. */
 export function closeGaps(trackId: string) {
+  if (editor.get().project.tracks.find((t) => t.id === trackId)?.locked) return toast('That track is locked');
   setProject((p) => {
     let at = 0;
     const moved = new Map<string, number>();
-    for (const c of p.clips.filter((x) => x.track === trackId).sort((a, b) => a.start - b.start)) {
-      moved.set(c.id, at);
+    for (const c of clipsOn(p, trackId)) {
+      if (Math.abs(c.start - at) > 1e-6) moved.set(c.id, at);
       at += clipDur(c);
     }
-    return { ...p, clips: p.clips.map((c) => (moved.has(c.id) ? { ...c, start: moved.get(c.id)! } : c)) };
+    return moved.size ? applyLinkage(p, { ...p, clips: p.clips.map((c) => (moved.has(c.id) ? { ...c, start: moved.get(c.id)! } : c)) }) : p;
   });
 }
 

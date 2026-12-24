@@ -9,8 +9,8 @@
 
 import { createStore, useStore } from './store';
 import { editor, labelNext, setProject, toast } from './editor';
-import { Clip, Project, clipDur, clipEnd, nextAdjacent, prevAdjacent } from './project';
-import { applyLinkage, clampTransitions, mediaDuration, rippleTrim, trimClip, trimRange, trimsSource } from './timeline-actions';
+import { Clip, Project, clipDur, clipEnd, clipsOn, fpsOf, nextAdjacent, prevAdjacent, tidyProject, toFrame } from './project';
+import { applyLinkage, mediaDuration, rippleTrim, trimClip, trimRange, trimsSource } from './timeline-actions';
 import { isLocked } from './track-tools';
 
 export type EditTool = 'select' | 'ripple' | 'roll' | 'slip' | 'slide';
@@ -30,7 +30,7 @@ export function setTool(tool: EditTool) {
 }
 
 const EPS = 1e-6;
-const minDur = (p: Project) => 1 / (p.canvas.fps || 30);
+const minDur = (p: Project) => 1 / fpsOf(p);
 const name = (c: Clip) => (c.kind === 'text' ? c.text?.content.split('\n')[0] || 'text' : c.media ?? c.kind);
 const swap = (p: Project, ...cs: Clip[]): Project => {
   const m = new Map(cs.map((c) => [c.id, c]));
@@ -42,7 +42,7 @@ const swap = (p: Project, ...cs: Clip[]): Project => {
 /** Ripple trim on any track: the edge moves to `edge` and later clips on the track keep their distance. */
 export function rippleEdit(p: Project, c: Clip, side: 'l' | 'r', edge: number): Project {
   const { lo, hi } = trimRange(p, c, side, true);
-  return clampTransitions(applyLinkage(p, rippleTrim(p, c, side, Math.max(lo, Math.min(hi, edge)))));
+  return tidyProject(applyLinkage(p, rippleTrim(p, c, side, Math.max(lo, Math.min(hi, edge)))));
 }
 
 // ---------------------------------------------------------------- roll
@@ -65,7 +65,7 @@ export function rollRange(p: Project, left: Clip, right: Clip): { lo: number; hi
 export function rollEdit(p: Project, left: Clip, right: Clip, cut: number): Project {
   const { lo, hi } = rollRange(p, left, right);
   const x = Math.max(lo, Math.min(hi, cut));
-  return clampTransitions(applyLinkage(p, swap(p, trimClip(left, 'r', x), trimClip(right, 'l', x))));
+  return tidyProject(applyLinkage(p, swap(p, trimClip(left, 'r', x), trimClip(right, 'l', x))));
 }
 
 // ---------------------------------------------------------------- slip
@@ -91,7 +91,7 @@ export function slipEdit(p: Project, c: Clip, ds: number): Project {
 export function slideRange(p: Project, c: Clip): { lo: number; hi: number } {
   const md = minDur(p);
   const prev = prevAdjacent(p, c), next = nextAdjacent(p, c);
-  const others = p.clips.filter((o) => o.track === c.track && o.id !== c.id);
+  const others = clipsOn(p, c.track).filter((o) => o.id !== c.id);
   let lo: number, hi: number;
   if (prev) {
     const r = trimRange(p, prev, 'r', true);
@@ -122,7 +122,7 @@ export function slideEdit(p: Project, c: Clip, dt: number): Project {
   const moved: Clip[] = [{ ...c, start: c.start + d }];
   if (prev) moved.push(trimClip(prev, 'r', clipEnd(prev) + d));
   if (next) moved.push(trimClip(next, 'l', next.start + d));
-  return clampTransitions(applyLinkage(p, swap(p, ...moved)));
+  return tidyProject(applyLinkage(p, swap(p, ...moved)));
 }
 
 // ---------------------------------------------------------------- store-level (one undo step each)
@@ -140,7 +140,7 @@ export function rippleTrimBy(id: string, side: 'l' | 'r', dt: number) {
   const c = find(id);
   if (!guard(c, 'ripple trim')) return;
   labelNext(`Ripple trim ${name(c)}`);
-  setProject((p) => rippleEdit(p, c, side, (side === 'l' ? c.start : clipEnd(c)) + dt));
+  setProject((p) => rippleEdit(p, c, side, toFrame((side === 'l' ? c.start : clipEnd(c)) + dt, fpsOf(p))));
 }
 
 /** Roll the cut at clip `id`'s edge by `dt` timeline seconds. */
@@ -150,7 +150,7 @@ export function rollCutBy(id: string, side: 'l' | 'r', dt: number) {
   const cut = cutAt(editor.get().project, c, side);
   if (!cut) { toast('Roll needs two clips that touch'); return; }
   labelNext(`Roll edit ${name(cut.left)} | ${name(cut.right)}`);
-  setProject((p) => rollEdit(p, cut.left, cut.right, clipEnd(cut.left) + dt));
+  setProject((p) => rollEdit(p, cut.left, cut.right, toFrame(clipEnd(cut.left) + dt, fpsOf(p))));
 }
 
 /** Slip clip `id`'s source by `ds` source seconds. */
@@ -167,7 +167,7 @@ export function slideBy(id: string, dt: number) {
   const c = find(id);
   if (!guard(c, 'slide')) return;
   labelNext(`Slide ${name(c)}`);
-  setProject((p) => slideEdit(p, c, dt));
+  setProject((p) => slideEdit(p, c, toFrame(c.start + dt, fpsOf(p)) - c.start));
 }
 
 // ---------------------------------------------------------------- two-up preview while trimming

@@ -4,6 +4,7 @@ import { useEditor } from '../../lib/editor';
 import { seek } from '../../lib/actions';
 import { api, MediaItem } from '../../lib/api';
 import { Clip, Sequence, clipDur, clipEnd } from '../../lib/project';
+import { ALT_KEY } from '../../lib/keymap';
 import { colorById } from '../../lib/track-tools';
 import { keyframeTimes, sourceTimeAt } from '../../lib/anim';
 import { loadSticker, stickerById, stickerCanvas } from '../../lib/stickers';
@@ -44,7 +45,15 @@ interface Props {
   locked?: boolean;
   /** Kind 'compound': its nested timeline (name and the mini view inside the block). */
   seq?: Sequence;
+  /** The part in view, in px from the clip's start; 0..Infinity when all of it is. Only that is drawn. */
+  from: number;
+  to: number;
+  /** Zoom that waveforms are drawn at (follows `pps` when zooming stops). */
+  drawPps: number;
 }
+
+/** Below this width a clip is just its color: nothing inside could be seen or grabbed. */
+const BARE_W = 10;
 
 export function clipLabel(c: Clip): string {
   if (c.kind === 'text') return c.text?.content.split('\n')[0] || 'Text';
@@ -56,22 +65,23 @@ export function clipLabel(c: Clip): string {
 
 const fmtSpeed = (v: number) => (v >= 10 ? Math.round(v) : Math.round(v * 100) / 100).toString() + '×';
 
-export const ClipBlock = memo(function ClipBlock({ clip, pps, selected, focus, item, height, h, locked, seq }: Props) {
+export const ClipBlock = memo(function ClipBlock({ clip, pps, selected, focus, item, height, h, locked, seq, from, to, drawPps }: Props) {
   const stab = useEditor((s) => s.stab);
   const tall = useAudioView((s) => s.tall);
   const rev = useEditor((s) => (clip.reverse && clip.media ? s.rev[clip.media] : undefined));
   const st = stabOf(clip, stab);
   const dur = clipDur(clip);
   const w = Math.max(2, dur * pps);
+  to = Math.min(to, w);
   const label = clip.kind === 'compound' ? seq?.name ?? 'Compound clip' : clipLabel(clip);
   const color = colorById(clip.color);
   const inner = height - 4;
   const narrow = w < 44;
-  const kfs = focus ? keyframeTimes(clip).filter((t) => t >= -1e-3 && t <= dur + 1e-3) : [];
+  const kfs = focus ? keyframeTimes(clip).filter((t) => t >= -1e-3 && t <= dur + 1e-3 && t * pps >= from && t * pps <= to) : [];
   const timed = (clip.kind === 'video' || clip.kind === 'audio') && !clip.freeze;
   const speedBadge = timed && (clip.curve && clip.curve.length >= 2 ? 'curve' : Math.abs((clip.speed || 1) - 1) > 1e-3 ? fmtSpeed(clip.speed) : null);
   const tip = [label, fmtTime(dur), speedBadge === 'curve' ? 'speed curve' : speedBadge, clip.reverse && 'reversed', clip.freeze && 'freeze frame',
-    clip.disabled && 'disabled', clip.group && 'grouped (⌥-click to pick one part)', clip.kind === 'compound' && 'double-click to open', locked && 'track locked'].filter(Boolean).join(' · ');
+    clip.disabled && 'disabled', clip.group && `grouped (${ALT_KEY}-click to pick one part)`, clip.kind === 'compound' && 'double-click to open', locked && 'track locked'].filter(Boolean).join(' · ');
 
   return (
     <div
@@ -82,14 +92,16 @@ export const ClipBlock = memo(function ClipBlock({ clip, pps, selected, focus, i
       onDoubleClick={(e) => { e.stopPropagation(); h.current.open(clip); }}
       onContextMenu={(e) => h.current.menu(e, clip)}
       title={tip}
+      data-clip={clip.id}
     >
-      {clip.kind === 'video' && item && <Filmstrip clip={clip} item={item} pps={pps} width={w} h={inner} />}
+      {w >= BARE_W && <>
+      {clip.kind === 'video' && item && <Filmstrip clip={clip} item={item} pps={pps} from={from} to={to} h={inner} />}
       {clip.kind === 'image' && item && <div className="tl-image" style={{ backgroundImage: `url(${api.thumbUrl(item.name)})` }} />}
-      {clip.kind === 'audio' && item && <Waveform clip={clip} pps={pps} width={w} />}
-      {clip.kind === 'audio' && item && <BeatTicks clip={clip} pps={pps} duration={item.duration} />}
-      {clip.kind === 'video' && item?.hasAudio && !clip.freeze && <Waveform clip={clip} pps={pps} width={w} band={tall ? 30 : 15} />}
-      {clip.kind === 'sticker' && clip.sticker && <StickerStrip id={clip.sticker} width={w} h={inner} />}
-      {clip.kind === 'compound' && seq && <NestView clip={clip} seq={seq} pps={pps} h={inner} />}
+      {clip.kind === 'audio' && item && <Waveform clip={clip} pps={pps} drawPps={drawPps} from={from} to={to} height={Math.max(8, inner - 18)} />}
+      {clip.kind === 'audio' && item && <BeatTicks clip={clip} pps={pps} from={from} to={to} duration={item.duration} />}
+      {clip.kind === 'video' && item?.hasAudio && !clip.freeze && <Waveform clip={clip} pps={pps} drawPps={drawPps} from={from} to={to} height={tall ? 30 : 15} band={tall ? 30 : 15} />}
+      {clip.kind === 'sticker' && clip.sticker && <StickerStrip id={clip.sticker} width={w} from={from} to={to} h={inner} />}
+      {clip.kind === 'compound' && seq && <NestView clip={clip} seq={seq} pps={pps} from={from} to={to} h={inner} />}
       {color && <i className="tlx-label-bar" />}
       {clip.fadeIn > 0 && <i className="tl-fade in" style={{ width: Math.min(w, clip.fadeIn * pps) }} />}
       {clip.fadeOut > 0 && <i className="tl-fade out" style={{ width: Math.min(w, clip.fadeOut * pps) }} />}
@@ -135,11 +147,11 @@ export const ClipBlock = memo(function ClipBlock({ clip, pps, selected, focus, i
           style={{ left: t * pps }}
           title={`Keyframe at ${fmtTime(clip.start + t)} · click to go there`}
           onPointerDown={(e) => e.stopPropagation()}
-          onClick={(e) => { e.stopPropagation(); seek(clip.start + t + 1e-4); }}
+          onClick={(e) => { e.stopPropagation(); seek(clip.start + t); }}
         ><Diamond size={9} strokeWidth={2.4} /></button>
       ))}
       {focus && !locked && w > 50 && inner >= 28 && (clip.kind === 'audio' || (clip.kind === 'video' && item?.hasAudio && !clip.freeze)) && !audioOf(clip).mute && (
-        <VolumeLine clip={clip} pps={pps} height={inner} />
+        <VolumeLine clip={clip} pps={pps} height={inner} from={from} to={to} onMove={(e) => h.current.move(e, clip)} />
       )}
       {focus && clip.kind !== 'effect' && w > 40 && (
         <>
@@ -149,6 +161,7 @@ export const ClipBlock = memo(function ClipBlock({ clip, pps, selected, focus, i
       )}
       {!locked && <div className="tl-trim l" onPointerDown={(e) => h.current.trim(e, clip, 'l')} />}
       {!locked && <div className="tl-trim r" onPointerDown={(e) => h.current.trim(e, clip, 'r')} />}
+      </>}
     </div>
   );
 });
@@ -156,7 +169,7 @@ export const ClipBlock = memo(function ClipBlock({ clip, pps, selected, focus, i
 const NEST_COLORS: Record<string, string> = { video: '#3d7ea6', image: '#3f8f6b', text: '#c9a227', audio: '#2f9e6e', sticker: '#b0559a', effect: '#7d55c7', compound: '#5a6a8a' };
 
 /** A compound clip's content in miniature: one thin row per nested track. */
-function NestView({ clip, seq, pps, h }: { clip: Clip; seq: Sequence; pps: number; h: number }) {
+function NestView({ clip, seq, pps, from, to, h }: { clip: Clip; seq: Sequence; pps: number; from: number; to: number; h: number }) {
   const rows = seq.tracks.length || 1;
   const top = 16, avail = Math.max(6, h - top - 3);
   const rh = Math.max(2, Math.min(9, avail / rows - 1));
@@ -164,7 +177,7 @@ function NestView({ clip, seq, pps, h }: { clip: Clip; seq: Sequence; pps: numbe
     <div className="tlx-nest">
       {seq.clips.map((n) => {
         const a = Math.max(n.start, clip.in), b = Math.min(clipEnd(n), clip.out);
-        if (b <= a) return null;
+        if (b <= a || (b - clip.in) * pps < from || (a - clip.in) * pps > to) return null;
         const row = Math.max(0, seq.tracks.findIndex((t) => t.id === n.track));
         return <i key={n.id} style={{ left: (a - clip.in) * pps, width: Math.max(1, (b - a) * pps - 1), top: top + row * (rh + 1), height: rh, background: NEST_COLORS[n.kind] ?? '#666', opacity: n.disabled ? 0.35 : 0.9 }} />;
       })}
@@ -173,19 +186,16 @@ function NestView({ clip, seq, pps, h }: { clip: Clip; seq: Sequence; pps: numbe
 }
 
 /** Filmstrip tiles at the clip's aspect ratio, each showing the source frame under it (speed, reverse and freeze aware). */
-function Filmstrip({ clip, item, pps, width, h }: { clip: Clip; item: MediaItem; pps: number; width: number; h: number }) {
+function Filmstrip({ clip, item, pps, from, to, h }: { clip: Clip; item: MediaItem; pps: number; from: number; to: number; h: number }) {
   const tileW = Math.max(24, h * ((item.width || 16) / (item.height || 9)));
-  const count = Math.min(300, Math.ceil(width / tileW));
   const url = api.filmstripUrl(item.name);
   const tiles = [];
-  for (let i = 0; i < count; i++) {
+  for (let i = Math.floor(from / tileW); i * tileW < to; i++) {
     const src = sourceTimeAt(clip, ((i + 0.5) * tileW) / pps);
     const frame = Math.min(STRIP_FRAMES - 1, Math.max(0, Math.floor((src / Math.max(item.duration, 0.01)) * STRIP_FRAMES)));
-    tiles.push(
-      <i key={i} style={{ left: i * tileW, width: tileW, backgroundImage: `url(${url})`, backgroundSize: `${STRIP_FRAMES * tileW}px 100%`, backgroundPosition: `${-frame * tileW}px 0` }} />,
-    );
+    tiles.push(<i key={i} style={{ left: i * tileW, backgroundPosition: `${-frame * tileW}px 0` }} />);
   }
-  return <div className="tl-strip">{tiles}</div>;
+  return <div className="tl-strip tlx-strip" style={{ ['--tile' as string]: `${tileW}px`, ['--strip' as string]: `url("${url}")`, ['--strip-w' as string]: `${STRIP_FRAMES * tileW}px` }}>{tiles}</div>;
 }
 
 const stickerThumbs = new Map<string, string>();
@@ -206,7 +216,7 @@ function stickerThumb(id: string): string | null {
 }
 
 /** The sticker art repeated along the clip, like a filmstrip. */
-function StickerStrip({ id, width, h }: { id: string; width: number; h: number }) {
+function StickerStrip({ id, width, from, to, h }: { id: string; width: number; from: number; to: number; h: number }) {
   const [url, setUrl] = useState(() => stickerThumb(id));
   useEffect(() => {
     if (url) return;
@@ -217,16 +227,18 @@ function StickerStrip({ id, width, h }: { id: string; width: number; h: number }
   if (!url) return null;
   const size = Math.max(16, h - 18);
   const step = size * 2.4;
-  const n = Math.min(60, Math.max(1, Math.floor((width - 8) / step) || 1));
+  const n = Math.max(1, Math.floor((width - 8) / step) || 1);
+  const shown: number[] = [];
+  for (let i = Math.max(0, Math.floor((from - 8 - size) / step)); i < n && i * step < to; i++) shown.push(i);
   return (
     <div className="tlx-stk">
-      {Array.from({ length: n }, (_, i) => <img key={i} src={url} alt="" style={{ left: 8 + i * step, width: size, height: size }} />)}
+      {shown.map((i) => <img key={i} src={url} alt="" style={{ left: 8 + i * step, width: size, height: size }} />)}
     </div>
   );
 }
 
 /** The music's beat as ticks (taller on every 4th beat). Thins out when zoomed far out. */
-function BeatTicks({ clip, pps, duration }: { clip: Clip; pps: number; duration: number }) {
+function BeatTicks({ clip, pps, from, to, duration }: { clip: Clip; pps: number; from: number; to: number; duration: number }) {
   const { times, bpm } = useClipBeats(clip, duration);
   if (!times.length) return null;
   const gap = (60 / Math.max(1, bpm)) * pps; // px between beats
@@ -234,7 +246,7 @@ function BeatTicks({ clip, pps, duration }: { clip: Clip; pps: number; duration:
   if (!step) return null;
   return (
     <div className="tl-beats" title={`${Math.round(bpm)} BPM`}>
-      {times.map((t, i) => (i % step ? null : <i key={i} className={i % 4 === 0 ? 'bar' : undefined} style={{ left: (t - clip.start) * pps }} />))}
+      {times.map((t, i) => (i % step || (t - clip.start) * pps < from || (t - clip.start) * pps > to ? null : <i key={i} className={i % 4 === 0 ? 'bar' : undefined} style={{ left: (t - clip.start) * pps }} />))}
     </div>
   );
 }
