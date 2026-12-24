@@ -42,6 +42,25 @@ test('multicam: synced by sound to within a frame, then cut between angles', asy
   assert.deepEqual(cams.map((c) => c.media), ['camA.mp4', 'camB.mp4']);
   assert.ok(Math.abs(cams[0].start - cams[0].in - (cams[1].start - cams[1].in) + 3.4) < 0.02, 'still in sync after the cut');
   assert.ok(cams.every((c) => c.audio.mute), 'only the recorder is heard');
+  // The panel's angles follow the playhead, and nothing is drawn while the edit sits still.
+  const { off, frames } = await a.page.evaluate(async () => {
+    const q = window.__qveDebug, wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    q.editor.set({ leftTab: 'multicam' });
+    for (let i = 0; i < 100 && !([...document.querySelectorAll('.mc-tile video')].length === 2 && [...document.querySelectorAll('.mc-tile video')].every((v) => v.readyState >= 2)); i++) await wait(100);
+    q.actions.seek(7);
+    await wait(1500);
+    const p = q.editor.get().project, c = p.clips.find((x) => x.media === 'camA.mp4');
+    const off = Math.abs(document.querySelector('.mc-tile video').currentTime - (7 - c.start + c.in));
+    const raf = window.requestAnimationFrame;
+    let frames = 0;
+    window.requestAnimationFrame = (fn) => { frames++; return raf(fn); };
+    await wait(1000);
+    window.requestAnimationFrame = raf;
+    q.editor.set({ leftTab: 'media' });
+    return { off, frames };
+  });
+  assert.ok(off < 0.05, `the first angle is ${off} s off the playhead`);
+  assert.equal(frames, 0, 'drawing while paused');
 });
 
 test('transcript: fillers come out of the video, and back with undo', async () => {

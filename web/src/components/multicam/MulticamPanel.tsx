@@ -145,12 +145,12 @@ function Monitor({ group, groups, onGroup }: { group: MulticamGroup; groups: Mul
     return () => { live = false; };
   }, [group.id, cams.join(',')]);
 
-  // Keep every angle on the group's clock at the playhead.
+  // Keep every angle on the group's clock at the playhead: while playing, and after each change or finished seek when paused.
   useEffect(() => {
     let raf = 0;
     const tick = () => {
-      raf = requestAnimationFrame(tick);
       const s = editor.get();
+      raf = s.playing ? requestAnimationFrame(tick) : 0;
       const at = groupTimeAt(s.project, s.time);
       const here = !!at && at.group.id === group.id;
       setHere(here);
@@ -171,8 +171,16 @@ function Monitor({ group, groups, onGroup }: { group: MulticamGroup; groups: Mul
         }
       });
     };
-    raf = requestAnimationFrame(tick);
-    return () => { cancelAnimationFrame(raf); vids.current.forEach((v) => v?.pause()); };
+    const wake = () => { raf ||= requestAnimationFrame(tick); };
+    wake();
+    const unsub = editor.subscribe(wake);
+    const els = vids.current.filter((v): v is HTMLVideoElement => !!v);
+    for (const v of els) for (const e of ['loadedmetadata', 'seeked']) v.addEventListener(e, wake);
+    return () => {
+      unsub();
+      cancelAnimationFrame(raf);
+      for (const v of els) { for (const e of ['loadedmetadata', 'seeked']) v.removeEventListener(e, wake); v.pause(); }
+    };
   }, [group.id, cams.join(','), urls]);
 
   const pick = (src: number) => {
