@@ -468,7 +468,7 @@ export function visibleAt(p: Project, t: number): Clip[] {
     for (let k = 0; k < list.length; k++) {
       const c = list[k], next = list[k + 1];
       const before = c.transition && k && Math.abs(clipEnd(list[k - 1]) - c.start) < ADJ ? c.transition.dur / 2 : 0;
-      if (t < c.start - before) break; // the rest of the track is later still
+      if (t < c.start - before) continue; // not the end: mid-drag, a later clip's long transition can start before a short one
       let end = clipEnd(c);
       if (next && Math.abs(next.start - end) < ADJ) {
         // Touching clips can overlap by a rounding error: at the cut only the new one shows.
