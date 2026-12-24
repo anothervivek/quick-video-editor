@@ -23,6 +23,7 @@ export interface AnimationDef {
   at: (p: number, kind: AnimKind) => Partial<AnimOffset>;
 }
 
+const TAU = Math.PI * 2;
 const outCubic = (x: number) => 1 - Math.pow(1 - x, 3);
 const outBack = (x: number) => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); };
 /** Springy settle: overshoots about 13%, then 2%, then rests (a damped cosine). */
@@ -36,7 +37,11 @@ const outBounce = (x: number) => {
   return n * (x -= 2.625 / d) * x + 0.984375;
 };
 const smooth = (x: number) => x * x * (3 - 2 * x);
-const TAU = Math.PI * 2;
+const outExpo = (x: number) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * x));
+/** Elastic settle: a rubber band snapping into place. */
+const outElastic = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : Math.pow(2, -10 * x) * Math.sin((x * 10 - 0.75) * (TAU / 3)) + 1);
+/** Repeatable 0..1 noise for step n. */
+const hash = (n: number) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
 
 export const ANIMATIONS: AnimationDef[] = [
   { id: 'fade', name: 'Fade', kinds: ['in', 'out'], at: (p) => ({ opacity: smooth(p) }) },
@@ -57,6 +62,17 @@ export const ANIMATIONS: AnimationDef[] = [
   { id: 'word-reveal', name: 'Word by word', kinds: ['in', 'out'], textOnly: true, at: (p) => ({ reveal: p, revealStyle: 'words' }) },
   { id: 'letters-rise', name: 'Letters rise', kinds: ['in', 'out'], textOnly: true, at: (p) => ({ reveal: p, revealStyle: 'rise' }) },
   { id: 'letters-fade', name: 'Letters fade', kinds: ['in', 'out'], textOnly: true, at: (p) => ({ reveal: p, revealStyle: 'fade' }) },
+  { id: 'zoom-blur', name: 'Zoom blur', kinds: ['in', 'out'], at: (p) => ({ scale: 1.35 - 0.35 * outCubic(p), blur: 30 * (1 - outCubic(p)), opacity: Math.min(1, p * 2.5) }) },
+  { id: 'whip-left', name: 'Whip left', kinds: ['in', 'out'], at: (p) => ({ dx: 0.9 * (1 - outExpo(p)), blur: 45 * (1 - outExpo(p)), opacity: Math.min(1, p * 4) }) },
+  { id: 'whip-right', name: 'Whip right', kinds: ['in', 'out'], at: (p) => ({ dx: -0.9 * (1 - outExpo(p)), blur: 45 * (1 - outExpo(p)), opacity: Math.min(1, p * 4) }) },
+  { id: 'rise-blur', name: 'Rise & blur', kinds: ['in', 'out'], at: (p) => ({ dy: 0.12 * (1 - outCubic(p)), blur: 24 * (1 - outCubic(p)), opacity: outCubic(p) }) },
+  { id: 'stamp', name: 'Stamp', kinds: ['in'], at: (p) => ({ scale: 1 + 1.2 * Math.pow(1 - outCubic(Math.min(1, p * 1.4)), 2) - 0.04 * Math.sin(Math.min(1, Math.max(0, (p - 0.7) / 0.3)) * Math.PI), opacity: Math.min(1, p * 4) }) },
+  { id: 'elastic', name: 'Elastic', kinds: ['in'], at: (p) => ({ scale: Math.max(0.01, outElastic(p)), opacity: Math.min(1, p * 6) }) },
+  { id: 'bounce-up', name: 'Bounce up', kinds: ['in'], at: (p) => ({ dy: 0.35 * (1 - spring(p)), opacity: Math.min(1, p * 4) }) },
+  { id: 'swing', name: 'Swing', kinds: ['in', 'out'], at: (p) => ({ rot: 28 * (1 - spring(p)), dy: 0.05 * (1 - outCubic(p)), opacity: Math.min(1, p * 3) }) },
+  { id: 'tilt', name: 'Tilt in', kinds: ['in', 'out'], at: (p) => ({ rot: -12 * (1 - outCubic(p)), dy: 0.15 * (1 - outCubic(p)), scale: 0.9 + 0.1 * outCubic(p), opacity: outCubic(p) }) },
+  { id: 'roll', name: 'Roll', kinds: ['in', 'out'], at: (p) => ({ rot: -360 * (1 - outCubic(p)), dx: -0.5 * (1 - outCubic(p)), opacity: Math.min(1, p * 2) }) },
+  { id: 'glitch', name: 'Glitch', kinds: ['in', 'out'], at: (p) => { const n = Math.floor(p * 18), k = 1 - smooth(p); return { dx: (hash(n) - 0.5) * 0.12 * k, dy: (hash(n + 50) - 0.5) * 0.03 * k, opacity: p > 0.92 || hash(n + 9) > 0.35 * k ? 1 : 0.15 }; } },
   // Loops
   { id: 'pulse', name: 'Pulse', kinds: ['loop'], at: (p) => ({ scale: 1 + 0.06 * Math.sin(p * TAU) }) },
   { id: 'float', name: 'Float', kinds: ['loop'], at: (p) => ({ dy: 0.015 * Math.sin(p * TAU) }) },
@@ -65,6 +81,11 @@ export const ANIMATIONS: AnimationDef[] = [
   { id: 'flicker', name: 'Flicker', kinds: ['loop'], at: (p) => ({ opacity: 0.75 + 0.25 * Math.abs(Math.sin(p * TAU * 3)) }) },
   { id: 'heartbeat', name: 'Heartbeat', kinds: ['loop'], at: (p) => ({ scale: 1 + 0.08 * Math.max(0, Math.sin(p * TAU * 2)) ** 8 }) },
   { id: 'rotate', name: 'Rotate', kinds: ['loop'], at: (p) => ({ rot: p * 360 }) },
+  { id: 'breathe', name: 'Breathe', kinds: ['loop'], at: (p) => ({ scale: 1 + 0.025 * (1 - Math.cos(p * TAU)) }) },
+  { id: 'wobble', name: 'Wobble', kinds: ['loop'], at: (p) => ({ rot: 3 * Math.sin(p * TAU * 2), scale: 1 + 0.03 * Math.sin(p * TAU * 2 + 1.2) }) },
+  { id: 'jiggle', name: 'Jiggle', kinds: ['loop'], at: (p) => ({ rot: 2.5 * Math.sin(p * TAU * 6) * Math.max(0, Math.sin(p * TAU)) }) },
+  { id: 'orbit', name: 'Orbit', kinds: ['loop'], at: (p) => ({ dx: 0.012 * Math.cos(p * TAU), dy: 0.012 * Math.sin(p * TAU) }) },
+  { id: 'ken-burns', name: 'Slow zoom', kinds: ['loop'], at: (p) => ({ scale: 1 + 0.08 * smooth(1 - Math.abs(1 - 2 * p)) }) },
 ];
 
 export const animationsFor = (kind: AnimKind, isText: boolean) =>
