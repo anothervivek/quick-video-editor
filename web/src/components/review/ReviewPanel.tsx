@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
+import { useBusyTask } from '../../lib/busy';
 import { AlertTriangle, Check, CheckCircle2, ClipboardCheck, MessageSquare, RotateCcw, Trash2, Wand2 } from 'lucide-react';
 import { PanelHead } from '../library/PanelHead';
 import { editor, toast, useEditor } from '../../lib/editor';
@@ -87,6 +88,7 @@ function Comments() {
 function EditCheck() {
   const [issues, setIssues] = useState<EditIssue[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  useBusyTask(busy && 'Checking the edit');
   const [deep, setDeep] = useState(false);
   const run = async () => {
     setBusy('Checking…');

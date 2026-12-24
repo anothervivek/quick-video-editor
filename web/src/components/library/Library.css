@@ -143,3 +143,10 @@
 .looks-paste input { flex: 1; min-width: 0; font: 11px var(--mono); }
 .looks button.link { color: var(--accent); padding: 0; font: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .looks-head .look-frame { margin-right: auto; width: 22px; height: 22px; }
+
+/* Effects on the selected clip (EffectsPanel) */
+.fx-applied { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 8px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--line); }
+.fx-applied > .small:first-child { width: 100%; }
+.fx-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 6px 3px 9px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); font-size: 11px; }
+.fx-chip:hover { background: color-mix(in srgb, #ff7b72 22%, transparent); color: #ff7b72; }
+.fx-applied .link { color: var(--muted); text-decoration: underline; padding: 0 4px; }

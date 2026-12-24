@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useBusyTask } from '../../lib/busy';
 import {
   AlignCenter, AlignLeft, AlignRight, AudioLines, Bold, CaseLower, CaseSensitive, CaseUpper, Italic, Loader2, Play, Square, Underline,
 } from 'lucide-react';
@@ -190,6 +191,7 @@ function SpeechBody({ clip }: { clip: Clip }) {
   const [error, setError] = useState('');
   const [prefs, setPrefs] = useState(loadPrefs);
   const [busy, setBusy] = useState(false);
+  useBusyTask(busy && 'Making the voiceover');
   const [playing, setPlaying] = useState(false);
   useEffect(() => {
     ttsVoices().then(setVoices).catch((e) => setError((e as Error).message));

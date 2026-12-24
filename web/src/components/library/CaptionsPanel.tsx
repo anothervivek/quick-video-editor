@@ -1,4 +1,7 @@
 import { ReactNode, useEffect, useRef, useState } from 'react';
+import { useBusyTask } from '../../lib/busy';
+
+const BUSY_LABEL: Record<string, string> = { captions: 'Making captions', tighten: 'Tightening speech', silence: 'Removing silences', filler: 'Cutting filler words', scenes: 'Finding scene changes', beats: 'Marking beats' };
 import { AudioLines, Download, Eraser, FileUp, Film, ListChecks, Scissors, Sparkles, Trash2, UserRound, Wand2, X } from 'lucide-react';
 import { PanelHead } from './PanelHead';
 import { Segmented, Slider, Switch } from '../Controls';
@@ -32,6 +35,7 @@ interface Busy { what: string; progress: number | null; label: string }
 export function CaptionsPanel() {
   const [opts, setOpts] = useState<CaptionOptions>(loadOpts);
   const [busy, setBusy] = useState<Busy | null>(null);
+  useBusyTask(busy && (BUSY_LABEL[busy.what] ?? 'Working'), busy?.progress ?? null);
   const [models, setModels] = useState<ModelStatus | null>(null);
   const cancel = useRef<{ canceled: boolean } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);

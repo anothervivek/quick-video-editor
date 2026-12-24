@@ -28,3 +28,10 @@
 .xq-label { color: var(--dim); font-size: 10.5px; font-family: var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
 .xq-label.xq-bad { white-space: normal; font-family: inherit; }
 .xq-link:hover { color: var(--accent); }
+
+/* Working chip (WorkChip.tsx) */
+.wk-label { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.wk-spin { animation: wk-spin 0.9s linear infinite; color: var(--accent); flex: none; }
+@keyframes wk-spin { to { transform: rotate(360deg); } }
+.wk-indet { animation: wk-slide 1.2s ease-in-out infinite; }
+@keyframes wk-slide { 0% { margin-left: -30%; } 100% { margin-left: 100%; } }

@@ -10,7 +10,7 @@ interface Props {
   still: (out: HTMLCanvasElement) => void;
   /** Animated frame at t seconds since hover started. */
   frame: (t: number, out: HTMLCanvasElement) => void;
-  onClick: () => void;
+  onClick: (e: React.MouseEvent) => void;
   onDragStart: (e: React.DragEvent) => void;
   title?: string;
   on?: boolean;

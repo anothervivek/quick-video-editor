@@ -1,4 +1,5 @@
 import { ReactNode, useEffect, useState } from 'react';
+import { useBusyTask } from '../../lib/busy';
 import {
   AudioLines, AudioWaveform, Bot, Building2, Loader2, Megaphone, Mic, MoveDown, Music2, Phone, Repeat2, Rabbit, Scissors, Sparkles, VolumeX,
 } from 'lucide-react';
@@ -74,6 +75,7 @@ export function AudioTab({ clip }: { clip: Clip }) {
   const duck = role !== 'dialogue' ? duckSummary(project, clip) : null;
   const [every, setEvery] = useState<1 | 2 | 4>(2);
   const [busy, setBusy] = useState<string | null>(null);
+  useBusyTask(busy && 'Working on the audio');
   const run = async (id: string, fn: () => Promise<string>) => {
     setBusy(id);
     try { toast(await fn()); } catch (e) { toast((e as Error).message); } finally { setBusy(null); }

@@ -8,6 +8,7 @@ import { colorById } from '../../lib/track-tools';
 import { keyframeTimes, sourceTimeAt } from '../../lib/anim';
 import { loadSticker, stickerById, stickerCanvas } from '../../lib/stickers';
 import { effectName } from '../../lib/timeline-actions';
+import { effectById } from '../../lib/effects';
 import { stabOf } from '../../lib/stabilize';
 import { SmoothBadge } from '../inspector/SmoothSlowMo';
 import { fmtTime } from '../Controls';
@@ -100,8 +101,13 @@ export const ClipBlock = memo(function ClipBlock({ clip, pps, selected, focus, i
         {clip.disabled && <EyeOff size={11} strokeWidth={2} />}
         {label}
       </span>
-      {!narrow && (speedBadge || clip.reverse || clip.freeze || st || (clip.smooth && clip.smooth !== 'off') || audioOf(clip).mute || audioOf(clip).fx.length > 0) && (
+      {!narrow && (speedBadge || clip.reverse || clip.freeze || st || (clip.smooth && clip.smooth !== 'off') || audioOf(clip).mute || audioOf(clip).fx.length > 0 || clip.effects.length > 0) && (
         <span className="tlx-badges">
+          {clip.effects.length > 0 && clip.kind !== 'effect' && (
+            <span className="tlx-badge tlx-fx-badge" title={'Effects: ' + clip.effects.map((e) => effectById(e.id)?.name ?? e.id).join(', ')}>
+              <Sparkles size={10} strokeWidth={2.2} />{clip.effects.length > 1 && <span className="num">{clip.effects.length}</span>}
+            </span>
+          )}
           {audioOf(clip).mute && <span className="tlx-badge" title="Clip muted"><VolumeX size={10} strokeWidth={2.2} /></span>}
           {audioOf(clip).fx.some((e) => e.on) && <span className="tlx-badge ax-fx-badge" title={'Audio effects: ' + audioOf(clip).fx.filter((e) => e.on).map((e) => fxDef(e.id)?.name ?? e.id).join(', ')}><AudioLines size={10} strokeWidth={2.2} /></span>}
           {clip.freeze && <span className="tlx-badge" title="Freeze frame"><Snowflake size={10} strokeWidth={2.2} /></span>}

@@ -8,7 +8,8 @@ import { ProjectEntry, deleteProject, listProjects, newProject, openProject, sav
 import { registerActions, shortcutLabel } from '../../lib/keymap';
 import { openSettings } from '../../lib/appState';
 import { openHome } from '../home/HomeScreen';
-import { ExportQueue, ProxyChip } from './ExportQueue';
+import { ExportQueue } from './ExportQueue';
+import { WorkChip } from './WorkChip';
 import { openRecorder } from '../../lib/capture';
 import { openRelink } from '../../lib/versions';
 import { OfflineChip } from '../versions/RelinkDialog';
@@ -66,7 +67,7 @@ export function TopBar() {
       </div>
       <div className="row">
         <OfflineChip />
-        <ProxyChip />
+        <WorkChip />
         <ExportQueue />
         <button className="icon-btn tb-rec" onClick={openRecorder} title={`Record screen / camera (${shortcutLabel('record')})`} data-testid="record-btn"><Circle size={15} strokeWidth={2.2} /></button>
         <button className="icon-btn" onClick={openVersions} title={`Version history (${shortcutLabel('versions')})`}><History size={16} strokeWidth={1.8} /></button>

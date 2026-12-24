@@ -6,7 +6,7 @@ import { openSettings } from '../../lib/appState';
 import './ExportQueue.css';
 
 /** A small ring showing 0..1. */
-function Ring({ p, size = 16 }: { p: number; size?: number }) {
+export function Ring({ p, size = 16 }: { p: number; size?: number }) {
   const r = size / 2 - 2, c = 2 * Math.PI * r;
   return (
     <svg width={size} height={size} className="xq-ring" viewBox={`0 0 ${size} ${size}`}>

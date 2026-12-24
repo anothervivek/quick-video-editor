@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useBusyTask } from '../../lib/busy';
 import { Clapperboard, FileText, ListChecks, Upload } from 'lucide-react';
 import { PanelHead } from '../library/PanelHead';
 import { toast, useEditor } from '../../lib/editor';
@@ -14,6 +15,7 @@ export function ScriptPanel() {
   const brief = useEditor((s) => s.project.brief ?? '');
   const [text, setText] = useState(brief);
   const [busy, setBusy] = useState<string | null>(null);
+  useBusyTask(busy && 'Building the rough cut');
   const [results, setResults] = useState<LineMatch[] | null>(null);
   const [prefer, setPrefer] = useState<'best' | 'last'>('best');
   const [replace, setReplace] = useState(true);

@@ -2,6 +2,7 @@
 // reference clip), Copy / Paste color. The work is in lib/color/actions.ts.
 
 import { useEffect, useState } from 'react';
+import { useBusyTask } from '../../lib/busy';
 import { Wand2, Pipette, Copy, ClipboardPaste, Loader2 } from 'lucide-react';
 import { useEditor } from '../../lib/editor';
 import { Clip, clipDur } from '../../lib/project';
@@ -22,6 +23,7 @@ function useCopied() {
 /** Auto / Match / Copy / Paste for `ids` (the clip in the Adjust tab, or the selection). */
 export function OneClickColor({ ids }: { ids: string[] }) {
   const [busy, setBusy] = useState<'auto' | 'match' | null>(null);
+  useBusyTask(busy && (busy === 'auto' ? 'Auto color' : 'Matching color'));
   const copied = useCopied();
   const clips = useEditor((s) => s.project.clips);
   const time = useEditor((s) => s.time);

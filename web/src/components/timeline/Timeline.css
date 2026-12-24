@@ -275,3 +275,4 @@
 .tlx-vol-pt { fill: #ffd166; stroke: #1a1a1a; stroke-width: 1.5; pointer-events: all; cursor: move; }
 .tlx-vol-pt:hover { r: 5; }
 .tlx-vol-val { fill: #fff; font: 600 10px var(--mono); text-anchor: middle; paint-order: stroke; stroke: rgba(0, 0, 0, 0.75); stroke-width: 3px; pointer-events: none; }
+.tlx-fx-badge { color: #c4a5ff; }

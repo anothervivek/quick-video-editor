@@ -146,3 +146,8 @@ setInterval(() => {
   const clips = editor.get().project.clips;
   for (const c of clips) if (wanted.has(c.id) && !c.reverse) fxUrl(c, false);
 }, 250);
+
+/** Processed copies being rendered right now (for the Working chip). */
+export function runningFx(): { key: string; media: string; progress: number }[] {
+  return [...status].filter(([, st]) => st.state === 'running').map(([key, st]) => ({ key, media: key.slice(0, key.indexOf('?')), progress: st.progress }));
+}

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useBusyTask } from '../../lib/busy';
 import { Mic, Music, Pause, Play, Plus, Search, Square, Upload, AudioLines } from 'lucide-react';
 import { editor, toast, useEditor } from '../../lib/editor';
 import * as engine from '../../lib/engine';
@@ -310,6 +311,7 @@ function ExtractAudio() {
   const media = useEditor((s) => s.media);
   const [pick, setPick] = useState('');
   const [busy, setBusy] = useState(false);
+  useBusyTask(busy && 'Extracting audio');
   const videos = useMemo(() => clips.filter((c) => c.kind === 'video').sort((a, b) => a.start - b.start), [clips]);
   const selectedVideo = videos.find((c) => selection.includes(c.id));
   const id = selectedVideo?.id ?? (videos.some((c) => c.id === pick) ? pick : videos[0]?.id ?? '');
