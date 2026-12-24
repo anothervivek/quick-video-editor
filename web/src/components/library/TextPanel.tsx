@@ -7,6 +7,7 @@ import { ANIMATIONS } from '../../lib/animations';
 import { LOOK_GROUPS, TEXT_LOOKS, TITLES, TextLook, TitleTemplate, lookStyle, titleClips } from '../../lib/text-styles';
 import { TEMPLATES, TEMPLATE_GROUPS, TEMPLATE_PREFIX, Template, TemplateGroup, insertTemplate, templateThumb } from '../../lib/templates';
 import { useEditor } from '../../lib/editor';
+import { drawSoon } from '../../lib/thumb-queue';
 import { dnd } from '../Timeline';
 import { Segmented } from '../Controls';
 import { PanelHead } from './PanelHead';
@@ -24,10 +25,7 @@ export function TextThumb({ id, style, w, h, opts }: { id: string; style: TextSt
   useEffect(() => {
     const hit = thumbCache.get(key);
     if (hit) { setUrl(hit); return; }
-    let live = true;
-    // Let the first paint happen before drawing a whole grid.
-    const job = requestAnimationFrame(() => {
-      if (!live) return;
+    return drawSoon(() => {
       const L = textLayout(style, SQUARE);
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       const k = Math.min((w - 10) / L.w, (h - 10) / L.h, 1) * dpr;
@@ -36,7 +34,6 @@ export function TextThumb({ id, style, w, h, opts }: { id: string; style: TextSt
       if (thumbCache.size > 400) thumbCache.delete(thumbCache.keys().next().value!);
       setUrl(data);
     });
-    return () => { live = false; cancelAnimationFrame(job); };
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   return url ? <img className="text-thumb-img" src={url} alt="" draggable={false} /> : <span className="text-thumb-img" />;
 }
@@ -83,8 +80,8 @@ function TemplateThumb({ t, tall }: { t: Template; tall: boolean }) {
   const [url, setUrl] = useState('');
   useEffect(() => {
     let live = true;
-    const job = requestAnimationFrame(() => { templateThumb(t, tall ? 135 : 240, tall ? 240 : 135).then((u) => { if (live) setUrl(u); }); });
-    return () => { live = false; cancelAnimationFrame(job); };
+    const off = drawSoon(() => { templateThumb(t, tall ? 135 : 240, tall ? 240 : 135).then((u) => { if (live) setUrl(u); }); });
+    return () => { live = false; off(); };
   }, [t, tall]);
   return url ? <img className="tpl-thumb-img" src={url} alt="" draggable={false} /> : <span className="tpl-thumb-img" />;
 }
