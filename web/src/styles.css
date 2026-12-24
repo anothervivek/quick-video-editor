@@ -486,8 +486,11 @@ textarea.text-input { padding: 8px 10px; }
 
 /* ================================================================ v2 layout */
 
-/* desktop app: room for the traffic lights, and the bar drags the window */
-.desktop .topbar { padding-left: 88px; -webkit-app-region: drag; }
+/* Desktop app: the bar drags the window and leaves room for the system's window
+   buttons, left on a Mac and right on Windows (platform-* is set by lib/platform.ts). */
+.desktop .topbar { -webkit-app-region: drag; }
+.platform-mac.desktop .topbar, html.platform-mac.desktop .home-head { padding-left: 88px; }
+.platform-win.desktop .topbar, html.platform-win.desktop .home-head { padding-left: 16px; padding-right: calc(100vw - env(titlebar-area-width, calc(100vw - 138px)) + 12px); }
 .desktop .topbar button, .desktop .topbar input { -webkit-app-region: no-drag; }
 .topbar .btn.primary { height: 30px; padding: 0 16px; }
 
