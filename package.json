@@ -13,6 +13,9 @@
     "build": "vite build",
     "dist": "vite build && electron-builder --mac",
     "check": "tsc --noEmit -p .",
+    "test": "node --test tests/unit/*.test.mjs",
+    "test:e2e": "vite build && node --test --test-concurrency=1 tests/e2e/*.test.mjs",
+    "test:perf": "vite build && node tests/e2e/perf.mjs",
     "samples": "node scripts/make-sample-luts.mjs"
   },
   "dependencies": {
@@ -30,6 +33,7 @@
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
     "lucide-react": "^1.95.0",
+    "playwright-core": "^1.66.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "typescript": "^5.6.3",
