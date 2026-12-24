@@ -25,7 +25,11 @@ interface Base {
   rel?: [number, Align];
   at?: number; anim?: ClipAnim; rot?: number; opacity?: number;
 }
-export interface TplText extends Base { t: 'text'; style: Partial<TextStyle> }
+export interface TplText extends Base {
+  t: 'text'; style: Partial<TextStyle>;
+  /** Widest it may be (px at 1080): longer words get smaller, so they stay inside their badge or button. */
+  max?: number;
+}
 export interface TplShape extends Base {
   t: 'shape';
   shape: ShapeSpec;
@@ -36,7 +40,7 @@ export interface TplSticker extends Base { t: 'sticker'; id: string; size: numbe
 export type TplEl = TplText | TplShape | TplSticker;
 
 export type TemplateGroup = 'lower' | 'title' | 'social' | 'quote' | 'chapter' | 'info';
-export interface Template { id: string; name: string; group: TemplateGroup; dur?: number; els: TplEl[] }
+export interface Template { id: string; name: string; group: TemplateGroup; dur?: number; /** The words meet off-center (one is longer): center them as a pair. */ pair?: boolean; els: TplEl[] }
 
 export const TEMPLATE_GROUPS: { id: TemplateGroup; name: string }[] = [
   { id: 'lower', name: 'Lower thirds' },
@@ -126,7 +130,7 @@ export const TEMPLATES: Template[] = [
     S({ k: 'frame', w: 760, h: 260, fill: '#ff2bd6', sw: 7, r: 40 }, [0.5, 0.5], { in: { id: 'fade', dur: 0.3 }, out: { id: 'fade', dur: 0.35 }, loop: { id: 'flicker', speed: 0.4 } }, 0, { fit: [1, 80, 70] }),
     T('Open late', { size: 120, bold: false, font: f('SignPainter'), color: '#fff0fa', glow: 80, glowColor: '#ff2bd6' }, [0.5, 0.5, 0, 0], { in: { id: 'letters-fade', dur: 0.8 }, out: { id: 'fade', dur: 0.35 }, loop: { id: 'flicker', speed: 0.5 } }, 0.2),
   ] },
-  { id: 'ti-split', name: 'Solid and hollow', group: 'title', els: [
+  { id: 'ti-split', name: 'Solid and hollow', group: 'title', pair: true, els: [
     T('DREAM', { size: 150, font: f('Arial Black'), bold: false, color: '#ffffff', align: 'right' }, [0.5, 0.5, -10, 0, 'r'], inA('slide-right', 0.6)),
     T('BIG', { size: 150, font: f('Arial Black'), bold: false, opacity: 0, stroke: 3.5, strokeColor: '#ffffff', align: 'left' }, [0.5, 0.5, 10, 0, 'l'], inA('slide-left', 0.6), 0.1),
     S(rect(140, 12, WARM, 6), [0.5, 0.5, 0, 112], inA('zoom-in', 0.4), 0.5),
@@ -147,7 +151,7 @@ export const TEMPLATES: Template[] = [
     S(rect(560, 104, '#ffffff', 52), [0.5, 0.8, 0, 0], inA('pop', 0.4), 0, { fit: [2, 66, -1] }),
     S({ k: 'ellipse', w: 76, h: 76, fill: PINK }, [0, 0, 14, 0, 'l'], inA('pop', 0.4), 0.15, { rel: [0, 'l'] }),
     T('Follow for more', { size: 44, color: INK, align: 'left' }, [0, 0, 100, 0, 'l'], inA('fade', 0.3), 0.2, { rel: [0, 'l'] }),
-    T('+', { size: 64, color: '#ffffff', font: f('SF Pro Rounded') }, [0, 0, 0, -3, 'c'], inA('pop', 0.4), 0.25, { rel: [1, 'c'] }),
+    T('+', { size: 64, color: '#ffffff', font: f('SF Pro Rounded') }, [0, 0, 0, -3, 'c'], inA('pop', 0.4), 0.25, { rel: [1, 'c'], max: 60 }),
   ] },
   { id: 'so-like', name: 'Like and share', group: 'social', els: [
     S(rect(520, 100, INK, 50, { op: 0.9 }), [0.5, 0.82, 30, 0], inA('rise', 0.4), 0, { fit: [2, 70, -1] }),
@@ -201,7 +205,7 @@ export const TEMPLATES: Template[] = [
   ] },
   { id: 'ch-step', name: 'Step badge', group: 'chapter', els: [
     S({ k: 'ellipse', w: 120, h: 120, fill: WARM }, [0, 0.16, L, 0, 'l'], inA('pop', 0.45)),
-    T('1', { size: 72, font: f('SF Pro Rounded'), color: INK }, [0, 0.16, L + 60, -2, 'c'], inA('pop', 0.45), 0.08),
+    T('1', { size: 72, font: f('SF Pro Rounded'), color: INK }, [0, 0.16, L + 60, -2, 'c'], inA('pop', 0.45), 0.08, { max: 92 }),
     T('Prepare the dough', { size: 56, color: '#ffffff', align: 'left', ...soft }, [0, 0.16, L + 150, -16, 'l'], inA('wipe', 0.5), 0.25),
     T('10 minutes', { size: 30, bold: false, color: '#e2e2ea', align: 'left', ...soft }, [0, 0.16, L + 150, 34, 'l'], inA('wipe', 0.5), 0.4),
   ] },
@@ -211,7 +215,7 @@ export const TEMPLATES: Template[] = [
     S(rect(760, 150, '#fff6d6', 22), [0.5, 0.78], inA('rise', 0.45), 0, { fit: [2, 95, 34] }),
     S(rect(96, 50, WARM, 12), [0, 0, 28, 0, 'l'], inA('pop', 0.4), 0.2, { rel: [0, 'l'] }),
     T('Use natural light for softer skin tones', { size: 36, color: '#2b2620', align: 'left' }, [0, 0, 140, 0, 'l'], inA('fade', 0.4), 0.25, { rel: [0, 'l'] }),
-    T('TIP', { size: 28, color: '#3b2600', spacing: 10 }, [0, 0, 0, 0, 'c'], inA('pop', 0.4), 0.25, { rel: [1, 'c'] }),
+    T('TIP', { size: 28, color: '#3b2600', spacing: 10 }, [0, 0, 0, 0, 'c'], inA('pop', 0.4), 0.25, { rel: [1, 'c'], max: 84 }),
   ] },
   { id: 'in-location', name: 'Location pin', group: 'info', els: [
     S(rect(470, 92, '#ffffff', 46, { op: 0.94 }), [0, 0.12, L, 0, 'l'], inA('slide-right', 0.5), 0, { fit: [2, 70, -1] }),
@@ -229,8 +233,8 @@ export const TEMPLATES: Template[] = [
     T('Which one would you pick?', { size: 48, color: INK }, [0.5, 0.46, 0, -60], inA('fade', 0.4), 0.2),
     S(rect(280, 84, VIOLET, 42), [0.5, 0.46, -16, 60, 'r'], inA('pop', 0.4), 0.35),
     S(rect(280, 84, ACCENT, 42), [0.5, 0.46, 16, 60, 'l'], inA('pop', 0.4), 0.45),
-    T('Coffee', { size: 40, color: '#ffffff' }, [0.5, 0.46, -156, 60, 'c'], inA('pop', 0.4), 0.35),
-    T('Tea', { size: 40, color: '#00282b' }, [0.5, 0.46, 156, 60, 'c'], inA('pop', 0.4), 0.45),
+    T('Coffee', { size: 40, color: '#ffffff' }, [0.5, 0.46, -156, 60, 'c'], inA('pop', 0.4), 0.35, { max: 236 }),
+    T('Tea', { size: 40, color: '#00282b' }, [0.5, 0.46, 156, 60, 'c'], inA('pop', 0.4), 0.45, { max: 236 }),
   ] },
 ];
 
@@ -259,8 +263,14 @@ const EDGE = 40; // px at 1080 kept free at the canvas sides
 
 /** Place a template; scaled down as a whole when it would not fit across the canvas (tall canvases). */
 export function placeTemplate(t: Template, canvas: { w: number; h: number }): Placed[] {
-  const first = placeScaled(t, canvas, 1);
   const W = canvas.w;
+  const place = (k: number) => {
+    const out = placeScaled(t, canvas, k);
+    const words = t.pair ? out.filter((p) => p.kind === 'text') : [];
+    const off = words.length ? 0.5 - (Math.min(...words.map((p) => p.x - p.w / 2 / W)) + Math.max(...words.map((p) => p.x + p.w / 2 / W))) / 2 : 0;
+    return off ? out.map((p) => (p.kind === 'text' ? { ...p, x: p.x + off } : p)) : out;
+  };
+  const first = place(1);
   let lo = Infinity, hi = -Infinity;
   for (const p of first) {
     if (p.el.t === 'shape' && p.el.shape.w > FULL_WIDTH) continue;
@@ -273,7 +283,7 @@ export function placeTemplate(t: Template, canvas: { w: number; h: number }): Pl
     const shift = lo < EDGE * u ? EDGE * u - lo : hi > W - EDGE * u ? W - EDGE * u - hi : 0;
     return shift ? first.map((p) => ({ ...p, x: p.x + shift / W })) : first;
   }
-  return placeScaled(t, canvas, room / (hi - lo));
+  return place(room / (hi - lo));
 }
 
 function scaleEl(el: TplEl, k: number): TplEl {
@@ -282,7 +292,7 @@ function scaleEl(el: TplEl, k: number): TplEl {
   const pos: Pos = [ax, ay, dx * k, dy * k, al];
   if (el.t === 'text') {
     const st = el.style;
-    return { ...el, pos, style: { ...st, size: (st.size ?? DEFAULT_TEXT.size) * k, stroke: (st.stroke ?? 0) * k } };
+    return { ...el, pos, max: el.max && el.max * k, style: { ...st, size: (st.size ?? DEFAULT_TEXT.size) * k, stroke: (st.stroke ?? 0) * k } };
   }
   if (el.t === 'shape') {
     const sh = el.shape;
@@ -297,7 +307,12 @@ function scaleEl(el: TplEl, k: number): TplEl {
 function placeScaled(t0: Template, canvas: { w: number; h: number }, k: number): Placed[] {
   const t = k === 1 ? t0 : { ...t0, els: t0.els.map((el) => scaleEl(el, k)) };
   const W = canvas.w, H = canvas.h, u = Math.min(W, H) / 1080;
-  const texts = t.els.map((el) => (el.t === 'text' ? { ...DEFAULT_TEXT, ...el.style } as TextStyle : null));
+  const texts = t.els.map((el) => {
+    if (el.t !== 'text') return null;
+    const s = { ...DEFAULT_TEXT, ...el.style } as TextStyle;
+    const wide = el.max ? textLayout(s, { w: 1920, h: 1080 }).w / el.max : 1;
+    return wide > 1 ? { ...s, size: s.size / wide } : s;
+  });
   const textSize = (i: number) => { const s = texts[i]; if (!s) return null; const Lr = textLayout(s, { w: 1920, h: 1080 }); return { w: Lr.w, h: Lr.h }; };
   const out: Placed[] = [];
   t.els.forEach((el, i) => {

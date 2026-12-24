@@ -112,3 +112,36 @@ test('a look is a layer on the timeline, never a change to the clips', async () 
   await a.tool('undo');
   assert.deepEqual((await a.project()).clips, was);
 });
+
+test('cuts, trims and moves land on whole frames', async () => {
+  await a.reset();
+  const V = await a.add('landscape.mp4');
+  await a.tool('set_clip_properties', { clip_ids: [V], properties: { speed: 1.37 } });
+  const cut = (await a.tool('split_clip', { time: 0.777 })).data[0];
+  await a.tool('trim_clip', { clip_id: cut.right, end: 1.4142 });
+  await a.tool('move_clip', { clip_id: cut.right, start: 5.4321 });
+  const off = await a.page.evaluate(() => {
+    const q = window.__qveDebug, p = q.editor.get().project, fps = p.canvas.fps || 30;
+    return p.clips.flatMap((c) => [c.start, q.project.clipEnd(c)]).filter((t) => Math.abs(t * fps - Math.round(t * fps)) > 1e-3);
+  });
+  assert.deepEqual(off, []);
+});
+
+test('long words in a title template stay inside their badge', async () => {
+  const r = await a.page.evaluate(() => {
+    const T = window.__qveDebug.templates, canvas = { w: 1920, h: 1080 }, out = [];
+    for (const t of T.TEMPLATES) {
+      const own = T.placeTemplate(t, canvas);
+      own.forEach((p, i) => { if (t.els[i].max && Math.abs(p.text.size - t.els[i].style.size) > 0.01) out.push(`${t.id}: its own word "${p.text.content}" got smaller`); });
+      const long = { ...t, els: t.els.map((e) => (e.max ? { ...e, style: { ...e.style, content: 'Considerably longer' } } : e)) };
+      T.placeTemplate(long, canvas).forEach((p, i) => { if (t.els[i].max && p.w > t.els[i].max * 1.1) out.push(`${t.id}: ${Math.round(p.w)} px wide, ${t.els[i].max} fit`); });
+      if (t.pair) {
+        const w = own.filter((p) => p.kind === 'text');
+        const off = Math.min(...w.map((p) => p.x * 1920 - p.w / 2)) + Math.max(...w.map((p) => p.x * 1920 + p.w / 2)) - 1920;
+        if (Math.abs(off) > 2) out.push(`${t.id} is ${off} px off center`);
+      }
+    }
+    return out;
+  });
+  assert.deepEqual(r, []);
+});
