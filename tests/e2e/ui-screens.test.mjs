@@ -4,15 +4,15 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { launch, settled } from './app.mjs';
+import { launch, settled, SLOW } from './app.mjs';
 import { asPlatform, audit, fakeCapture, fillProject, reset, states } from './ui-states.mjs';
 
 const EMPTY_TABS = ['media', 'audio', 'text', 'stickers', 'effects', 'transitions', 'filters', 'captions', 'transcript', 'multicam', 'script', 'review'];
 
 for (const [width, height] of [[1024, 680], [1280, 672], [1920, 1080]]) {
-  test(`every screen at ${width}x${height}`, { timeout: 170_000 }, async () => {
+  test(`every screen at ${width}x${height}`, { timeout: 170_000 * SLOW }, async () => {
     const { page, errors, close } = await launch({ media: ['landscape.mp4', 'vertical.mp4', 'silent.mp4', 'photo.jpg', 'beeps.wav'] });
-    page.setDefaultTimeout(5000);
+    page.setDefaultTimeout(5000 * SLOW);
     const found = new Map(); // problem -> the screens that have it
     const look = async (name) => { await page.waitForTimeout(180); for (const p of await audit(page)) found.set(p, [...(found.get(p) ?? []), name]); };
     try {
@@ -36,7 +36,7 @@ for (const [width, height] of [[1024, 680], [1280, 672], [1920, 1080]]) {
   });
 }
 
-test('the timeline toolbar fits at every width, and what does not fit is in its menu', { timeout: 120_000 }, async () => {
+test('the timeline toolbar fits at every width, and what does not fit is in its menu', { timeout: 120_000 * SLOW }, async () => {
   const { page, close } = await launch({ media: ['landscape.mp4', 'vertical.mp4', 'silent.mp4', 'photo.jpg', 'beeps.wav'] });
   try {
     await asPlatform(page);

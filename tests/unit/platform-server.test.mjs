@@ -15,6 +15,10 @@ const box = fs.mkdtempSync(path.join(os.tmpdir(), "qve it's here "));
 const data = path.join(box, 'my data');
 Object.assign(process.env, { QVE_DATA: data, QVE_MCP_DISCOVERY: path.join(box, 'mcp.json'), QVE_CLAUDE_DESKTOP_CONFIG: path.join(box, 'claude.json') });
 
+// Left by a run that a power cut ended; its process number belongs to another program now.
+fs.mkdirSync(data, { recursive: true });
+fs.writeFileSync(path.join(data, '.qve-running.json'), JSON.stringify({ pid: process.ppid, startedAt: Date.now() - (os.uptime() + 3600) * 1000 }));
+
 const { FFMPEG } = await import('../../server/bin.js');
 const { startServer } = await import('../../server/index.js');
 const { probe, mediaPath } = await import('../../server/media.js');
@@ -183,6 +187,12 @@ test('exports: H.264, HEVC, GIF, PNG frames and sound', { timeout: 300_000 }, as
     else if (format === 'hevc' || format === 'h264') assert.equal((await probe(out)).codec, format);
     else assert.ok(fs.statSync(out).size > 100);
   }
+});
+
+test('a run ended by a power cut is noticed, even when its process number is in use again', async () => {
+  assert.equal((await json('GET', '/api/recovery')).body.unclean, true);
+  await json('POST', '/api/recovery/dismiss');
+  assert.equal((await json('GET', '/api/recovery')).body.unclean, false);
 });
 
 test('text to speech with the system voices', { timeout: 180_000 }, async (t) => {

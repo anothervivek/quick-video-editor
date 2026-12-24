@@ -2,7 +2,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { launch, settled } from './app.mjs';
+import { launch, settled, SLOW } from './app.mjs';
 
 const HEAD = 176, RULER = 26, PPS = 60;
 const MOD = process.platform === 'darwin' ? 'Meta' : 'Control';
@@ -154,7 +154,7 @@ test('timeline: mouse and keyboard', async (suite) => {
       await to(await at(8.5, 'M'));
       assert.deepEqual((await get())._.sel, ['v3']);
       await to([box.x + box.width - 4, (await at(0, 'M'))[1]]);
-      await page.waitForFunction(() => window.__qveDebug.editor.get().selection.includes('far'), null, { timeout: 8000 });
+      await page.waitForFunction(() => window.__qveDebug.editor.get().selection.includes('far'), null, { timeout: 8000 * SLOW });
       assert.ok(await scroll() > 200);
       await release();
       assert.equal(await page.locator('.tlx-marquee').count(), 0);
@@ -165,7 +165,7 @@ test('timeline: mouse and keyboard', async (suite) => {
       await reset(EDIT);
       await press(await at(9, 'M'));
       await to([box.x + box.width - 6, (await at(0, 'M'))[1]]);
-      await page.waitForFunction(() => document.querySelector('.tl-scroll').scrollLeft > 600, null, { timeout: 8000 });
+      await page.waitForFunction(() => document.querySelector('.tl-scroll').scrollLeft > 600, null, { timeout: 8000 * SLOW });
       const s = await get();
       const under = (box.width - 6 - HEAD + await scroll()) / PPS;
       assert.ok(Math.abs(s.v3.start + 1 - under) < 1.5, `clip at ${s.v3.start}, pointer at ${under}`);

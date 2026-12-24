@@ -514,7 +514,7 @@ export class Renderer {
 
   constructor(readonly canvas: HTMLCanvasElement | OffscreenCanvas) {
     const gl = canvas.getContext('webgl2', { antialias: false, premultipliedAlpha: false, preserveDrawingBuffer: true }) as WebGL2RenderingContext | null;
-    if (!gl) throw new Error('WebGL2 is not available in this browser');
+    if (!gl) throw new Error('This computer’s graphics can’t show the preview. Updating the graphics driver may help.');
     this.gl = gl;
     this.setup();
     // A GPU reset (driver update, sleep, too much memory) loses every texture and program.

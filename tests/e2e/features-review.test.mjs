@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { FFMPEG } from '../../server/bin.js';
-import { launch } from './app.mjs';
+import { launch, SLOW } from './app.mjs';
 import { MEDIA } from './media.mjs';
 import { start } from './features-app.mjs';
 
@@ -130,12 +130,13 @@ test('after a crash the edit is still there, and the app says so once', async ()
   await a.reset();
   await a.add('landscape.mp4'); await a.add('landscape.mp4');
   await a.page.waitForTimeout(2500); // autosave
-  process.kill(a.app.process().pid, 'SIGKILL');
+  // The app's own process: on Windows Playwright starts it through a command shell.
+  process.kill(await a.app.evaluate(() => process.pid), 'SIGKILL');
   await new Promise((r) => setTimeout(r, 1500));
   const look = async () => {
     const b = await launch({ data: a.data });
-    await b.page.waitForFunction(() => window.__qveDebug.editor.get().project.clips.length === 2, null, { timeout: 15_000 });
-    await b.page.waitForTimeout(800);
+    await b.page.waitForFunction(() => window.__qveDebug.editor.get().project.clips.length === 2, null, { timeout: 15_000 * SLOW });
+    await b.page.waitForTimeout(800 * SLOW);
     const unclean = await b.page.evaluate(() => { const v = window.__qveDebug.versions, u = !!v.recovery.get().info?.unclean; if (u) v.keepRecovered(); return u; });
     await b.close();
     return unclean;

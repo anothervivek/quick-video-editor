@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
-import { build, launch, settled } from './app.mjs';
+import { build, launch, settled, SLOW } from './app.mjs';
 import { asPlatform, fakeCapture, reset } from './ui-states.mjs';
 
 let a, page;
@@ -13,7 +13,7 @@ before(async () => {
   a = await launch({ media: ['landscape.mp4', 'vertical.mp4', 'beeps.wav'] });
   page = a.page;
   await asPlatform(page);
-  page.setDefaultTimeout(5000);
+  page.setDefaultTimeout(5000 * SLOW);
   await fakeCapture(page);
   await build(page, ['landscape.mp4', 'vertical.mp4']);
   await settled(page);

@@ -91,7 +91,7 @@ let used = 0; // counts sync() runs, for the least recently used elements
 const PREROLL = 1.5; // s before a clip starts that its element is made and parked
 const KEEP = 6; // elements kept after the playhead left their clip (stepping back is instant)
 const KEEP_TEXTURES = 96 << 20; // bytes of textures kept after their last use
-const HOLD_MS = 300; // how long the last picture stays while the next clip's first one loads
+const HOLD_MS = 1000; // how long the last picture stays while the next clip's first one loads
 const clock = { playing: false, base: 0, t0: 0 };
 
 const host = document.createElement('div');
@@ -149,7 +149,26 @@ export function play() {
   if (t >= dur - 0.02) t = 0;
   Object.assign(clock, { playing: true, base: t, t0: performance.now() });
   editor.set({ playing: true, time: t });
+  setTimeout(checkOutput, SILENT_MS, audioCtx, audioCtx?.currentTime);
 }
+
+/**
+ * A computer without speakers or a sound card: the audio clock stands still, and every
+ * video waits for it. Then the sound plays into nothing until there is a device.
+ */
+type SilentContext = AudioContext & { sinkId?: unknown; setSinkId?(id: string | { type: 'none' }): Promise<void> };
+const SILENT_MS = 700;
+async function checkOutput(ctx: SilentContext | null, was?: number) {
+  if (!ctx?.setSinkId || !clock.playing || ctx.currentTime !== was) return;
+  const devices = await navigator.mediaDevices?.enumerateDevices().catch(() => null);
+  if (!devices || devices.some((d) => d.kind === 'audiooutput')) return;
+  await ctx.setSinkId({ type: 'none' }).catch(() => {});
+  if (clock.playing) ctx.resume().catch(() => {});
+}
+navigator.mediaDevices?.addEventListener('devicechange', () => {
+  const ctx = audioCtx as SilentContext | null;
+  if (typeof ctx?.sinkId === 'object') ctx.setSinkId!('').catch(() => {});
+});
 
 export function pause() {
   clock.playing = false;

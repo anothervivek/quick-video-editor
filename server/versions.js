@@ -95,7 +95,9 @@ function alive(pid) {
 export function markRunning() {
   try {
     const prev = JSON.parse(fs.readFileSync(MARKER, 'utf8'));
-    if (prev?.pid && prev.pid !== process.pid && !alive(prev.pid)) previousRun = prev;
+    // After a power cut the old process number can belong to anything, even to this run.
+    const beforeRestart = prev?.startedAt < Date.now() - os.uptime() * 1000 - 5000;
+    if (prev?.pid && (beforeRestart || (prev.pid !== process.pid && !alive(prev.pid)))) previousRun = prev;
   } catch { /* no marker: the last run exited normally (or this is the first) */ }
   try { fs.writeFileSync(MARKER, JSON.stringify({ pid: process.pid, startedAt: Date.now() })); } catch { /* read-only data dir */ }
   process.on('exit', markCleanExit);
