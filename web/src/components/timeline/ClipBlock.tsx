@@ -14,6 +14,7 @@ import { fmtTime } from '../Controls';
 import { Stabilize } from '../Icons';
 import { useClipBeats } from '../../lib/audio/beatgrid';
 import { Waveform } from './Waveform';
+import { VolumeLine } from './VolumeLine';
 import { useAudioView } from '../../lib/audio/actions';
 import { audioOf, fxDef } from '../../lib/audio/fx';
 import './Timeline.css';
@@ -131,6 +132,9 @@ export const ClipBlock = memo(function ClipBlock({ clip, pps, selected, focus, i
           onClick={(e) => { e.stopPropagation(); seek(clip.start + t + 1e-4); }}
         ><Diamond size={9} strokeWidth={2.4} /></button>
       ))}
+      {focus && !locked && w > 50 && inner >= 28 && (clip.kind === 'audio' || (clip.kind === 'video' && item?.hasAudio && !clip.freeze)) && !audioOf(clip).mute && (
+        <VolumeLine clip={clip} pps={pps} height={inner} />
+      )}
       {focus && clip.kind !== 'effect' && w > 40 && (
         <>
           <span className="tlx-fadeh in" style={{ left: Math.min(w - 10, clip.fadeIn * pps) }} title="Drag to fade in" onPointerDown={(e) => h.current.fade(e, clip, 'in')} />

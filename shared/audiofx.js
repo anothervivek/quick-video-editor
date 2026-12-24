@@ -82,6 +82,12 @@ export const AUDIO_EFFECTS = {
       { key: 'freq', label: 'Keep highs', min: 0, max: 100, def: 50, unit: '%' },
     ],
   },
+  declick: {
+    id: 'declick', name: 'Click remover', group: 'Repair', hint: 'Removes mouth clicks, pops and crackle',
+    params: [
+      { key: 'amount', label: 'Amount', min: 0, max: 100, def: 50, unit: '%' },
+    ],
+  },
   dehum: {
     id: 'dehum', name: 'De-hum', group: 'Repair', hint: 'Removes electrical hum and its harmonics',
     params: [
@@ -133,7 +139,7 @@ export const AUDIO_EFFECTS = {
   },
 };
 
-export const EFFECT_ORDER = ['isolate', 'denoise', 'dehum', 'cut', 'gate', 'eq', 'deess', 'comp', 'pitch', 'delay', 'reverb', 'stereo', 'limit'];
+export const EFFECT_ORDER = ['declick', 'isolate', 'denoise', 'dehum', 'cut', 'gate', 'eq', 'deess', 'comp', 'pitch', 'delay', 'reverb', 'stereo', 'limit'];
 
 /** Default params of an effect. */
 export function defaultFxParams(id) {
@@ -165,6 +171,7 @@ function audible(id, p) {
     case 'gate': return p.reduction > 0;
     case 'deess': return p.amount > 0;
     case 'dehum': return true;
+    case 'declick': return p.amount > 0;
     case 'denoise': return p.amount > 0;
     case 'isolate': return p.amount > 0;
     case 'reverb': return p.mix > 0;
@@ -275,6 +282,9 @@ function simpleFilters(id, p, ctx) {
       return [`agate=threshold=${f6(lin(p.threshold))}:range=${f6(clamp(lin(-p.reduction), 0, 1))}:attack=${p.attack}:release=${p.release}:ratio=4:knee=2`];
     case 'deess':
       return [`deesser=i=${f6(p.amount / 100)}:m=0.6:f=${f6(clamp(p.freq / 100, 0, 1))}`];
+    case 'declick':
+      // Autoregressive click detection: a lower threshold catches softer clicks.
+      return [`adeclick=w=40:o=75:a=2:t=${f6(10 - 8 * clamp(p.amount / 100, 0, 1))}:b=2`];
     case 'dehum': {
       const out = [];
       for (let k = 1; k <= p.harmonics; k++) out.push(`bandreject=f=${p.freq * k}:t=h:w=${p.width}`);
@@ -507,6 +517,11 @@ export const AUDIO_PRESETS = [
   {
     id: 'megaphone', name: 'Megaphone', role: 'dialogue', hint: 'Distant loudspeaker',
     fx: [['cut', { hp: 600, lp: 3800, slope: 24 }], ['eq', { f3: 1800, g3: 8, q3: 1.2 }], ['comp', { threshold: -30, ratio: 8, makeup: 8 }], ['reverb', { size: 0.6, mix: 12, tone: 70 }]],
+    normalize: -16,
+  },
+  {
+    id: 'breaths', name: 'Soften breaths & clicks', role: 'dialogue', hint: 'Quieter breaths between phrases, no mouth clicks',
+    fx: [['declick', { amount: 60 }], ['gate', { threshold: -40, reduction: 14, attack: 2, release: 140 }]],
     normalize: -16,
   },
   {

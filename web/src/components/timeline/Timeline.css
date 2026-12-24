@@ -266,3 +266,12 @@
 .tlx-beat { position: absolute; top: 2px; width: 6px; height: 6px; border-radius: 50%; transform: translateX(-3px); pointer-events: auto; z-index: 3; box-shadow: 0 0 0 1.5px #0009; }
 .tlx-beat.on { background: #34d399; }
 .tlx-beat.off { background: #f59e0b; }
+
+/* Volume line on the selected clip (VolumeLine.tsx) */
+.tlx-vol { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; z-index: 2; }
+.tlx-vol-ref { stroke: rgba(255, 255, 255, 0.18); stroke-dasharray: 2 3; }
+.tlx-vol-line { fill: none; stroke: #ffd166; stroke-width: 1.5; }
+.tlx-vol-hit { fill: none; stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: ns-resize; }
+.tlx-vol-pt { fill: #ffd166; stroke: #1a1a1a; stroke-width: 1.5; pointer-events: all; cursor: move; }
+.tlx-vol-pt:hover { r: 5; }
+.tlx-vol-val { fill: #fff; font: 600 10px var(--mono); text-anchor: middle; paint-order: stroke; stroke: rgba(0, 0, 0, 0.75); stroke-width: 3px; pointer-events: none; }
