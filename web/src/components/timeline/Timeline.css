@@ -1,8 +1,10 @@
 /* Timeline: toolbar, clip extras, cuts/transitions, markers, popovers. Base timeline styles live in styles.css. */
 
 /* ---------- toolbar ---------- */
+/* The widths here are also in Toolbar.tsx, which decides what fits. */
 .tlx-bar { gap: 8px; }
-.tlx-group-row { display: flex; align-items: center; min-width: 0; }
+.tlx-bar.tight .tl-sep { margin: 0 3px; }
+.tlx-group-row { display: flex; align-items: center; flex: none; }
 .tlx-group { display: flex; align-items: center; gap: 1px; padding: 2px; border-radius: 8px; background: var(--panel-2); }
 .tlx-tool {
   position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
@@ -27,6 +29,7 @@
 .tlx-group-row:first-child .tlx-group:first-child .tlx-tool:first-child:hover .tlx-tip { transform: translate(0, 0); }
 .tlx-group-row:last-child .tlx-group:last-child .tlx-tool:last-child .tlx-tip { left: auto; right: 0; transform: translate(0, 4px); }
 .tlx-group-row:last-child .tlx-group:last-child .tlx-tool:last-child:hover .tlx-tip { transform: translate(0, 0); }
+.tlx-tool[aria-expanded="true"] .tlx-tip { display: none; }
 .tlx-bar .tl-zoom { width: 90px; margin: 0 4px; }
 
 /* ---------- track heads ---------- */
@@ -285,16 +288,3 @@
 .tl-playhead, .tl-ph-knob, .zb-playhead, .tlx-hover { left: 0; will-change: transform; }
 /* Short clips: the trim handles leave the middle free for dragging. */
 .tl-clip .tl-trim { max-width: 30%; }
-
-/* ---------- small windows: the bar gives up what is also elsewhere (the time is under the preview, the bar below zooms too) ---------- */
-@media (max-width: 1440px) { .tlx-bar .timecode, .tlx-bar .timecode + .tl-sep { display: none; } }
-@media (max-width: 1280px) {
-  .tlx-bar .tl-zoom { display: none; }
-  .tlx-bar { padding-left: 6px; padding-right: 6px; }
-  .tlx-bar .tl-sep { margin: 0 3px; }
-}
-@media (max-width: 1200px) {
-  .tlx-bar .tlx-tool { min-width: 25px; padding: 0 4px; }
-  .tlx-bar .ed-tools .tlx-tool { width: 24px; }
-  .tlx-bar .ax-tb-meter { display: none; }
-}

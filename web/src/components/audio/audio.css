@@ -13,7 +13,6 @@
 .ax-solo-btn.on { color: #000; background: #ffd60a; }
 
 /* ---------- audio: timeline toolbar ---------- */
-.ax-tb { align-items: center; }
 .ax-tb-meter { display: inline-flex; align-items: center; gap: 4px; padding: 0 4px 0 6px; height: 24px; border-radius: 6px; background: var(--panel-2); }
 .ax-tb-meter b { font: 700 9px/1 var(--mono); color: #000; background: #ffd60a; border-radius: 3px; padding: 2px 3px; }
 .ax-mini-meter, .ax-meter { display: block; }

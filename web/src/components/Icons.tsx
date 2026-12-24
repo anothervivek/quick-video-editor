@@ -41,7 +41,6 @@ export const RotateCw = (p: P) => <svg {...base(p)}><path d="M20 4v5h-5" /><path
 export const RotateCcw = (p: P) => <svg {...base(p)}><path d="M4 4v5h5" /><path d="M4 9a8 8 0 111.2 7" /></svg>;
 export const FlipH = (p: P) => <svg {...base(p)}><path d="M12 3v18" strokeDasharray="2 2.5" /><path d="M9 7L3 17h6zM15 7l6 10h-6z" /></svg>;
 export const FlipV = (p: P) => <svg {...base(p)}><path d="M3 12h18" strokeDasharray="2 2.5" /><path d="M7 9L17 3v6zM7 15l10 6v-6z" /></svg>;
-export const Close = (p: P) => <svg {...base(p)}><path d="M6 6l12 12M18 6L6 18" /></svg>;
 export const Volume = (p: P) => <svg {...base(p)}><path d="M4 9v6h4l5 4V5L8 9z" /><path d="M17 9a4 4 0 010 6" /></svg>;
 export const Mute = (p: P) => <svg {...base(p)}><path d="M4 9v6h4l5 4V5L8 9z" /><path d="M17 9l4 6M21 9l-4 6" /></svg>;
 export const Scissors = (p: P) => <svg {...base(p)}><circle cx="6" cy="6" r="2.6" /><circle cx="6" cy="18" r="2.6" /><path d="M8.2 7.4L20 17M8.2 16.6L20 7M14 12h0" /></svg>;

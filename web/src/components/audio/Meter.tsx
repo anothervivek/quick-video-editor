@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { editor } from '../../lib/editor';
 import * as engine from '../../lib/engine';
 import './audio.css';
 
@@ -11,9 +12,14 @@ const toDb = (g: number) => (g > 1e-6 ? 20 * Math.log10(g) : -120);
 
 interface Hold { level: [number, number]; peak: [number, number]; peakAt: [number, number]; clip: number }
 
-/** Smooth fall and peak hold, as level meters do. */
+const CLIP_MS = 1500; // how long the clip light stays on
+
+/** Smooth fall and peak hold, as level meters do. Runs while playing, then until everything has fallen. */
 function useLevels(id: string, draw: (h: Hold) => void) {
-  const hold = useRef<Hold>({ level: [-120, -120], peak: [-120, -120], peakAt: [0, 0], clip: 0 });
+  const hold = useRef<Hold>({ level: [-120, -120], peak: [-120, -120], peakAt: [0, 0], clip: -CLIP_MS });
+  const paint = useRef(draw);
+  paint.current = draw;
+  const wake = useRef(() => {});
   useEffect(() => {
     let raf = 0;
     let last = performance.now();
@@ -29,12 +35,15 @@ function useLevels(id: string, draw: (h: Hold) => void) {
         else if (now - h.peakAt[i] > 1200) h.peak[i] = Math.max(-120, h.peak[i] - 30 * dt);
         if (db > -0.1) h.clip = now;
       }
-      draw(h);
-      raf = requestAnimationFrame(loop);
+      paint.current(h);
+      const moving = editor.get().playing || Math.max(...h.level, ...h.peak) > FLOOR || now - h.clip < CLIP_MS;
+      raf = moving ? requestAnimationFrame(loop) : 0;
     };
-    raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
+    wake.current = () => { if (!raf) { last = performance.now(); raf = requestAnimationFrame(loop); } };
+    const unsub = editor.subscribe(() => { if (!raf && editor.get().playing) wake.current(); });
+    return () => { unsub(); cancelAnimationFrame(raf); };
   }, [id]);
+  useEffect(() => wake.current()); // a new size needs one more drawing
 }
 
 function gradient(ctx: CanvasRenderingContext2D, x0: number, y0: number, x1: number, y1: number) {
@@ -77,7 +86,7 @@ export function Meter({ id, height }: { id: string; height: number }) {
         ctx.fillRect(x, py, 6, 1.5);
       }
     }
-    ctx.fillStyle = performance.now() - h.clip < 1500 ? '#ff453a' : '#ffffff14';
+    ctx.fillStyle = performance.now() - h.clip < CLIP_MS ? '#ff453a' : '#ffffff14';
     ctx.fillRect(0, 0, 13, lamp);
   });
   return <canvas ref={ref} className="ax-meter" style={{ width: W, height }} />;

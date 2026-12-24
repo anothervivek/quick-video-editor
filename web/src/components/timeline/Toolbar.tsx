@@ -1,7 +1,8 @@
-import { ReactNode, useState } from 'react';
+import { Fragment, ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import {
-  BetweenHorizontalStart, Copy, Crop, FlipHorizontal2, Flag, Gauge, Link2, Magnet, Maximize2, MousePointerClick, Repeat, RotateCw,
-  Scissors, ScissorsLineDashed, Snowflake, Trash2, ZoomIn, ZoomOut, Unlink,
+  AudioWaveform, BetweenHorizontalStart, Command, Copy, Crop, FlipHorizontal2, Flag, Gauge, Group, History, Layers, Link2, Link2Off, Magnet,
+  Maximize2, MoreHorizontal, MousePointer2, MousePointerClick, Repeat, RotateCw, Scissors, ScissorsLineDashed, SlidersVertical, Snowflake,
+  Trash2, Unlink, ZoomIn, ZoomOut,
 } from 'lucide-react';
 import { editor, useEditor } from '../../lib/editor';
 import { duplicateClips, splitAtPlayhead, updateClip } from '../../lib/actions';
@@ -12,8 +13,10 @@ import {
 import { Switch, fmtTime } from '../Controls';
 import { Stabilize } from '../Icons';
 import { Anchor, Popover, anchorOf } from './Popover';
-import { AudioToolbar } from '../audio/AudioToolbar';
-import { Command, History, Layers, Link2Off, MousePointer2, Group } from 'lucide-react';
+import { MasterLevel } from '../audio/MasterLevel';
+import { useMenu } from '../focus';
+import { useSettings } from '../../lib/settings';
+import { toggleMixer, toggleTall, useAudioView } from '../../lib/audio/actions';
 import { TOOLS, EditTool, setTool, useTool } from '../../lib/trim-tools';
 import { shortcutLabel } from '../../lib/keymap';
 import { groupClips, ungroupClips } from '../../lib/groups';
@@ -23,12 +26,21 @@ import '../timeline/editing.css';
 import './Timeline.css';
 
 /** Icon button with a tooltip that names the tool and its shortcut. */
-export function Tool({ icon, label, keys, onClick, disabled, on, wide, children }: {
+export function Tool({ icon, label, keys, onClick, disabled, on, wide, radio, menu, children }: {
   icon: ReactNode; label: string; keys?: string; onClick: (e: React.MouseEvent<HTMLButtonElement>) => void;
-  disabled?: boolean; on?: boolean; wide?: boolean; children?: ReactNode;
+  disabled?: boolean; on?: boolean; wide?: boolean;
+  /** One of a set. */
+  radio?: boolean;
+  /** Opens a menu; whether it is open. */
+  menu?: boolean;
+  children?: ReactNode;
 }) {
   return (
-    <button className={'tlx-tool' + (on ? ' on' : '') + (wide ? ' wide' : '')} onClick={onClick} disabled={disabled} aria-label={label}>
+    <button
+      className={'tlx-tool' + (on || menu ? ' on' : '') + (wide ? ' wide' : '')} onClick={onClick} disabled={disabled} aria-label={label}
+      role={radio ? 'radio' : undefined} aria-checked={radio ? !!on : undefined}
+      aria-pressed={radio || menu !== undefined ? undefined : on} aria-expanded={menu}
+    >
       {icon}
       {children}
       <span className="tlx-tip" role="tooltip">{label}{keys && <kbd>{keys}</kbd>}</span>
@@ -38,6 +50,35 @@ export function Tool({ icon, label, keys, onClick, disabled, on, wide, children 
 
 const MIN_PPS = 2;
 const MAX_PPS = 600;
+
+interface Item {
+  id: string;
+  icon: ReactNode;
+  /** The tooltip. What comes before a ":" or "(" is the name in the More menu. */
+  label: string;
+  keys?: string;
+  on?: boolean;
+  off?: boolean;
+  /** Gets the button that was pressed. */
+  run: (el: Element) => void;
+  /** Text beside the icon. */
+  val?: string;
+}
+
+// Widths in Timeline.css, to know what fits before drawing it.
+const TOOL_W = 29; // with its gap
+const EDIT_W = 27;
+const VAL_W = 40; // the speed beside its icon, at its longest
+const GROUP_W = 3; // padding
+const SLIDER_W = 99;
+const METER_W = 67;
+const CHAR_W = 7.3; // one digit of the time
+
+/** What leaves the bar first when it is too narrow. The time is also under the preview and the zoom bar is below; the tools go into the More menu. */
+const FIRST_OUT = [
+  'time', 'slider', 'meter', 'compound', 'ungroup', 'group', 'tall', 'splitAll', 'palette', 'rotate', 'hover', 'linkage', 'rippleDelete',
+  'freeze', 'mirror', 'history', 'reverse', 'stabilize', 'marker', 'ripple', 'crop', 'mixer', 'duplicate', 'speed',
+];
 
 export function Toolbar({ pps, fitted, onZoom, onFit, hoverScrub, setHoverScrub, duration }: {
   pps: number; fitted: boolean; onZoom: (pps: number) => void; onFit: () => void;
@@ -51,6 +92,19 @@ export function Toolbar({ pps, fitted, onZoom, onFit, hoverScrub, setHoverScrub,
   const [speedAt, setSpeedAt] = useState<Anchor | null>(null);
   const tool = useTool();
   const historyOpen = useEditingUi((st) => st.history);
+  const mixer = useAudioView((s) => s.mixer);
+  const tall = useAudioView((s) => s.tall);
+  useSettings((s) => s.keymap); // the tooltips show the current keys
+
+  const bar = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(1400);
+  useLayoutEffect(() => {
+    const measure = () => setWidth(bar.current!.clientWidth);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(bar.current!);
+    return () => ro.disconnect();
+  }, []);
 
   const sel = project.clips.filter((c) => selection.includes(c.id));
   const hasSel = sel.length > 0;
@@ -62,98 +116,151 @@ export function Toolbar({ pps, fitted, onZoom, onFit, hoverScrub, setHoverScrub,
   const speedLabel = timed.length ? (timed[0].curve && timed[0].curve.length >= 2 ? 'Curve' : `${+(timed[0].speed || 1).toFixed(2)}×`) : null;
   const lnz = Math.log(MAX_PPS) - Math.log(MIN_PPS);
 
+  const left: Item[][] = [
+    [
+      { id: 'split', icon: <Scissors size={15} />, label: 'Split at the playhead', keys: shortcutLabel('split'), run: splitAtPlayhead, off: !project.clips.length },
+      { id: 'delete', icon: <Trash2 size={15} />, label: ripple ? 'Delete and close the gap' : 'Delete', keys: shortcutLabel('delete'), run: () => removeClips(), off: !hasSel },
+      { id: 'duplicate', icon: <Copy size={15} />, label: 'Duplicate', keys: shortcutLabel('duplicate'), run: () => duplicateClips(), off: !hasSel },
+    ],
+    [
+      { id: 'freeze', icon: <Snowflake size={15} />, label: 'Freeze frame (3 s still at the playhead)', run: freezeFrame, off: !hasVideo },
+      { id: 'reverse', icon: <Repeat size={15} />, label: 'Reverse', on: timed.length > 0 && timed.every((c) => c.reverse), run: () => toggleReverse(), off: !timed.length },
+      { id: 'mirror', icon: <FlipHorizontal2 size={15} />, label: 'Mirror', on: visual.length > 0 && visual.every((c) => c.flipH), run: () => toggleMirror(), off: !visual.length },
+      { id: 'rotate', icon: <RotateCw size={15} />, label: 'Rotate 90°', run: () => rotate90(), off: !visual.length },
+      { id: 'crop', icon: <Crop size={15} />, label: 'Crop', run: () => openCrop(visual[0]?.id), off: visual.length !== 1 || visual[0].kind === 'text' },
+      { id: 'speed', icon: <Gauge size={15} />, label: 'Speed', val: speedLabel ?? '1×', on: !!speedAt, run: (el) => setSpeedAt(speedAt ? null : anchorOf(el)), off: !timed.length },
+      ...(video ? [{
+        id: 'stabilize', icon: <Stabilize width={15} height={15} />, label: 'Stabilize', on: video.stabilize !== 'off',
+        run: () => { updateClip(video.id, { stabilize: video.stabilize === 'off' ? 'recommended' : 'off' }); editor.set({ rightTab: 'clip' }); },
+      }] : []),
+    ],
+    [
+      { id: 'splitAll', icon: <ScissorsLineDashed size={15} />, label: 'Split all tracks at the playhead', keys: shortcutLabel('splitAll'), run: splitAll, off: !project.clips.length },
+      { id: 'rippleDelete', icon: <BetweenHorizontalStart size={15} />, label: 'Delete and close the gap', keys: shortcutLabel('rippleDelete'), run: () => removeClips(undefined, true), off: !hasSel },
+      { id: 'marker', icon: <Flag size={15} />, label: 'Add a marker', keys: shortcutLabel('marker'), run: () => addMarker() },
+    ],
+    [
+      { id: 'group', icon: <Group size={15} />, label: 'Group clips', keys: shortcutLabel('group'), run: () => groupClips(), off: sel.length < 2 },
+      { id: 'ungroup', icon: <Link2Off size={15} />, label: 'Ungroup', keys: shortcutLabel('ungroup'), run: () => ungroupClips(), off: !sel.some((c) => c.group) },
+      { id: 'compound', icon: <Layers size={15} />, label: 'Make compound clip (nest the selection)', keys: shortcutLabel('compound'), run: () => makeCompound(), off: !hasSel },
+    ],
+  ];
+  const right: Item[][] = [
+    [
+      { id: 'history', icon: <History size={15} />, label: 'History: every step, click to go back', keys: shortcutLabel('history'), on: historyOpen, run: () => toggleHistory() },
+      { id: 'palette', icon: <Command size={15} />, label: 'Command palette: search and run anything', keys: shortcutLabel('palette'), run: () => togglePalette(true) },
+    ],
+    [
+      { id: 'hover', icon: <MousePointerClick size={15} />, label: 'Hover preview: show the frame under the pointer', on: hoverScrub, run: () => setHoverScrub(!hoverScrub) },
+      { id: 'snapping', icon: <Magnet size={15} />, label: 'Snapping', keys: shortcutLabel('snapping'), on: snapping, run: () => editor.set({ snapping: !snapping }) },
+      { id: 'ripple', icon: <MainMagnet />, label: ripple ? 'Main track magnet on: clips stay together' : 'Main track magnet off: gaps are kept', on: ripple, run: () => editor.set({ ripple: !ripple }) },
+      { id: 'linkage', icon: linkage ? <Link2 size={15} /> : <Unlink size={15} />, label: linkage ? 'Linkage on: overlays move with the main track' : 'Linkage off', on: linkage, run: () => editor.set({ linkage: !linkage }) },
+    ],
+    [
+      { id: 'mixer', icon: <SlidersVertical size={15} />, label: 'Mixer: track levels, pan, solo and meters', on: mixer, run: toggleMixer },
+      { id: 'tall', icon: <AudioWaveform size={15} />, label: tall ? 'Smaller waveforms' : 'Bigger waveforms (taller tracks)', on: tall, run: toggleTall },
+    ],
+  ];
+
+  // Take things off, least needed first, until the rest fits.
+  let hidden = new Set<string>();
+  const needed = () => {
+    const sep = hidden.size ? 7 : 13;
+    const groups = [...left, ...right].map((g) => g.filter((t) => !hidden.has(t.id))).filter((g) => g.length);
+    let w = 20 + 8 + GROUP_W + TOOLS.length * EDIT_W + GROUP_W + 3 * TOOL_W; // padding, the middle, edit tools, zoom
+    for (const g of groups) w += GROUP_W + g.length * TOOL_W + sep;
+    if (!video && !hidden.has('stabilize')) w += TOOL_W; // keeps its room, so picking a clip moves nothing into the menu
+    if (!hidden.has('speed')) w += VAL_W;
+    if (!hidden.has('meter')) w += METER_W;
+    if (!hidden.has('slider')) w += SLIDER_W;
+    if (!hidden.has('time')) w += (2 * fmtTime(duration, project.canvas.fps).length + 3) * CHAR_W + sep;
+    if (hidden.size > 3) w += GROUP_W + TOOL_W + sep; // the More button
+    return w;
+  };
+  for (let n = 1; needed() > width && n <= FIRST_OUT.length; n++) hidden = new Set(FIRST_OUT.slice(0, n));
+
+  const shown = (groups: Item[][]) => groups.map((g) => g.filter((t) => !hidden.has(t.id))).filter((g) => g.length);
+  const more = [...left, ...right].map((g) => g.filter((t) => hidden.has(t.id))).filter((g) => g.length);
+  const draw = (t: Item) => (
+    <Tool key={t.id} icon={t.icon} label={t.label} keys={t.keys} on={t.on} disabled={t.off} wide={!!t.val} onClick={(e) => t.run(e.currentTarget)}>
+      {t.val && <span className="tlx-tool-val num">{t.val}</span>}
+    </Tool>
+  );
+
   return (
-    <div className="timeline-head tlx-bar">
+    <div className={'timeline-head tlx-bar' + (hidden.size ? ' tight' : '')} ref={bar}>
       <div className="tlx-group-row">
-        <div className="tlx-group">
-          <Tool icon={<Scissors size={15} />} label="Split at the playhead" keys={shortcutLabel('split')} onClick={splitAtPlayhead} disabled={!project.clips.length} />
-          <Tool icon={<Trash2 size={15} />} label={ripple ? 'Delete and close the gap' : 'Delete'} keys={shortcutLabel('delete')} onClick={() => removeClips()} disabled={!hasSel} />
-          <Tool icon={<Copy size={15} />} label="Duplicate" keys={shortcutLabel('duplicate')} onClick={() => duplicateClips()} disabled={!hasSel} />
-        </div>
-        <span className="tl-sep" />
-        <div className="tlx-group">
-          <Tool icon={<Snowflake size={15} />} label="Freeze frame (3 s still at the playhead)" onClick={freezeFrame} disabled={!hasVideo} />
-          <Tool icon={<Repeat size={15} />} label="Reverse" on={timed.length > 0 && timed.every((c) => c.reverse)} onClick={() => toggleReverse()} disabled={!timed.length} />
-          <Tool icon={<FlipHorizontal2 size={15} />} label="Mirror" on={visual.length > 0 && visual.every((c) => c.flipH)} onClick={() => toggleMirror()} disabled={!visual.length} />
-          <Tool icon={<RotateCw size={15} />} label="Rotate 90°" onClick={() => rotate90()} disabled={!visual.length} />
-          <Tool icon={<Crop size={15} />} label="Crop" onClick={() => openCrop(visual[0]?.id)} disabled={visual.length !== 1 || visual[0].kind === 'text'} />
-          <Tool icon={<Gauge size={15} />} label="Speed" wide on={!!speedAt} onClick={(e) => setSpeedAt(speedAt ? null : anchorOf(e.currentTarget))} disabled={!timed.length}>
-            <span className="tlx-tool-val num">{speedLabel ?? '1×'}</span>
-          </Tool>
-          {video && (
-            <Tool
-              icon={<Stabilize width={15} height={15} />}
-              label="Stabilize"
-              on={video.stabilize !== 'off'}
-              onClick={() => { updateClip(video.id, { stabilize: video.stabilize === 'off' ? 'recommended' : 'off' }); editor.set({ rightTab: 'clip' }); }}
-            />
-          )}
-        </div>
-        <span className="tl-sep" />
-        <div className="tlx-group">
-          <Tool icon={<ScissorsLineDashed size={15} />} label="Split all tracks at the playhead" keys={shortcutLabel('splitAll')} onClick={splitAll} disabled={!project.clips.length} />
-          <Tool icon={<BetweenHorizontalStart size={15} />} label="Delete and close the gap" keys={shortcutLabel('rippleDelete')} onClick={() => removeClips(undefined, true)} disabled={!hasSel} />
-          <Tool icon={<Flag size={15} />} label="Add a marker" keys={shortcutLabel('marker')} onClick={() => addMarker()} />
-        </div>
-        <span className="tl-sep" />
-        <div className="tlx-group">
-          <Tool icon={<Group size={15} />} label="Group clips" keys={shortcutLabel('group')} onClick={() => groupClips()} disabled={sel.length < 2} />
-          <Tool icon={<Link2Off size={15} />} label="Ungroup" keys={shortcutLabel('ungroup')} onClick={() => ungroupClips()} disabled={!sel.some((c) => c.group)} />
-          <Tool icon={<Layers size={15} />} label="Make compound clip (nest the selection)" keys={shortcutLabel('compound')} onClick={() => makeCompound()} disabled={!hasSel} />
-        </div>
+        {shown(left).map((g, i) => (
+          <Fragment key={g[0].id}>
+            {i > 0 && <span className="tl-sep" />}
+            <div className="tlx-group">{g.map(draw)}</div>
+          </Fragment>
+        ))}
+        {more.length > 0 && <><span className="tl-sep" /><MoreTools groups={more} /></>}
       </div>
 
       <div className="tlx-group-row">
         <div className="ed-tools" role="radiogroup" aria-label="Edit tool">
           {TOOLS.map((t) => (
-            <Tool key={t.id} icon={<ToolIcon id={t.id} />} label={`${t.label}: ${t.hint}`} keys={shortcutLabel(t.action)} on={tool === t.id} onClick={() => setTool(t.id)} />
+            <Tool key={t.id} radio icon={<ToolIcon id={t.id} />} label={`${t.label}: ${t.hint}`} keys={shortcutLabel(t.action)} on={tool === t.id} onClick={() => setTool(t.id)} />
           ))}
         </div>
         <span className="tl-sep" />
-        <div className="tlx-group">
-          <Tool icon={<History size={15} />} label="History: every step, click to go back" keys={shortcutLabel('history')} on={historyOpen} onClick={() => toggleHistory()} />
-          <Tool icon={<Command size={15} />} label="Command palette: search and run anything" keys={shortcutLabel('palette')} onClick={() => togglePalette(true)} />
-        </div>
-        <span className="tl-sep" />
-        <div className="tlx-group">
-          <Tool icon={<MousePointerClick size={15} />} label="Hover preview: show the frame under the pointer" on={hoverScrub} onClick={() => setHoverScrub(!hoverScrub)} />
-          <Tool icon={<Magnet size={15} />} label="Snapping" keys={shortcutLabel('snapping')} on={snapping} onClick={() => editor.set({ snapping: !snapping })} />
-          <Tool
-            icon={<MainMagnet />}
-            label={ripple ? 'Main track magnet on: clips stay together' : 'Main track magnet off: gaps are kept'}
-            on={ripple}
-            onClick={() => editor.set({ ripple: !ripple })}
-          />
-          <Tool
-            icon={linkage ? <Link2 size={15} /> : <Unlink size={15} />}
-            label={linkage ? 'Linkage on: overlays move with the main track' : 'Linkage off'}
-            on={linkage}
-            onClick={() => editor.set({ linkage: !linkage })}
-          />
-        </div>
-        <span className="tl-sep" />
-        <AudioToolbar />
-        <span className="tl-sep" />
-        <PlayTime fps={project.canvas.fps} duration={duration} />
-        <span className="tl-sep" />
+        {shown(right).map((g) => (
+          <Fragment key={g[g.length - 1].id}>
+            <div className="tlx-group">
+              {g.map(draw)}
+              {g.some((t) => t.id === 'mixer') && !hidden.has('meter') && <MasterLevel />}
+            </div>
+            <span className="tl-sep" />
+          </Fragment>
+        ))}
+        {!hidden.has('time') && <><PlayTime fps={project.canvas.fps} duration={duration} /><span className="tl-sep" /></>}
         <div className="tlx-group">
           <Tool icon={<ZoomOut size={15} />} label="Zoom out" keys={shortcutLabel('zoomOut')} onClick={() => onZoom(pps / 1.5)} />
-          <input
-            type="range"
-            className="tl-zoom"
-            min={Math.log(MIN_PPS)}
-            max={Math.log(MAX_PPS)}
-            step={0.01}
-            value={Math.log(pps)}
-            onChange={(e) => onZoom(Math.exp(Number(e.target.value)))}
-            style={{ ['--from' as string]: '0%', ['--to' as string]: `${((Math.log(pps) - Math.log(MIN_PPS)) / lnz) * 100}%` }}
-            aria-label="Zoom"
-          />
+          {!hidden.has('slider') && (
+            <input
+              type="range"
+              className="tl-zoom"
+              min={Math.log(MIN_PPS)}
+              max={Math.log(MAX_PPS)}
+              step={0.01}
+              value={Math.log(pps)}
+              onChange={(e) => onZoom(Math.exp(Number(e.target.value)))}
+              style={{ ['--from' as string]: '0%', ['--to' as string]: `${((Math.log(pps) - Math.log(MIN_PPS)) / lnz) * 100}%` }}
+              aria-label="Zoom"
+            />
+          )}
           <Tool icon={<ZoomIn size={15} />} label="Zoom in" keys={shortcutLabel('zoomIn')} onClick={() => onZoom(pps * 1.5)} />
           <Tool icon={<Maximize2 size={14} />} label="Zoom to fit" keys={shortcutLabel('zoomFit')} on={fitted} onClick={onFit} />
         </div>
       </div>
       {speedAt && <SpeedPopover anchor={speedAt} clips={timed} onClose={() => setSpeedAt(null)} />}
+    </div>
+  );
+}
+
+/** The tools that don't fit, by name. */
+function MoreTools({ groups }: { groups: Item[][] }) {
+  const [open, setOpen] = useState(false);
+  const ref = useMenu(open, () => setOpen(false));
+  return (
+    <div className="tlx-group ratio-menu more-menu" ref={ref}>
+      <Tool icon={<MoreHorizontal size={15} />} label="More tools" menu={open} onClick={() => setOpen(!open)} />
+      {open && (
+        <div className="menu">
+          {groups.map((g, i) => (
+            <Fragment key={g[0].id}>
+              {i > 0 && <div className="menu-sep" />}
+              {g.map((t) => (
+                <button key={t.id} className={'file-item' + (t.on ? ' on' : '')} disabled={t.off} aria-pressed={t.on} onClick={() => { t.run(ref.current!); setOpen(false); }}>
+                  {t.icon}<span>{t.label.split(/[:(]/)[0].trim()}{t.val && ` ${t.val}`}</span>{t.keys ? <kbd>{t.keys}</kbd> : <i />}
+                </button>
+              ))}
+            </Fragment>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

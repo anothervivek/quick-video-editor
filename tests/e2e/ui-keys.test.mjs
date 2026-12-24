@@ -2,14 +2,17 @@
 // edit doesn't redraw the panels.
 
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test, { after, before } from 'node:test';
 import { build, launch, settled } from './app.mjs';
-import { fakeCapture, reset } from './ui-states.mjs';
+import { asPlatform, fakeCapture, reset } from './ui-states.mjs';
 
 let a, page;
 before(async () => {
   a = await launch({ media: ['landscape.mp4', 'vertical.mp4', 'beeps.wav'] });
   page = a.page;
+  await asPlatform(page);
   page.setDefaultTimeout(5000);
   await fakeCapture(page);
   await build(page, ['landscape.mp4', 'vertical.mp4']);
@@ -29,6 +32,8 @@ const DIALOGS = {
   'save as': () => window.__qveFile.saveAs(),
   open: () => window.__qveFile.open(),
   'new project': () => window.__qveFile.newProject(),
+  shortcuts: () => window.__qveDebug.editor.set({ helpOpen: true }),
+  'command palette': () => window.__qveDebug.keymap.runAction('palette'),
 };
 
 for (const [name, open] of Object.entries(DIALOGS)) {
@@ -36,12 +41,12 @@ for (const [name, open] of Object.entries(DIALOGS)) {
     await reset(page);
     await page.locator('.topbar [data-tour="export"]').focus();
     await state(open);
-    await page.waitForSelector('.modal[role="dialog"], .modal[role="alertdialog"]');
-    const inside = () => state(() => !!document.activeElement.closest('.modal'));
+    await page.waitForSelector('[aria-modal="true"]');
+    const inside = () => state(() => !!document.activeElement.closest('[aria-modal="true"]'));
     assert.ok(await inside(), 'the focus moves in');
     for (let i = 0; i < 40; i++) { await page.keyboard.press(i % 7 === 6 ? 'Shift+Tab' : 'Tab'); assert.ok(await inside(), 'the focus stays in'); }
     await page.keyboard.press('Escape');
-    await page.waitForSelector('.modal', { state: 'detached' });
+    await page.waitForSelector('[aria-modal="true"]', { state: 'detached' });
     assert.ok(await state(() => document.activeElement.matches('[data-tour="export"]')), 'the focus goes back');
   });
 }
@@ -131,6 +136,47 @@ test('playing does not redraw the panels', async () => {
   assert.ok(n < 10, `${n} changes`);
 });
 
+test('nothing keeps drawing once paused, with the mixer open', async () => {
+  await reset(page);
+  await state(async () => {
+    const q = window.__qveDebug;
+    q.library.addAudioAt(q.editor.get().media.find((m) => m.name === 'beeps.wav'), 0);
+    q.audioActions.toggleMixer();
+    q.actions.seek(0);
+    q.actions.togglePlay();
+    window.frames = 0;
+    const raf = window.requestAnimationFrame;
+    window.requestAnimationFrame = (fn) => { window.frames++; return raf(fn); };
+  });
+  const lit = () => state(() => { const c = [...document.querySelectorAll('.ax-meter')].at(-1); const d = c.getContext('2d').getImageData(3, c.height - 4, 1, 1).data; return d[1] > 100 && d[3] > 200; });
+  await page.waitForFunction(() => { const c = [...document.querySelectorAll('.ax-meter')].at(-1); const d = c.getContext('2d').getImageData(3, c.height - 4, 1, 1).data; return d[1] > 100 && d[3] > 200; });
+  await state(() => window.__qveDebug.actions.togglePlay());
+  await page.waitForTimeout(6000); // the levels fall 24 dB a second
+  await state(() => { window.frames = 0; });
+  await page.waitForTimeout(1000);
+  assert.equal(await state(() => window.frames), 0);
+  assert.notEqual(await lit(), true, 'the meter is empty');
+  await state(() => { window.__qveDebug.actions.seek(0); window.__qveDebug.actions.togglePlay(); });
+  await page.waitForTimeout(500);
+  assert.ok(await state(() => window.frames) > 20, 'it runs again on play');
+  await state(() => { window.__qveDebug.actions.togglePlay(); window.__qveDebug.audioActions.toggleMixer(); });
+});
+
+test('opening a project finds media that was just put in the folder', async () => {
+  await reset(page);
+  const name = 'late.mp4';
+  fs.copyFileSync(path.join(a.data, 'media', 'landscape.mp4'), path.join(a.data, 'media', name));
+  await state(async (name) => {
+    const p = JSON.parse(JSON.stringify(window.__qveDebug.editor.get().project).replaceAll('landscape.mp4', name));
+    await fetch('/api/projects/Late', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project: { ...p, name: 'Late' } }) });
+    window.__qveFile.open();
+  }, name);
+  await page.locator('.modal').getByText('Late', { exact: true }).first().dblclick();
+  await page.waitForFunction(() => window.__qveDebug.editor.get().project.name === 'Late');
+  const p = await state(() => { const { project } = window.__qveDebug.editor.get(); return { offline: project.offline?.length ?? 0, used: project.clips.filter((c) => c.media === 'late.mp4').length }; });
+  assert.deepEqual(p, { offline: 0, used: 1 });
+});
+
 test('a picture that fails to load is never shown broken', async () => {
   await page.route('**/api/media/*/thumb*', (r) => r.fulfill({ status: 404, body: '' }));
   await reset(page);
@@ -139,5 +185,5 @@ test('a picture that fails to load is never shown broken', async () => {
   await page.waitForTimeout(400);
   const shown = await state(() => [...document.querySelectorAll('.media-card img')].filter((i) => i.complete && !i.naturalWidth && getComputedStyle(i).visibility !== 'hidden').length);
   assert.equal(shown, 0);
-  assert.equal(await page.locator('.media-card .kind-icon svg').count(), 2);
+  assert.equal(await page.locator('.media-card .kind-icon svg').count(), await page.locator('.media-card').count());
 });

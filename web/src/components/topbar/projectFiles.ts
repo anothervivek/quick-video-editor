@@ -2,7 +2,7 @@
 // The autosaved session is separate and keeps working as before.
 
 import { useEffect } from 'react';
-import { applySaved, editor, pushHistory, rootProject, toast } from '../../lib/editor';
+import { applySaved, editor, pushHistory, refreshMedia, rootProject, toast } from '../../lib/editor';
 import { DEFAULT_PARAMS } from '../../lib/grade';
 import { DEFAULT_CANVAS, EMPTY_PROJECT, Project, canvasFor, projectDuration } from '../../lib/project';
 import { createStore, useStore } from '../../lib/store';
@@ -69,9 +69,11 @@ export async function saveProjectAs(name: string, { quiet = false } = {}) {
 
 export async function openProject(name: string) {
   const saved = await json<{ project?: unknown; params?: unknown }>(await fetch(url(name)));
+  // Files put in the media folder since the last look would count as missing.
+  const media = await refreshMedia().catch(() => editor.get().media);
   pushHistory();
   editor.set({ selection: [], cropping: null, selectedTransition: null });
-  applySaved({ ...(saved as object), project: { ...(saved.project as object), name }, time: 0 } as Parameters<typeof applySaved>[0], editor.get().media);
+  applySaved({ ...(saved as object), project: { ...(saved.project as object), name }, time: 0 } as Parameters<typeof applySaved>[0], media);
   editor.set({ time: 0 });
   files.set({ saved: editor.get().project, savedName: name });
   toast(`Opened “${name}”`);
