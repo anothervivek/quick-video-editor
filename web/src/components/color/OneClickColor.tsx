@@ -4,7 +4,7 @@
 import { useEffect, useState } from 'react';
 import { useBusyTask } from '../../lib/busy';
 import { Wand2, Pipette, Copy, ClipboardPaste, Loader2 } from 'lucide-react';
-import { useEditor } from '../../lib/editor';
+import { editor, useEditor } from '../../lib/editor';
 import { Clip, clipDur } from '../../lib/project';
 import { copiedColor, copyColor, onCopiedColor, pasteColor, runAutoColor, runMatchColor } from '../../lib/color/actions';
 import { toast } from '../../lib/editor';
@@ -26,7 +26,6 @@ export function OneClickColor({ ids }: { ids: string[] }) {
   useBusyTask(busy && (busy === 'auto' ? 'Auto color' : 'Matching color'));
   const copied = useCopied();
   const clips = useEditor((s) => s.project.clips);
-  const time = useEditor((s) => s.time);
   const refs = clips.filter((c) => isVisual(c) && !ids.includes(c.id)).sort((a, b) => a.start - b.start);
   const run = async (kind: 'auto' | 'match', fn: () => Promise<void>) => {
     setBusy(kind);
@@ -50,6 +49,7 @@ export function OneClickColor({ ids }: { ids: string[] }) {
               {!refs.length && <div className="menu-hint">Add another video or photo to the timeline to use as the reference.</div>}
               <div className="match-list">
                 {refs.map((c) => {
+                  const time = editor.get().time;
                   const under = time >= c.start && time < c.start + clipDur(c);
                   return (
                     <button key={c.id} className="menu-item match-item" onClick={() => { close(); run('match', () => runMatchColor(ids, c.id)); }}>

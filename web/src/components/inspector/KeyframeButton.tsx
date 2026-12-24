@@ -79,7 +79,7 @@ export function KfSlider({ clip, path, label, min, max, step, defaultValue, form
  * the keyframes at the playhead.
  */
 export function KeyframeStrip({ clip, paths, title = 'Keyframes' }: { clip: Clip; paths: string[]; title?: string }) {
-  const time = useEditor((s) => s.time);
+  const time = useEditor((s) => (paths.some((p) => clip.kf?.[p]?.length) ? s.time : 0));
   const fps = useEditor((s) => s.project.canvas.fps) || 30;
   const [curves, setCurves] = useState(false);
   const dur = clipDur(clip);

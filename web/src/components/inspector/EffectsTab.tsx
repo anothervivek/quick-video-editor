@@ -134,7 +134,7 @@ export function EffectClipPanel({ clip }: { clip: Clip }) {
       {filter && (
         <Section id="fxclip-effect" title="Filter">
           <Slider label="Strength" value={clip.opacity} min={0} max={100} defaultValue={100} onChange={(opacity) => updateClip(clip.id, { opacity })} format={(v) => `${Math.round(v)}%`} />
-          <p className="hint inline">Colors every picture below it while it plays. Tap another filter on the left to swap it; drag its edges on the timeline to change when it plays.</p>
+          <p className="hint inline">Colors every picture below it while it plays. Click another filter on the left to swap it; drag its edges on the timeline to change when it plays.</p>
         </Section>
       )}
       {!filter && <Section id="fxclip-effect" title={<span className="row"><EffectSwatch def={def} />{def?.name ?? 'Effect'}</span>} right={<button className="btn ghost sm" onClick={() => setChanging(!changing)}>{changing ? 'Cancel' : 'Change'}</button>}>

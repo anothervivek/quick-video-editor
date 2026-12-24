@@ -30,8 +30,6 @@
 .tx-inline-job { padding: 10px 12px; border-bottom: 1px solid var(--line); }
 
 .tx-body { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 12px 24px; outline: 0; user-select: none; }
-.tx-body::-webkit-scrollbar { width: 8px; }
-.tx-body::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 4px; border: 2px solid var(--panel); }
 .tx-none { padding: 20px 0; text-align: center; }
 .tx-para { padding: 10px 0 8px; border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
 .tx-para:last-child { border-bottom: 0; }

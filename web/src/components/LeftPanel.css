@@ -1,31 +1,43 @@
-/* Left rail: fits every tab at small window heights (compacts, then scrolls). */
+/* Left rail: every tab fits down to the smallest window (labels shrink, then go;
+   the tooltip still names the tab). If the timeline leaves even less room it
+   scrolls, and a shade at the edge shows there is more. */
 nav.rail {
   container-type: size; overflow-y: auto; overflow-x: hidden; scrollbar-width: none;
   justify-content: flex-start; padding: 6px 0; gap: 2px;
+  background:
+    linear-gradient(var(--panel) 40%, transparent) 0 0 / 100% 40px local,
+    linear-gradient(transparent, var(--panel) 60%) 0 100% / 100% 40px local,
+    linear-gradient(#ffffff2e, transparent) 0 0 / 100% 14px scroll,
+    linear-gradient(transparent, #ffffff2e) 0 100% / 100% 14px scroll,
+    var(--panel);
+  background-repeat: no-repeat;
 }
-nav.rail::-webkit-scrollbar { display: none; }
 .rail .rail-btn { flex: none; width: 62px; padding: 8px 0 6px; gap: 4px; line-height: 1.1; }
 .rail .rail-btn span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rail .rail-btn:focus-visible { outline: 1.5px solid var(--accent); outline-offset: -1px; }
-@container (max-height: 500px) {
+.rail .rail-btn:focus-visible { outline-offset: -2px; }
+@container (max-height: 634px) {
   .rail .rail-btn { padding: 5px 0 4px; gap: 3px; font-size: 10px; }
   .rail .rail-btn svg { width: 18px; height: 18px; }
 }
-@container (max-height: 420px) {
-  .rail .rail-btn { padding: 4px 0 3px; gap: 2px; font-size: 9.5px; letter-spacing: -0.01em; border-radius: 6px; }
+@container (max-height: 530px) {
+  .rail .rail-btn { padding: 4px 0 3px; gap: 1px; margin-bottom: -1px; font-size: 9.5px; border-radius: 6px; }
   .rail .rail-btn svg { width: 16px; height: 16px; }
 }
-@container (max-height: 330px) {
-  .rail .rail-btn { padding: 3px 0 2px; gap: 1px; font-size: 9px; }
-  .rail .rail-btn svg { width: 15px; height: 15px; }
+@container (max-height: 440px) {
+  .rail .rail-btn { width: 40px; height: 27px; padding: 0; justify-content: center; }
+  .rail .rail-btn svg { width: 17px; height: 17px; }
+  .rail .rail-btn span { display: none; }
 }
 
 /* Media panel: sort + grid/list */
 .panel-body .media-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: -4px; }
 .media-sort { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--dim); }
 .media-sort select {
-  background: none; border: 0; color: var(--muted); font-size: 11px; padding: 2px 0; outline: 0; cursor: pointer;
+  background: none; border: 0; color: var(--muted); font-size: 11px; padding: 2px 0; cursor: pointer; border-radius: 4px;
 }
+.media-thumb > .kind-icon { position: absolute; left: 50%; top: 50%; translate: -50% -50%; color: #55555e; }
+.media-thumb.audio > .kind-icon { color: inherit; }
+.media-thumb img { position: relative; }
 .media-sort select:hover { color: var(--text); }
 .media-view button { display: grid; place-items: center; padding: 3px 6px; }
 

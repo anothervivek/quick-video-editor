@@ -1,9 +1,11 @@
-import { ReactNode, useEffect, useState } from 'react';
+import { ReactNode, useLayoutEffect, useState } from 'react';
 import { AudioLines, Gauge, Move, Orbit, Scissors, Shapes, SlidersHorizontal, Sparkles, Type } from 'lucide-react';
+import { createStore, useStore } from '../../lib/store';
 import { useEditor } from '../../lib/editor';
 import { Clip, DEFAULT_ADJUST, clipDur, clipEnd, isFilter } from '../../lib/project';
 import { effectName } from '../../lib/timeline-actions';
 import { fmtTime } from '../Controls';
+import { tabKeys } from '../focus';
 import { effectById } from '../../lib/effects';
 import { TextInspector } from './TextInspector';
 import { BasicTab } from './BasicTab';
@@ -63,6 +65,11 @@ function changed(c: Clip, t: SubTab): boolean {
   }
 }
 
+// Other parts of the app can open a sub-tab (e.g. "Open audio tools" in the timeline menu),
+// often in the same step that selects the clip, before this panel is on screen.
+const wanted = createStore<{ tab: SubTab | null }>({ tab: null });
+window.addEventListener('qve:inspector-sub', (e) => wanted.set({ tab: (e as CustomEvent<SubTab>).detail }));
+
 const SUB_KEY = 'qve.inspector.sub.';
 const KIND_LABEL: Record<Clip['kind'], string> = { video: 'Video', image: 'Photo', text: 'Text', audio: 'Audio', sticker: 'Sticker', effect: 'Effect', compound: 'Compound clip' };
 
@@ -74,12 +81,8 @@ export function ClipInspector({ clip }: { clip: Clip }) {
   const [pick, setPick] = useState<SubTab | null>(() => localStorage.getItem(SUB_KEY + clip.kind) as SubTab | null);
   const sub: SubTab | undefined = pick && tabs.includes(pick) ? pick : tabs[0];
   const choose = (t: SubTab) => { setPick(t); localStorage.setItem(SUB_KEY + clip.kind, t); };
-  // Other parts of the app can open a sub-tab (e.g. "Open audio tools" in the timeline menu).
-  useEffect(() => {
-    const on = (e: Event) => setPick((e as CustomEvent<SubTab>).detail);
-    window.addEventListener('qve:inspector-sub', on);
-    return () => window.removeEventListener('qve:inspector-sub', on);
-  }, []);
+  const asked = useStore(wanted, (s) => s.tab);
+  useLayoutEffect(() => { if (asked) { setPick(asked); wanted.set({ tab: null }); } }, [asked]);
   const dur = clipDur(clip);
   const title = clip.kind === 'text' ? clip.text?.content.split('\n')[0] || 'Text' : clip.kind === 'sticker' ? (clip.sticker?.startsWith('qs:') ? 'Shape' : 'Sticker') : clip.kind === 'effect' ? effectName(clip) : clip.kind === 'compound' ? compoundName(project, clip) : clip.media;
 
@@ -90,9 +93,9 @@ export function ClipInspector({ clip }: { clip: Clip }) {
         <span className="dim small num">{isFilter(clip) ? 'Filter' : KIND_LABEL[clip.kind]} · {fmtTime(clip.start)} → {fmtTime(clipEnd(clip))} · {dur.toFixed(2)} s</span>
       </div>
       {tabs.length > 1 && (
-        <nav className={'subtabs n' + Math.min(tabs.length, 5)}>
+        <nav className={'subtabs n' + Math.min(tabs.length, 5)} role="tablist" onKeyDown={tabKeys}>
           {tabs.map((t) => (
-            <button key={t} className={sub === t ? 'on' : ''} onClick={() => choose(t)} title={SUBTABS[t].label}>
+            <button key={t} role="tab" aria-selected={sub === t} tabIndex={sub === t ? 0 : -1} className={sub === t ? 'on' : ''} onClick={() => choose(t)} title={SUBTABS[t].label}>
               {SUBTABS[t].icon}
               <span>{SUBTABS[t].label}</span>
               {changed(clip, t) && <i className="subtab-dot" />}

@@ -6,13 +6,16 @@ import { CurvesSection, HslSection, WheelsSection } from './color/GradeControls'
 import { PanelScopes } from './color/ScopesPanel';
 import { ASPECT_PRESETS, Canvas, Clip, aspectOf, canvasFor } from '../lib/project';
 import { Slider, Section, Segmented, Switch } from './Controls';
-import { ClipInspector } from './inspector/ClipInspector';
-import { TransitionPanel } from './inspector/TransitionPanel';
-import { MultiPanel } from './inspector/MultiPanel';
+import { later } from './later';
+import { tabKeys } from './focus';
 import { BackgroundControls } from './inspector/Background';
 import { LayoutSection } from './inspector/LayoutPanel';
 import { ScopeSwitch } from './inspector/AdjustTab';
 import { Reset } from './Icons';
+
+const ClipInspector = later(() => import('./inspector/ClipInspector').then((m) => m.ClipInspector));
+const TransitionPanel = later(() => import('./inspector/TransitionPanel').then((m) => m.TransitionPanel));
+const MultiPanel = later(() => import('./inspector/MultiPanel').then((m) => m.MultiPanel));
 
 type Group = 'light' | 'color' | 'finish';
 
@@ -40,9 +43,9 @@ export function Inspector() {
   const first = trClip ? 'Transition' : clip ? KIND_LABEL[clip.kind] : count > 1 ? `${count} clips` : 'Project';
   return (
     <aside className="panel right">
-      <nav className="tabs">
-        <button className={tab === 'clip' ? 'on' : ''} onClick={() => editor.set({ rightTab: 'clip' })}>{first}</button>
-        <button className={tab === 'color' ? 'on' : ''} onClick={() => editor.set({ rightTab: 'color' })}>
+      <nav className="tabs" role="tablist" onKeyDown={tabKeys}>
+        <button role="tab" aria-selected={tab === 'clip'} tabIndex={tab === 'clip' ? 0 : -1} className={tab === 'clip' ? 'on' : ''} onClick={() => editor.set({ rightTab: 'clip' })}>{first}</button>
+        <button role="tab" aria-selected={tab === 'color'} tabIndex={tab === 'color' ? 0 : -1} className={tab === 'color' ? 'on' : ''} onClick={() => editor.set({ rightTab: 'color' })}>
           Color{lookChanged && <i className="tab-dot" title="The look has changes" />}
         </button>
       </nav>
@@ -55,11 +58,10 @@ export function Inspector() {
 
 function FirstTab({ clip, trClip, count }: { clip?: Clip; trClip?: Clip; count: number }) {
   const project = useEditor((s) => s.project);
-  const time = useEditor((s) => s.time);
   const selection = useEditor((s) => s.selection);
   if (trClip) return <TransitionPanel key={'tr' + trClip.id} clip={trClip} project={project} />;
   if (clip) return <ClipInspector key={clip.id} clip={clip} />;
-  if (count > 1) return <MultiPanel clips={project.clips.filter((c) => selection.includes(c.id))} time={time} />;
+  if (count > 1) return <MultiPanel clips={project.clips.filter((c) => selection.includes(c.id))} />;
   return <ProjectTab />;
 }
 

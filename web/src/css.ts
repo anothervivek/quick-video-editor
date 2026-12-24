@@ -1,0 +1,33 @@
+// Every stylesheet, in one fixed order. Panels load later (components/later.tsx);
+// without this list their styles would arrive late and win over rules they
+// used to lose to.
+import './components/review/Review.css';
+import './components/timeline/Timeline.css';
+import './components/audio/audio.css';
+import './components/timeline/editing.css';
+import './components/library/TextPanel.css';
+import './components/library/Library.css';
+import './components/library/CaptionsPanel.css';
+import './components/transcript/TranscriptPanel.css';
+import './components/multicam/MulticamPanel.css';
+import './components/LeftPanel.css';
+import './components/viewer/VisionOverlay.css';
+import './components/color/Color.css';
+import './components/inspector/TextInspector.css';
+import './components/inspector/CurveEditor.css';
+import './components/inspector/inspector.css';
+import './components/inspector/VisionSections.css';
+import './components/inspector/LayoutPanel.css';
+import './components/viewer/Viewer.css';
+import './components/export/ExportModal.css';
+import './components/about/MadeBy.css';
+import './components/home/HomeScreen.css';
+import './components/topbar/ExportQueue.css';
+import './components/versions/Versions.css';
+import './components/topbar/TopBar.css';
+import './components/settings/McpSettings.css';
+import './components/settings/SettingsModal.css';
+import './components/tour/Tour.css';
+import './components/mcp/AssistantChip.css';
+import './components/capture/Capture.css';
+import './styles.css';

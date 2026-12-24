@@ -1,7 +1,7 @@
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { editor } from '../../lib/editor';
-import { app } from '../../lib/appState';
-import { settings, updateSettings } from '../../lib/settings';
+import { useDialog } from '../focus';
+import { finishTour } from './start';
 import './Tour.css';
 
 interface Step { title: string; body: string; target?: string; place?: 'right' | 'left' | 'top' | 'bottom'; before?: () => void }
@@ -39,27 +39,12 @@ const STEPS: Step[] = [
   },
 ];
 
-/** Show the tour once, on first run, as soon as the editor is on screen. */
-export function maybeStartTour() {
-  const go = () => {
-    if (settings.get().tourDone || app.get().tourOpen) return true;
-    if (app.get().homeOpen) return false;
-    app.set({ tourOpen: true });
-    return true;
-  };
-  if (go()) return;
-  const unsub = app.subscribe(() => { if (go()) unsub(); });
-}
-
-function finish() {
-  app.set({ tourOpen: false });
-  if (!settings.get().tourDone) updateSettings({ tourDone: true });
-}
-
 export function Tour() {
   const [i, setI] = useState(0);
   const [rect, setRect] = useState<DOMRect | null>(null);
   const step = STEPS[i];
+  const box = useRef<HTMLDivElement>(null);
+  useDialog(box, finishTour);
 
   useLayoutEffect(() => {
     step.before?.();
@@ -75,15 +60,14 @@ export function Tour() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.stopPropagation(); finish(); }
-      else if (e.key === 'ArrowRight' || e.key === 'Enter') { e.stopPropagation(); e.preventDefault(); next(); }
+      if (e.key === 'ArrowRight' || (e.key === 'Enter' && !(e.target as HTMLElement).closest?.('button'))) { e.stopPropagation(); e.preventDefault(); next(); }
       else if (e.key === 'ArrowLeft') { e.stopPropagation(); e.preventDefault(); setI((x) => Math.max(0, x - 1)); }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   });
 
-  const next = () => (i < STEPS.length - 1 ? setI(i + 1) : finish());
+  const next = () => (i < STEPS.length - 1 ? setI(i + 1) : finishTour());
   const pad = 6;
   const W = 320;
   let card: React.CSSProperties = { left: Math.max(12, (window.innerWidth - W) / 2), top: Math.max(12, window.innerHeight / 2 - 120) };
@@ -102,13 +86,13 @@ export function Tour() {
       {rect
         ? <div className="tour-spot" style={{ left: rect.left - pad, top: rect.top - pad, width: rect.width + pad * 2, height: rect.height + pad * 2 }} />
         : <div className="tour-dim" />}
-      <div className="tour-card" style={{ ...card, width: W }} role="dialog" aria-label={step.title}>
+      <div className="tour-card" style={{ ...card, width: W }} ref={box} role="dialog" aria-modal="true" aria-label={step.title} tabIndex={-1}>
         <div className="tour-count">{i + 1} of {STEPS.length}</div>
         <h3>{step.title}</h3>
         <p>{step.body}</p>
         <div className="tour-dots">{STEPS.map((_, k) => <i key={k} className={k === i ? 'on' : ''} />)}</div>
         <div className="row space">
-          <button className="btn ghost sm" onClick={finish}>{i === STEPS.length - 1 ? 'Close' : 'Skip tour'}</button>
+          <button className="btn ghost sm" onClick={finishTour}>{i === STEPS.length - 1 ? 'Close' : 'Skip tour'}</button>
           <div className="row">
             {i > 0 && <button className="btn sm" onClick={() => setI(i - 1)}>Back</button>}
             <button className="btn primary sm" onClick={next} autoFocus>{i === 0 ? 'Show me' : i === STEPS.length - 1 ? 'Start editing' : 'Next'}</button>

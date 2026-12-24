@@ -22,7 +22,7 @@
 .scopes-panel.at-panel .scope-view { height: 150px; flex: none; }
 .scopes-panel.at-panel .scope-view.kind-vectorscope { height: 200px; }
 .scope-view canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-.scope-name { position: absolute; right: 6px; top: 4px; font-size: 9.5px; color: rgba(255, 255, 255, 0.35); letter-spacing: 0.02em; pointer-events: none; }
+.scope-name { position: absolute; right: 6px; top: 4px; font-size: 9.5px; color: rgba(255, 255, 255, 0.6); letter-spacing: 0.02em; pointer-events: none; }
 
 /* exposure overlay */
 .exposure-menu .menu { width: 270px; }

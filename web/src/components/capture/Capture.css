@@ -86,8 +86,8 @@
 .rec-error { margin: 0; color: #ff6b6b; font-size: 11.5px; }
 
 .rec-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-top: 1px solid var(--line); padding-top: 12px; }
-.btn.rec-start { background: var(--rec); border-color: var(--rec); color: #fff; font-weight: 600; gap: 7px; padding: 0 18px; }
-.btn.rec-start:hover:not(:disabled) { background: #ff6b6d; border-color: #ff6b6d; }
+.btn.rec-start { background: #d92d30; border-color: #d92d30; color: #fff; font-weight: 600; gap: 7px; padding: 0 18px; }
+.btn.rec-start:hover:not(:disabled) { background: #e03a3d; border-color: #e03a3d; }
 
 /* Countdown */
 .rec-countdown {

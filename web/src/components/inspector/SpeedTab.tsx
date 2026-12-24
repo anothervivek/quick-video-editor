@@ -10,7 +10,7 @@ import { retime } from './retime';
 import { SPEED_CURVES, smoothCurve } from '../../lib/speed-curves';
 
 const RIPPLE_KEY = 'qve.speed.ripple';
-const fmtX = (s: number) => (s >= 10 ? s.toFixed(0) : s >= 1 ? s.toFixed(s % 1 ? 2 : 1).replace(/0$/, '') : s.toFixed(2)) + '×';
+const fmtX = (s: number) => `${+s.toFixed(s >= 10 ? 0 : 2)}×`;
 const fmtS = (s: number) => `${s.toFixed(s < 10 ? 2 : 1)} s`;
 
 export { SPEED_CURVES, smoothCurve } from '../../lib/speed-curves';

@@ -11,11 +11,11 @@
 .topbar-info { margin-left: 6px; font-family: var(--mono); font-size: 11px; }
 .file-menu { position: relative; }
 .file-menu .icon-btn { width: 22px; height: 22px; }
-.menu.down { top: calc(100% + 6px); bottom: auto; left: 0; right: auto; width: 230px; font-weight: 400; }
+.menu.down { top: calc(100% + 6px); bottom: auto; left: 0; right: auto; width: 250px; font-weight: 400; }
 .file-item { width: 100%; display: grid; grid-template-columns: 18px 1fr auto; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 6px; text-align: left; }
 .file-item:hover { background: var(--panel-3); }
 .file-item svg { color: var(--muted); }
-.file-item kbd { font: 10.5px var(--mono); color: var(--dim); }
+.file-item kbd { font: 10.5px var(--mono); color: var(--muted); }
 .menu-sep { height: 1px; background: var(--line); margin: 4px 2px; }
 .project-modal { width: 420px; }
 .project-list { display: flex; flex-direction: column; gap: 4px; max-height: 360px; overflow-y: auto; }

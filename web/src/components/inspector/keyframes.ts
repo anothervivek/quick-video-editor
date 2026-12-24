@@ -74,9 +74,10 @@ export interface Keyed {
 
 /** Keyframe state and setters for one property of a clip, at the playhead. */
 export function useKeyframed(clip: Clip, path: string): Keyed {
-  const time = useEditor((s) => s.time);
-  const fps = useEditor((s) => s.project.canvas.fps) || 30;
   const keys: Keyframe[] = clip.kf?.[path] ?? [];
+  // Without keyframes only "is the playhead on the clip" matters, so playback doesn't redraw every slider on every frame.
+  const time = useEditor((s) => (keys.length ? s.time : s.time >= clip.start - 1e-6 && s.time <= clip.start + clipDur(clip) + 1e-6 ? clip.start : -1));
+  const fps = useEditor((s) => s.project.canvas.fps) || 30;
   const local = localTime(clip, time);
   const inside = time >= clip.start - 1e-6 && time <= clip.start + clipDur(clip) + 1e-6;
   const value = valueAt(clip, path, local);

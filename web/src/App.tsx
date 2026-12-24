@@ -11,24 +11,26 @@ import { LeftPanel, Rail } from './components/LeftPanel';
 import { Viewer } from './components/Viewer';
 import { Inspector } from './components/Inspector';
 import { Timeline, zoomTimeline, zoomFit } from './components/Timeline';
-import { ExportModal } from './components/ExportModal';
-import { ShortcutsSheet } from './components/Shortcuts';
 import { TopBar } from './components/topbar/TopBar';
 import { registerActions } from './lib/keymap';
 import { loadSettings } from './lib/settings';
 import { app as appState, openSettings, useApp } from './lib/appState';
 import { HomeScreen } from './components/home/HomeScreen';
-import { SettingsModal } from './components/settings/SettingsModal';
-import { Tour, maybeStartTour } from './components/tour/Tour';
+import { maybeStartTour } from './components/tour/start';
+import { later, loadTheRest } from './components/later';
 import { useProjectAutosave } from './components/topbar/projectFiles';
 import { AssistantChip } from './components/mcp/AssistantChip';
-import { startBridge } from './lib/mcp';
 import { Capture } from './components/capture/RecordingHud';
-import { VersionsPanel } from './components/versions/VersionsPanel';
-import { RelinkDialog } from './components/versions/RelinkDialog';
 import { DuplicateDialog } from './components/review/DuplicateDialog';
 import { RecoveryDialog } from './components/versions/RecoveryDialog';
 import { checkRecovery, startVersioning, useRelinkUi, useVersions } from './lib/versions';
+
+const ExportModal = later(() => import('./components/ExportModal').then((m) => m.ExportModal));
+const SettingsModal = later(() => import('./components/settings/SettingsModal').then((m) => m.SettingsModal));
+const ShortcutsSheet = later(() => import('./components/Shortcuts').then((m) => m.ShortcutsSheet));
+const Tour = later(() => import('./components/tour/Tour').then((m) => m.Tour));
+const VersionsPanel = later(() => import('./components/versions/VersionsPanel').then((m) => m.VersionsPanel));
+const RelinkDialog = later(() => import('./components/versions/RelinkDialog').then((m) => m.RelinkDialog));
 
 /** Running inside the desktop app (Electron) rather than a browser tab. */
 const DESKTOP = new URLSearchParams(location.search).has('desktop');
@@ -69,11 +71,12 @@ export function App() {
   // Initial load + live LUT folder updates.
   useEffect(() => {
     Promise.all([loadSettings(), refreshMedia().then(restoreSession)]).catch(() => {}).finally(() => {
-      startBridge(); // AI assistants (MCP) can edit from now on
+      import('./lib/mcp').then((m) => m.startBridge()).catch(() => {}); // AI assistants (MCP) can edit from now on
       startVersioning(); // periodic version snapshots + safety copies before big changes
       if (!SNAPSHOT) checkRecovery().catch(() => {});
       if (!SNAPSHOT && !editor.get().project.clips.length) appState.set({ homeOpen: true });
       if (!SNAPSHOT) maybeStartTour();
+      loadTheRest();
     });
     refreshLuts().catch(() => {});
     refreshPresets().catch(() => {});
@@ -173,6 +176,14 @@ export function App() {
     };
   }, []);
 
+  // A picture that can't load is hidden, so its card shows its plain background instead of a broken icon.
+  useEffect(() => {
+    const seen = (e: Event) => { if (e.target instanceof HTMLImageElement) e.target.style.visibility = e.type === 'error' ? 'hidden' : ''; };
+    document.addEventListener('error', seen, true);
+    document.addEventListener('load', seen, true);
+    return () => { document.removeEventListener('error', seen, true); document.removeEventListener('load', seen, true); };
+  }, []);
+
   // Drop files anywhere. Count enter/leave pairs so the overlay doesn't flicker
   // as the pointer crosses child elements.
   useEffect(() => {
@@ -219,7 +230,7 @@ export function App() {
       {relinkOpen && <RelinkDialog />}
       <RecoveryDialog />
       <DuplicateDialog />
-      {toastMsg && <div className="toast">{toastMsg}</div>}
+      <div className="toast-spot" role="status">{toastMsg && <div className="toast" key={toastMsg}>{toastMsg}</div>}</div>
       {dragging && <div className="drop-overlay"><div>Drop videos, photos, music or LUTs</div></div>}
       <input ref={importInput} type="file" multiple accept="video/*,image/*,audio/*,.mov,.mkv,.cube" hidden onChange={(e) => { importFiles([...(e.target.files ?? [])]); e.target.value = ''; }} />
     </div>
@@ -228,18 +239,20 @@ export function App() {
 
 const PANEL = { left: { min: 220, max: 480, def: 300 }, right: { min: 270, max: 480, def: 320 } };
 
+const panelWidth = (side: 'left' | 'right') => document.querySelector<HTMLElement>(`.panel.${side}`)?.offsetWidth ?? PANEL[side].def;
+
 /** Drag handle on the inner edge of a side panel. Double-click resets; widths are remembered. */
 function Resizer({ side }: { side: 'left' | 'right' }) {
-  const width = useEditor((s) => (side === 'left' ? s.leftW : s.rightW));
   const set = (w: number) => {
     const { min, max } = PANEL[side];
-    const v = Math.round(Math.min(max, Math.max(min, w)));
+    const other = panelWidth(side === 'left' ? 'right' : 'left');
+    const v = Math.round(Math.max(min, Math.min(max, window.innerWidth - 68 - 383 - other, w))); // leaves the player its 380px
     editor.set(side === 'left' ? { leftW: v } : { rightW: v });
     localStorage.setItem(`qve.panel.${side}`, String(v));
   };
   const down = (e: React.PointerEvent) => {
     e.preventDefault();
-    const x0 = e.clientX, w0 = width;
+    const x0 = e.clientX, w0 = panelWidth(side); // the real width: a small window can squeeze it
     const move = (ev: PointerEvent) => set(w0 + (side === 'left' ? ev.clientX - x0 : x0 - ev.clientX));
     const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); document.body.classList.remove('resizing'); };
     document.body.classList.add('resizing');
@@ -249,7 +262,6 @@ function Resizer({ side }: { side: 'left' | 'right' }) {
   return (
     <div
       className={'col-resize ' + side}
-      style={side === 'left' ? { left: 68 + width } : { right: width }}
       onPointerDown={down}
       onDoubleClick={() => set(PANEL[side].def)}
       title="Drag to resize · double-click to reset"

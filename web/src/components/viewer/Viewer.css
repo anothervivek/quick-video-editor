@@ -107,6 +107,14 @@
 .ratio-menu > .btn.open { background: var(--panel-3); }
 .view-menu > .btn { font-family: var(--mono); gap: 5px; }
 .view-menu .menu { width: 260px; }
+.more-menu > .btn { border: 0; padding: 0 6px; color: var(--muted); }
+.more-menu .menu { width: 250px; }
+.more-menu .file-item.on { color: var(--accent); }
+.transport.tight { padding: 0 10px; grid-template-columns: auto 1fr auto; }
+.transport.tight .transport-center { justify-content: center; }
+.transport.tight .ratio-auto, .transport.tight .view-menu > .btn > svg:first-child { display: none; }
+.transport.tight .transport-center { gap: 4px; }
+.transport.tight .tl-sep { margin: 0 3px; }
 .menu-seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; padding: 2px; margin: 0 6px; background: var(--panel); border-radius: 7px; }
 .menu-seg button { height: 26px; border-radius: 5px; color: var(--muted); font-size: 11.5px; }
 .menu-seg button:hover { color: var(--text); }

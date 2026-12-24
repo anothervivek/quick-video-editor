@@ -1,8 +1,8 @@
 .made-by { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 8px; color: var(--dim); font-size: 11px; }
 .made-by a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line-2); }
 .made-by a:hover { color: var(--accent); border-bottom-color: var(--accent); }
-.made-by .heart { font-size: 10px; }
-.made-by .made-sep { color: var(--line-2); }
+.made-by .heart { font-size: 10px; margin-right: 2px; }
+.made-by .made-sep { color: var(--dim); }
 .made-by.compact { justify-content: flex-start; }
 .shortcuts-foot { padding-top: 10px; border-top: 1px solid var(--line); }
 html .btn.primary:hover:not(:disabled) { background: var(--accent-hover, #4fe0e8); border-color: var(--accent-hover, #4fe0e8); }

@@ -1,5 +1,5 @@
 import { Maximize, Crop as CropIcon, FlipHorizontal2, FlipVertical2, RotateCcw, RotateCw, LocateFixed } from 'lucide-react';
-import { useEditor } from '../../lib/editor';
+import { editor, useEditor } from '../../lib/editor';
 import { updateClip } from '../../lib/actions';
 import { BLEND_MODES } from '../../lib/renderer';
 import { BlendMode, Clip, Crop, DEFAULT_CROP } from '../../lib/project';
@@ -18,9 +18,7 @@ export const TRANSFORM_PATHS = ['x', 'y', 'scale', 'rotation', 'opacity'];
 export function TransformSection({ clip }: { clip: Clip }) {
   const media = clip.kind === 'video' || clip.kind === 'image';
   const dirty = clip.x !== 0.5 || clip.y !== 0.5 || clip.scale !== 100 || clip.rotation !== 0 || clip.flipH || clip.flipV || ['x', 'y', 'scale', 'rotation'].some((p) => clip.kf?.[p]?.length);
-  const time = useEditor((s) => s.time);
-  const rot = valueAt(clip, 'rotation', localTime(clip, time));
-  const turn = (d: number) => setValuesNow(clip.id, { rotation: ((rot + d + 540) % 360) - 180 });
+  const turn = (d: number) => setValuesNow(clip.id, { rotation: ((valueAt(clip, 'rotation', localTime(clip, editor.get().time)) + d + 540) % 360) - 180 });
   const reset = () => {
     const kf = { ...clip.kf };
     for (const p of ['x', 'y', 'scale', 'rotation']) delete kf[p];

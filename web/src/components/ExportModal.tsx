@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   AtSign, Check, Clapperboard, Copy, MonitorPlay, RectangleVertical, SlidersHorizontal, Smartphone, Square, Tv, TriangleAlert, PlaySquare,
 } from 'lucide-react';
@@ -15,7 +15,7 @@ import { pendingStab } from '../lib/stabilize';
 import { pendingReverse } from '../lib/reverse';
 import { pendingSmooth, useSmoothMap } from '../lib/ai/smooth';
 import { Segmented, Switch, fmtTime } from './Controls';
-import { Close } from './Icons';
+import { CloseButton, Dialog } from './Dialog';
 import { BITRATE_LABEL, Bitrate, ExportPreset, FORMAT_LABEL, PRESETS, presetFps, presetSize, shapeMismatch } from './export/presets';
 import './export/ExportModal.css';
 
@@ -53,7 +53,6 @@ export function ExportModal() {
   const project = useEditor((s) => s.project);
   const media = useEditor((s) => s.media);
   const selection = useEditor((s) => s.selection);
-  const time = useEditor((s) => s.time);
   const stab = useEditor((s) => s.stab);
   const rev = useEditor((s) => s.rev);
   const queued = useQueue((s) => s.items);
@@ -85,11 +84,6 @@ export function ExportModal() {
   const [copied, setCopied] = useState(false);
 
   const close = () => editor.set({ exportOpen: false });
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  });
 
   const isCustom = preset.id === 'custom';
   const pickPreset = (id: string) => { setPresetId(id); localStorage.setItem('qve.export.preset', id); };
@@ -171,6 +165,11 @@ export function ExportModal() {
     }
   };
 
+  // Enter in the name field starts what the main button would.
+  const onEnter = kind === 'lut' ? () => { if (!busy && !savedLut) saveLut(); }
+    : kind === 'audio' ? () => { if (hasAudio) queueAudio(true); }
+    : kind === 'video' ? () => { if (!waiting.length) queueVideo(true); } : undefined;
+
   const activeCount = queued.filter((q) => q.status === 'queued' || q.status === 'running').length;
 
   const rangeBlock = hasEdit && (
@@ -184,8 +183,8 @@ export function ExportModal() {
       {rangeMode === 'selection' && selSpan && <p className="hint inline">{showTime(selSpan.from)} – {showTime(selSpan.to)} ({(selSpan.to - selSpan.from).toFixed(1)} s)</p>}
       {rangeMode === 'custom' && (
         <div className="xp-range">
-          <TimeField label="From" value={from} max={duration} onChange={setFrom} onPlayhead={() => setFrom(Math.min(time, duration))} />
-          <TimeField label="To" value={to} max={duration} onChange={setTo} onPlayhead={() => setTo(Math.min(time, duration))} />
+          <TimeField label="From" value={from} max={duration} onChange={setFrom} onPlayhead={() => setFrom(Math.min(editor.get().time, duration))} />
+          <TimeField label="To" value={to} max={duration} onChange={setTo} onPlayhead={() => setTo(Math.min(editor.get().time, duration))} />
           <span className="dim small num">{Math.max(0, to - from).toFixed(2)} s</span>
         </div>
       )}
@@ -193,169 +192,167 @@ export function ExportModal() {
   );
 
   return (
-    <div className="modal-backdrop" onPointerDown={(e) => e.target === e.currentTarget && close()}>
-      <div className={'modal' + (kind === 'video' && hasEdit ? ' xp-wide' : '')}>
-        <header>
-          <Segmented value={kind} onChange={(k) => { setKind(k); setSavedLut(null); }} options={[{ value: 'video', label: 'Video' }, { value: 'audio', label: 'Audio only' }, { value: 'nle', label: 'Editing app' }, { value: 'lut', label: 'LUT' }]} />
-          <button className="icon-btn" onClick={close}><Close /></button>
-        </header>
+    <Dialog label="Export" className={kind === 'video' && hasEdit ? 'xp-wide' : undefined} onClose={close} onEnter={onEnter}>
+      <header>
+        <Segmented value={kind} onChange={(k) => { setKind(k); setSavedLut(null); }} options={[{ value: 'video', label: 'Video' }, { value: 'audio', label: 'Audio only' }, { value: 'nle', label: 'Editing app' }, { value: 'lut', label: 'LUT' }]} />
+        <CloseButton onClick={close} />
+      </header>
 
-        <label className="field">
-          <span>Name</span>
-          <input className="text-input" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.stopPropagation()} />
-        </label>
+      <label className="field">
+        <span>Name</span>
+        <input className="text-input" value={name} onChange={(e) => setName(e.target.value)} />
+      </label>
 
-        {kind !== 'lut' && !hasEdit && <p className="hint">Add clips to the timeline first.</p>}
+      {kind !== 'lut' && !hasEdit && <p className="hint">Add clips to the timeline first.</p>}
 
-        {kind === 'audio' && hasEdit && (
-          <>
-            <div className="field"><span>Format</span>
-              <Segmented value={audioFormat} onChange={setAudioFormat} options={[{ value: 'mp3', label: 'MP3' }, { value: 'wav', label: 'WAV' }]} />
-            </div>
-            {rangeBlock}
-            <p className="summary">{fmtTime(span.dur, project.canvas.fps)} · every audible clip mixed, with its volume, fades, speed and effects</p>
-            <div className="xp-actions">
-              <button className="btn" onClick={() => queueAudio(false)} disabled={!hasAudio || rangeBad}>Add to queue</button>
-              <button className="btn primary lg" onClick={() => queueAudio(true)} disabled={!hasAudio || rangeBad}>{hasAudio ? 'Export audio' : 'No audio in this edit'}</button>
-            </div>
-            <div className="xp-line" data-testid="stems">
-              <span className="dim small">Stems: one file per track (dialogue, music, effects…) to mix in another app</span>
-              <button className="btn sm" disabled={!hasAudio || rangeBad} onClick={async () => {
-                const names = await enqueueStems({ name, format: audioFormat, range });
-                toast(names.length ? `Added ${names.length} stem${names.length > 1 ? 's' : ''} to the export queue: ${names.join(', ')}` : 'No track has sound');
-                if (names.length) setAdded((n) => n + names.length);
-              }}>Export stems</button>
-            </div>
-          </>
-        )}
+      {kind === 'audio' && hasEdit && (
+        <>
+          <div className="field"><span>Format</span>
+            <Segmented value={audioFormat} onChange={setAudioFormat} options={[{ value: 'mp3', label: 'MP3' }, { value: 'wav', label: 'WAV' }]} />
+          </div>
+          {rangeBlock}
+          <p className="summary">{fmtTime(span.dur, project.canvas.fps)} · every audible clip mixed, with its volume, fades, speed and effects</p>
+          <div className="xp-actions">
+            <button className="btn" onClick={() => queueAudio(false)} disabled={!hasAudio || rangeBad}>Add to queue</button>
+            <button className="btn primary lg" onClick={() => queueAudio(true)} disabled={!hasAudio || rangeBad}>{hasAudio ? 'Export audio' : 'No audio in this edit'}</button>
+          </div>
+          <div className="xp-line" data-testid="stems">
+            <span className="dim small">Stems: one file per track (dialogue, music, effects…) to mix in another app</span>
+            <button className="btn sm" disabled={!hasAudio || rangeBad} onClick={async () => {
+              const names = await enqueueStems({ name, format: audioFormat, range });
+              toast(names.length ? `Added ${names.length} stem${names.length > 1 ? 's' : ''} to the export queue: ${names.join(', ')}` : 'No track has sound');
+              if (names.length) setAdded((n) => n + names.length);
+            }}>Export stems</button>
+          </div>
+        </>
+      )}
 
-        {kind === 'nle' && hasEdit && <SendToApp name={name} />}
+      {kind === 'nle' && hasEdit && <SendToApp name={name} />}
 
-        {kind === 'video' && hasEdit && (
-          <>
-            <div className="field"><span>Preset</span>
-              <div className="xp-presets">
-                {PRESETS.map((p) => (
-                  <button key={p.id} className={'xp-preset' + (p.id === preset.id ? ' on' : '')} onClick={() => pickPreset(p.id)} data-preset={p.id}>
-                    <span className="xp-ico">{ICONS[p.icon]}</span>
-                    <span className="xp-txt"><b>{p.label}</b><span>{p.hint}</span></span>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {mismatch && (
-              <div className="xp-warn">
-                <TriangleAlert size={15} />
-                <div>
-                  <b>This edit is {aspectOf(project.canvas) ?? `${project.canvas.w}×${project.canvas.h}`}; {preset.label} is {presetAspect}.</b>
-                  <p>Exporting as is adds black bars around the picture. Or switch the canvas to {presetAspect} and check the framing first.</p>
-                  <div className="row">
-                    <button className="btn sm" onClick={switchCanvas}>Switch canvas to {presetAspect}</button>
-                    <span className="dim small">or keep it letterboxed</span>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {isCustom && (
-              <div className="xp-custom">
-                <div className="field"><span>Format</span>
-                  <Segmented value={format} onChange={setFormat} options={[{ value: 'h264', label: 'MP4 · H.264' }, { value: 'hevc', label: 'MP4 · HEVC' }, { value: 'prores', label: 'MOV · ProRes' }, { value: 'gif', label: 'GIF' }]} />
-                </div>
-                <div className="field"><span>Transparent / pro</span>
-                  <Segmented value={format} onChange={setFormat} options={[{ value: 'prores4444', label: 'MOV · ProRes 4444' }, { value: 'webm', label: 'WebM · VP9' }, { value: 'png', label: 'PNG frames' }]} />
-                </div>
-                {ALPHA_FORMATS.has(format) && (
-                  <p className="hint inline" data-testid="alpha-hint">
-                    {project.canvas.bgMode === 'transparent'
-                      ? 'Transparent background: kept as an alpha channel, so the video can go over other footage.'
-                      : 'Keeps transparency when the canvas background is None (Project settings → Canvas background).'}
-                    {format === 'png' ? ' Saved as a folder of numbered frames, with the sound as audio.wav.' : ''}
-                  </p>
-                )}
-                <div className="field"><span>Resolution</span>
-                  <Segmented value={resolution} onChange={setResolution} options={format === 'gif'
-                    ? [{ value: 720, label: '720p' }, { value: 480, label: '480p' }, { value: 360, label: '360p' }]
-                    : [{ value: 'source', label: 'Project' }, { value: 2160, label: '4K' }, { value: 1440, label: '2K' }, { value: 1080, label: '1080p' }, { value: 720, label: '720p' }, { value: 480, label: '480p' }]} />
-                </div>
-                <div className="field"><span>Frame rate</span>
-                  <Segmented value={fps} onChange={setFps} options={[{ value: 0, label: `Project (${project.canvas.fps})` }, ...[24, 25, 30, 50, 60].filter((f) => f !== project.canvas.fps && (format !== 'gif' || f <= 30)).map((f) => ({ value: f, label: String(f) }))]} />
-                </div>
-                {(format === 'h264' || format === 'hevc' || format === 'webm') && (
-                  <div className="field"><span>Bit rate</span>
-                    <Segmented value={bitrate} onChange={setBitrate} options={[{ value: 'low', label: 'Smaller file' }, { value: 'recommended', label: 'Recommended' }, { value: 'high', label: 'Best quality' }]} />
-                  </div>
-                )}
-              </div>
-            )}
-
-            {rangeBlock}
-
-            {hasAudio && opts.format !== 'gif' && (
-              <div className="xp-line">
-                <span>Sound</span>
-                <Segmented value={audio ? 'on' : 'off'} onChange={(v) => setAudio(v === 'on')} options={[{ value: 'on', label: 'Keep' }, { value: 'off', label: 'Remove' }]} />
-              </div>
-            )}
-
-            {hasMarkers && opts.format !== 'gif' && (
-              <div className="xp-chapters">
-                <div className="row space">
-                  <div className="row xp-check">
-                    <Switch checked={chaptersOn} onChange={setChaptersOn} label="YouTube chapters file" />
-                    <span onClick={() => setChaptersOn(!chaptersOn)}>Save YouTube chapters next to the video <span className="dim">(.txt, from your markers)</span></span>
-                  </div>
-                  <button className="btn ghost sm" onClick={copyChapters} title="Copy for the video description">{copied ? <><Check size={12} /> Copied</> : <><Copy size={12} /> Copy chapters</>}</button>
-                </div>
-                <pre className="xp-chapter-text">{chapterText}</pre>
-                {chapterIssue ? <p className="hint inline warn-text">{chapterIssue}</p> : <p className="hint inline">Marker notes become chapter titles. Paste these lines into the video description.</p>}
-              </div>
-            )}
-
-            <p className="summary">
-              {layout.W}×{layout.H}{layout.letterbox ? ` (picture ${layout.iw}×${layout.ih})` : ''} · {fmtTime(span.dur, project.canvas.fps)} · {outFps} fps · {FORMAT_LABEL[opts.format as VideoFormat]}
-              {opts.format === 'h264' || opts.format === 'hevc' || opts.format === 'webm' ? ` · ${BITRATE_LABEL[(opts.bitrate ?? 'recommended') as Bitrate]}` : ''}
-              {project.clips.some((c) => media.find((m) => m.name === c.media)?.hdr) ? ' · HDR sources exported as SDR' : ''}
-            </p>
-            {waiting.length > 0 && (
-              <div className="stab-status">
-                <div className="row space"><span>Waiting for stabilization to finish ({waiting.length} clip{waiting.length > 1 ? 's' : ''})…</span><span className="num">{stabPct}%</span></div>
-                <div className="bar"><div style={{ width: `${stabPct}%` }} /></div>
-              </div>
-            )}
-            <div className="xp-actions">
-              {activeCount > 0 && <span className="dim small">{activeCount} in the queue{added ? ` · ${added} added now` : ''}</span>}
-              <button className="btn" onClick={() => queueVideo(false)} disabled={waiting.length > 0 || rangeBad} title="Queue this and pick another preset or range">Add to queue</button>
-              <button className="btn primary lg" onClick={() => queueVideo(true)} disabled={waiting.length > 0 || rangeBad}>Export video</button>
-            </div>
-            <p className="hint inline xp-foot">Exports render in the background from the edit as it is now, so you can keep working. Progress shows in the top bar.</p>
-          </>
-        )}
-
-        {kind === 'lut' && (
-          <>
-            <div className="lut-formats">
-              {(Object.keys(LUT_FORMATS) as LutFormat[]).map((k) => (
-                <button key={k} className={'lut-format' + (lutFormat === k ? ' on' : '')} onClick={() => { setLutFormat(k); setSavedLut(null); }}>
-                  <b>{LUT_FORMATS[k].label}</b>
-                  <span>{LUT_FORMATS[k].desc}</span>
+      {kind === 'video' && hasEdit && (
+        <>
+          <div className="field"><span>Preset</span>
+            <div className="xp-presets">
+              {PRESETS.map((p) => (
+                <button key={p.id} className={'xp-preset' + (p.id === preset.id ? ' on' : '')} onClick={() => pickPreset(p.id)} data-preset={p.id}>
+                  <span className="xp-ico">{ICONS[p.icon]}</span>
+                  <span className="xp-txt"><b>{p.label}</b><span>{p.hint}</span></span>
                 </button>
               ))}
             </div>
-            <p className="hint">Bakes the LUT and every adjustment, curve and wheel into one LUT. Vignette, grain and sharpen can't go in a LUT, so they're left out.</p>
-            {savedLut ? (
-              <div className="row space">
-                <span>Saved <b>{savedLut}</b> to exports/</span>
-                <button className="btn ghost" onClick={() => api.reveal('exports', savedLut)}>Show in Finder</button>
+          </div>
+
+          {mismatch && (
+            <div className="xp-warn">
+              <TriangleAlert size={15} />
+              <div>
+                <b>This edit is {aspectOf(project.canvas) ?? `${project.canvas.w}×${project.canvas.h}`}; {preset.label} is {presetAspect}.</b>
+                <p>Exporting as is adds black bars around the picture. Or switch the canvas to {presetAspect} and check the framing first.</p>
+                <div className="row">
+                  <button className="btn sm" onClick={switchCanvas}>Switch canvas to {presetAspect}</button>
+                  <span className="dim small">or keep it letterboxed</span>
+                </div>
               </div>
-            ) : (
-              <button className="btn primary full lg" onClick={saveLut} disabled={busy}>Save LUT</button>
-            )}
-          </>
-        )}
-      </div>
-    </div>
+            </div>
+          )}
+
+          {isCustom && (
+            <div className="xp-custom">
+              <div className="field"><span>Format</span>
+                <Segmented value={format} onChange={setFormat} options={[{ value: 'h264', label: 'MP4 · H.264' }, { value: 'hevc', label: 'MP4 · HEVC' }, { value: 'prores', label: 'MOV · ProRes' }, { value: 'gif', label: 'GIF' }]} />
+              </div>
+              <div className="field"><span>Transparent / pro</span>
+                <Segmented value={format} onChange={setFormat} options={[{ value: 'prores4444', label: 'MOV · ProRes 4444' }, { value: 'webm', label: 'WebM · VP9' }, { value: 'png', label: 'PNG frames' }]} />
+              </div>
+              {ALPHA_FORMATS.has(format) && (
+                <p className="hint inline" data-testid="alpha-hint">
+                  {project.canvas.bgMode === 'transparent'
+                    ? 'Transparent background: kept as an alpha channel, so the video can go over other footage.'
+                    : 'Keeps transparency when the canvas background is None (Project settings → Canvas background).'}
+                  {format === 'png' ? ' Saved as a folder of numbered frames, with the sound as audio.wav.' : ''}
+                </p>
+              )}
+              <div className="field"><span>Resolution</span>
+                <Segmented value={resolution} onChange={setResolution} options={format === 'gif'
+                  ? [{ value: 720, label: '720p' }, { value: 480, label: '480p' }, { value: 360, label: '360p' }]
+                  : [{ value: 'source', label: 'Project' }, { value: 2160, label: '4K' }, { value: 1440, label: '2K' }, { value: 1080, label: '1080p' }, { value: 720, label: '720p' }, { value: 480, label: '480p' }]} />
+              </div>
+              <div className="field"><span>Frame rate</span>
+                <Segmented value={fps} onChange={setFps} options={[{ value: 0, label: `Project (${project.canvas.fps})` }, ...[24, 25, 30, 50, 60].filter((f) => f !== project.canvas.fps && (format !== 'gif' || f <= 30)).map((f) => ({ value: f, label: String(f) }))]} />
+              </div>
+              {(format === 'h264' || format === 'hevc' || format === 'webm') && (
+                <div className="field"><span>Bit rate</span>
+                  <Segmented value={bitrate} onChange={setBitrate} options={[{ value: 'low', label: 'Smaller file' }, { value: 'recommended', label: 'Recommended' }, { value: 'high', label: 'Best quality' }]} />
+                </div>
+              )}
+            </div>
+          )}
+
+          {rangeBlock}
+
+          {hasAudio && opts.format !== 'gif' && (
+            <div className="xp-line">
+              <span>Sound</span>
+              <Segmented value={audio ? 'on' : 'off'} onChange={(v) => setAudio(v === 'on')} options={[{ value: 'on', label: 'Keep' }, { value: 'off', label: 'Remove' }]} />
+            </div>
+          )}
+
+          {hasMarkers && opts.format !== 'gif' && (
+            <div className="xp-chapters">
+              <div className="row space">
+                <div className="row xp-check">
+                  <Switch checked={chaptersOn} onChange={setChaptersOn} label="YouTube chapters file" />
+                  <span onClick={() => setChaptersOn(!chaptersOn)}>Save YouTube chapters next to the video <span className="dim">(.txt, from your markers)</span></span>
+                </div>
+                <button className="btn ghost sm" onClick={copyChapters} title="Copy for the video description">{copied ? <><Check size={12} /> Copied</> : <><Copy size={12} /> Copy chapters</>}</button>
+              </div>
+              <pre className="xp-chapter-text">{chapterText}</pre>
+              {chapterIssue ? <p className="hint inline warn-text">{chapterIssue}</p> : <p className="hint inline">Marker notes become chapter titles. Paste these lines into the video description.</p>}
+            </div>
+          )}
+
+          <p className="hint inline">You can keep editing while it exports. Progress shows in the top bar.</p>
+          <p className="summary">
+            {layout.W}×{layout.H}{layout.letterbox ? ` (picture ${layout.iw}×${layout.ih})` : ''} · {fmtTime(span.dur, project.canvas.fps)} · {outFps} fps · {FORMAT_LABEL[opts.format as VideoFormat]}
+            {opts.format === 'h264' || opts.format === 'hevc' || opts.format === 'webm' ? ` · ${BITRATE_LABEL[(opts.bitrate ?? 'recommended') as Bitrate]}` : ''}
+            {project.clips.some((c) => media.find((m) => m.name === c.media)?.hdr) ? ' · HDR sources exported as SDR' : ''}
+          </p>
+          {waiting.length > 0 && (
+            <div className="stab-status">
+              <div className="row space"><span>Waiting for stabilization to finish ({waiting.length} clip{waiting.length > 1 ? 's' : ''})…</span><span className="num">{stabPct}%</span></div>
+              <div className="bar"><div style={{ width: `${stabPct}%` }} /></div>
+            </div>
+          )}
+          <div className="xp-actions">
+            {activeCount > 0 && <span className="dim small">{activeCount} in the queue{added ? ` · ${added} added now` : ''}</span>}
+            <button className="btn" onClick={() => queueVideo(false)} disabled={waiting.length > 0 || rangeBad} title="Queue this and pick another preset or range">Add to queue</button>
+            <button className="btn primary lg" onClick={() => queueVideo(true)} disabled={waiting.length > 0 || rangeBad}>Export video</button>
+          </div>
+        </>
+      )}
+
+      {kind === 'lut' && (
+        <>
+          <div className="lut-formats">
+            {(Object.keys(LUT_FORMATS) as LutFormat[]).map((k) => (
+              <button key={k} className={'lut-format' + (lutFormat === k ? ' on' : '')} onClick={() => { setLutFormat(k); setSavedLut(null); }}>
+                <b>{LUT_FORMATS[k].label}</b>
+                <span>{LUT_FORMATS[k].desc}</span>
+              </button>
+            ))}
+          </div>
+          <p className="hint">Bakes the LUT and every adjustment, curve and wheel into one LUT. Vignette, grain and sharpen can't go in a LUT, so they're left out.</p>
+          {savedLut ? (
+            <div className="row space">
+              <span>Saved <b>{savedLut}</b> to exports/</span>
+              <button className="btn ghost" onClick={() => api.reveal('exports', savedLut)}>Show in Finder</button>
+            </div>
+          ) : (
+            <button className="btn primary full lg" onClick={saveLut} disabled={busy}>Save LUT</button>
+          )}
+        </>
+      )}
+    </Dialog>
   );
 }
 
