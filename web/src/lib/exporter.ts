@@ -11,7 +11,7 @@ import { GradeParams, bakeGrade, finishUniforms } from './grade';
 import {
   Clip, Project, clipDur, hasSource, projectDuration, visibleAt,
 } from './project';
-import { sourceTimeAt } from './anim';
+import { TIE, sourceTimeAt } from './anim';
 import { SourceProvider, Timed, composeFrame, timing } from './compose';
 import { ReadLayout, Renderer, YuvFrame } from './renderer';
 import { loadSticker } from './stickers';
@@ -162,7 +162,7 @@ class FrameStream {
    * same as before, or missing (an empty stream).
    */
   async at(t: number): Promise<'new' | 'same' | 'none'> {
-    const want = Math.max(0, Math.round((t - this.from) * this.fps));
+    const want = Math.max(0, Math.round((t - this.from) * this.fps + TIE));
     const was = this.index;
     while (this.index < want) {
       const next = this.ready.shift();
@@ -196,15 +196,19 @@ function streamFor(c: Clip, item: MediaItem, outW: number, outH: number, pads: {
   const b = toStream(sourceTimeAt(c, clipDur(c) + pads.after));
   // Smooth slow motion: read the copy with in-between frames, at its frame rate.
   const smooth = !reversed && c.kind === 'video' ? smoothSource(c) : null;
-  const fps = smooth ? Math.min(240, smooth.fps) : Math.min(120, Math.max(1, Math.round(item.fps || 30)));
-  const from = Math.max(0, Math.min(a, b) - 1 / fps);
+  // 23.976, 29.97 and 59.94 stay exact; other odd rates are averages of phone videos, really the round number.
+  const whole = Math.max(1, Math.round(item.fps || 30)), ntsc = (whole * 1000) / 1001;
+  const fps = smooth ? Math.min(240, smooth.fps) : Math.min(120, Math.abs((item.fps || 30) - ntsc) < 0.01 ? ntsc : whole);
+  // Start on a frame of the file, so each frame read is one of its own and not a second rounding.
+  const zero = smooth?.offset ?? 0;
+  const from = Math.max(0, zero + (Math.floor((Math.min(a, b) - zero) * fps + TIE) - 1) / fps);
   const to = Math.min(mediaDur || Infinity, Math.max(a, b) + 2 / fps);
   // Decode at the size the layer can reach on the output (with headroom for zoom), never above the source.
   const sw = item.width || outW, sh = item.height || outH;
   const reach = Math.max(outW / sw, outH / sh) * Math.max(1, maxScale(c) / 100) * 1.25;
   const k = Math.min(1, reach);
   const w = even(sw * k), h = even(sh * k);
-  const q: Record<string, string | number> = { media: c.media!, from: from.toFixed(4), dur: Math.max(1 / fps, to - from).toFixed(4), fps, w, h };
+  const q: Record<string, string | number> = { media: c.media!, from: from.toFixed(6), dur: Math.max(1 / fps, to - from).toFixed(4), fps, w, h };
   // The AI matte needs the pixels themselves; everything else is converted on the GPU.
   if (!needsMatte(c)) q.yuv = 1;
   if (reversed) q.reverse = 1;

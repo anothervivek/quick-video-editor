@@ -82,8 +82,8 @@ test('a filter tapped in the library is a layer; tapping another swaps it; None 
 });
 
 // Chromium never frees a media element that got an audio source node while its AudioContext
-// lives, so engine.ts would have to reuse elements. Until it does this fails, without failing the run.
-test('videos that were played are freed when removed', { todo: 'engine.ts makes a new element per clip' }, async () => {
+// lives, so engine.ts uses the same few again.
+test('videos that were played are freed when removed', async () => {
   const { x, y, note } = await grow(async () => {
     await a.add('landscape.mp4');
     await a.page.evaluate(async () => { const q = window.__qveDebug; q.engine.play(); await new Promise((r) => setTimeout(r, 300)); q.engine.pause(); });

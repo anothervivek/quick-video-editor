@@ -18,7 +18,7 @@ import { masterGain, previewLevels, trackGain } from './audio/mix';
 import './audio';
 import { smoothSource, smoothStore } from './ai/smooth';
 import { proxyUrlFor } from './proxy';
-import { sourceTimeAt, speedAt } from './anim';
+import { TIE, sourceTimeAt, speedAt } from './anim';
 import { SourceProvider, composeFrame, timing } from './compose';
 import { settings } from './settings';
 import { flattenProject } from './compound';
@@ -49,16 +49,18 @@ interface Chain {
   r: GainNode | null;
   out: AudioNode | null;
   bus: string | null; // track id it is routed to
+  aim: number; // where a paused element was last sent
 }
 
-interface Slot extends Chain {
+interface Slot {
+  o: Chain;
   clip: string;
   src: string; // what the element plays: the media file, its stabilized or reversed copy
   reversed: boolean; // element plays the reversed copy (its time = duration - source time)
-  offset: number; // source time of the element's time 0 (smooth slow motion copies cover part of the source; a
-  // quarter frame early so seeks land inside a frame, not on the boundary between two)
+  offset: number; // source time of the element's time 0 (smooth slow motion copies cover part of the source)
+  fps: number; // frame rate of such a copy, 0 = the media's own
   /** Processed sound (effects) played instead of the element's own; it starts at `from` s of the source window. */
-  snd: (Chain & { src: string; from: number; len: number; el: HTMLAudioElement }) | null;
+  snd: { o: Chain; src: string; from: number; len: number } | null;
   used: number; // the last sync() that needed it
 }
 
@@ -151,7 +153,7 @@ export function play() {
 
 export function pause() {
   clock.playing = false;
-  for (const slot of slots.values()) { slot.el.pause(); slot.snd?.el.pause(); }
+  for (const slot of slots.values()) { slot.o.el.pause(); slot.snd?.o.el.pause(); }
   editor.set({ playing: false });
 }
 
@@ -173,7 +175,7 @@ export function previewAt(t: number | null) {
 export function activeVideo(): HTMLVideoElement | null {
   const s = editor.get();
   for (const { clip } of timing(s.project).shown.filter((x) => s.time >= x.from && s.time < x.to).reverse()) {
-    const el = slots.get(clip.id)?.el;
+    const el = slots.get(clip.id)?.o.el;
     if (el instanceof HTMLVideoElement && el.readyState >= 2) return el;
   }
   return null;
@@ -203,8 +205,8 @@ function ensureAudio() {
     }
     for (const slot of slots.values()) {
       const tr = editor.get().project.clips.find((c) => c.id === slot.clip)?.track ?? null;
-      connect(slot, tr);
-      if (slot.snd) connect(slot.snd, tr);
+      connect(slot.o, tr);
+      if (slot.snd) connect(slot.snd.o, tr);
     }
   }
   if (audioCtx.state === 'suspended') audioCtx.resume();
@@ -266,11 +268,6 @@ function connect(o: Chain, track: string | null) {
   }
 }
 
-function disconnect(o: Chain) {
-  o.gain?.disconnect();
-  o.out?.disconnect();
-}
-
 /** Peak levels (linear, left and right) of the master or a track's bus right now, or null before sound started. */
 const meterBuf = new Float32Array(1024);
 export function meterLevels(id: 'master' | string): [number, number] | null {
@@ -286,32 +283,50 @@ export function meterLevels(id: 'master' | string): [number, number] | null {
   return out;
 }
 
-/** The processed-sound element for a slot (made, swapped or dropped to match `copy`). */
-function sndFor(slot: Slot, copy: FxCopy | null, track: string | null) {
-  if (slot.snd && slot.snd.src !== copy?.url) {
-    disposeEl(slot.snd.el);
-    disconnect(slot.snd);
-    slot.snd = null;
+/**
+ * Elements no clip uses now. Once an element was routed into the mix Chromium keeps it
+ * for as long as the app runs, so they are used again (with their gains), never replaced.
+ */
+const spare: Record<'video' | 'audio', Chain[]> = { video: [], audio: [] };
+
+/** An element playing `url`: a spare one, or a new one when all are in use. */
+function take(kind: 'video' | 'audio', url: string, track: string | null): Chain {
+  let o = spare[kind].pop();
+  if (!o) {
+    const el = document.createElement(kind);
+    el.preload = 'auto';
+    el.crossOrigin = 'anonymous';
+    el.addEventListener('seeked', invalidate);
+    el.addEventListener('loadeddata', invalidate);
+    if (el instanceof HTMLVideoElement) { el.playsInline = true; watchFrames(el); }
+    host.appendChild(el);
+    o = { el, gain: null, l: null, r: null, out: null, bus: null, aim: NaN };
   }
-  if (!copy || slot.snd) {
-    if (slot.snd) connect(slot.snd, track);
-    return slot.snd;
-  }
-  const el = document.createElement('audio');
-  el.preload = 'auto';
-  el.crossOrigin = 'anonymous';
-  el.src = copy.url;
-  host.appendChild(el);
-  slot.snd = { src: copy.url, from: copy.from, len: copy.len, el, gain: null, l: null, r: null, out: null, bus: null };
-  connect(slot.snd, track);
-  return slot.snd;
+  o.el.src = url;
+  connect(o, track);
+  return o;
 }
 
-function disposeEl(el: HTMLMediaElement) {
+/** Stop an element, free its file and decoder, and keep the empty element for the next clip. */
+function release(o: Chain) {
+  const { el } = o;
   el.pause();
   el.removeAttribute('src');
-  el.load();
-  el.remove();
+  el.load(); // forgets the picture and position too
+  el.playbackRate = 1;
+  o.aim = NaN;
+  if (o.gain) o.gain.gain.value = 0;
+  o.out?.disconnect();
+  o.bus = null;
+  spare[el instanceof HTMLVideoElement ? 'video' : 'audio'].push(o);
+}
+
+/** The processed sound for a slot (made, swapped or dropped to match `copy`). */
+function sndFor(slot: Slot, copy: FxCopy | null, track: string | null) {
+  if (slot.snd && slot.snd.src !== copy?.url) { release(slot.snd.o); slot.snd = null; }
+  if (slot.snd) connect(slot.snd.o, track);
+  else if (copy) slot.snd = { o: take('audio', copy.url, track), src: copy.url, from: copy.from, len: copy.len };
+  return slot.snd;
 }
 
 function slotFor(c: Clip): Slot | null {
@@ -328,17 +343,10 @@ function slotFor(c: Clip): Slot | null {
   const url = rev ?? smooth?.url ?? steady ?? proxy ?? mediaUrl(c.media!);
   if (!url) return existing ?? null;
   if (existing) dispose(existing);
-  const el = document.createElement(c.kind === 'video' ? 'video' : 'audio');
-  el.preload = 'auto';
-  el.crossOrigin = 'anonymous';
-  if (el instanceof HTMLVideoElement) el.playsInline = true;
-  el.src = url;
-  el.addEventListener('seeked', invalidate);
-  el.addEventListener('loadeddata', invalidate);
-  if (el instanceof HTMLVideoElement) watchFrames(el);
-  host.appendChild(el);
-  const slot: Slot = { clip: c.id, src, reversed: !!rev, offset: smooth ? smooth.offset - 0.25 / smooth.fps : 0, el, gain: null, l: null, r: null, out: null, bus: null, snd: null, used };
-  connect(slot, c.track);
+  const slot: Slot = {
+    o: take(c.kind === 'video' ? 'video' : 'audio', url, c.track),
+    clip: c.id, src, reversed: !!rev, offset: smooth?.offset ?? 0, fps: smooth?.fps ?? 0, snd: null, used,
+  };
   slots.set(c.id, slot);
   return slot;
 }
@@ -349,15 +357,14 @@ function watchFrames(el: HTMLVideoElement) {
   const next = () => {
     fresh = true;
     if (!clock.playing) invalidate(); // the picture a seek landed on
-    if (el.isConnected) el.requestVideoFrameCallback(next);
+    el.requestVideoFrameCallback(next);
   };
   el.requestVideoFrameCallback?.(next);
 }
 
 function dispose(slot: Slot) {
-  disposeEl(slot.el);
-  disconnect(slot);
-  if (slot.snd) { disposeEl(slot.snd.el); disconnect(slot.snd); slot.snd = null; }
+  release(slot.o);
+  if (slot.snd) { release(slot.snd.o); slot.snd = null; }
   slots.delete(slot.clip);
   renderer?.dropTexture(slot.clip);
 }
@@ -416,7 +423,7 @@ function stillLoading(t: number, now: number): boolean {
   const missing = r.hasDrawn && timing(flattenProject(editor.get().project)).shown.some(({ clip: c, from, to }) => {
     if (t < from || t >= to || !c.media) return false;
     if (c.kind === 'image') return !r.hasTexture('img:' + c.media) && !imageFor(c.media) && images.has(c.media);
-    const el = slots.get(c.id)?.el;
+    const el = slots.get(c.id)?.o.el;
     return c.kind === 'video' && !!el && !r.hasTexture(c.id) && el.readyState < 2 && !el.error;
   });
   if (!missing) { holdSince = 0; return false; }
@@ -452,25 +459,31 @@ function sync(t: number) {
     const sl = slotFor(c);
     if (!sl) continue;
     sl.used = used;
-    const el = sl.el;
-    const mediaDur = s.media.find((m) => m.name === c.media)?.duration || el.duration || 0;
+    const el = sl.o.el;
+    const item = s.media.find((m) => m.name === c.media);
+    const mediaDur = item?.duration || el.duration || 0;
+    // A paused video aims half a source frame in: the nearest frame, as the export picks it.
+    // On the edge between two frames it would mostly show the one before.
+    const half = c.kind === 'video' ? (0.5 + TIE) / (sl.fps || item?.fps || fps) : 0;
     const toEl = (src: number) => {
       const v = sl.reversed ? mediaDur - src : src - sl.offset;
-      return Math.max(0, mediaDur ? Math.min(mediaDur - 0.5 / fps, v) : v);
+      return Math.max(0, mediaDur ? Math.min(mediaDur - (half || 0.5 / fps), v) : v);
     };
     // Reversed but the reversed copy isn't ready: step through the original frame by frame.
     const scrubOnly = c.freeze || (c.reverse && !sl.reversed);
     const local = active ? t - c.start : x.from - c.start;
     const target = toEl(sourceTimeAt(c, local));
-    connect(sl, c.track);
+    connect(sl.o, c.track);
     // Processed sound plays in step with the element and takes over its audio once loaded.
     const snd = scrubOnly ? sndFor(sl, null, c.track) : sndFor(sl, fxUrl(c, sl.reversed), c.track);
     const sndTarget = snd ? target + (sl.reversed ? 0 : sl.offset) - snd.from : 0; // fx copies run on source time, not the smooth copy's
-    const sndReady = !!snd && snd.el.readyState >= 2 && sndTarget >= 0 && sndTarget < snd.len - 0.05;
-    const drive = (m: HTMLMediaElement, rate: number, target: number) => {
+    const sndReady = !!snd && snd.o.el.readyState >= 2 && sndTarget >= 0 && sndTarget < snd.len - 0.05;
+    const drive = (o: Chain, rate: number, target: number, still: number) => {
+      const m = o.el;
       if (Math.abs(m.playbackRate - rate) > 1e-3) m.playbackRate = rate;
       (m as HTMLMediaElement & { preservesPitch: boolean }).preservesPitch = c.preservePitch;
       if (clock.playing && !scrubOnly) {
+        o.aim = NaN;
         if (m.paused) {
           if (Math.abs(m.currentTime - target) > 0.05) m.currentTime = target;
           m.play().catch(() => {});
@@ -479,11 +492,13 @@ function sync(t: number) {
         }
       } else {
         if (!m.paused) m.pause();
-        // Half an output frame in the element's time (finer for slowed clips, so smooth slow motion steps frame by frame).
-        if (!m.seeking && Math.abs(m.currentTime - target) > (0.5 / fps) * Math.min(1, rate)) m.currentTime = target;
+        // Asked for once: a file that ends early never gets all the way there.
+        if (!m.seeking && !(Math.abs(o.aim - still) < 1e-4)) { m.currentTime = still; o.aim = still; }
       }
     };
-    const park = (m: HTMLMediaElement, target: number) => {
+    const park = (o: Chain, target: number) => {
+      const m = o.el;
+      o.aim = NaN;
       if (!m.paused) m.pause();
       if (!m.seeking && Math.abs(m.currentTime - target) > 0.05) m.currentTime = target;
     };
@@ -493,25 +508,25 @@ function sync(t: number) {
     };
     if (active) {
       const rate = Math.min(16, Math.max(0.0625, Math.abs(speedAt(c, local)) || 1));
-      drive(el, rate, target);
+      drive(sl.o, rate, target, mediaDur ? Math.min(mediaDur - half, target + half) : target + half);
       if (snd) {
-        if (sndTarget >= 0 && sndTarget < snd.len) drive(snd.el, rate, Math.max(0, sndTarget));
-        else park(snd.el, 0);
+        if (sndTarget >= 0 && sndTarget < snd.len) drive(snd.o, rate, sndTarget, sndTarget);
+        else park(snd.o, 0);
       }
       const lv = c.freeze ? { gain: 0, l: 1, r: 1 } : previewLevels(p, c, t);
-      setGain(sl, sndReady ? 0 : lv.gain, lv.l, lv.r);
-      if (snd) setGain(snd, sndReady ? lv.gain : 0, lv.l, lv.r);
+      setGain(sl.o, sndReady ? 0 : lv.gain, lv.l, lv.r);
+      if (snd) setGain(snd.o, sndReady ? lv.gain : 0, lv.l, lv.r);
     } else {
       // Pre-roll: park the next clip on its first frame so the cut is clean.
-      park(el, target);
-      if (snd) park(snd.el, Math.max(0, sndTarget));
+      park(sl.o, target);
+      if (snd) park(snd.o, Math.max(0, sndTarget));
     }
   }
   // Elements the playhead left: quiet, and only the latest few stay (each holds a decoder and its frames).
   const idle = [...slots.values()].filter((sl) => sl.used !== used);
   for (const sl of idle) {
-    if (!sl.el.paused) sl.el.pause();
-    if (sl.snd && !sl.snd.el.paused) sl.snd.el.pause();
+    if (!sl.o.el.paused) sl.o.el.pause();
+    if (sl.snd && !sl.snd.o.el.paused) sl.snd.o.el.pause();
   }
   if (idle.length > KEEP) idle.sort((a, b) => b.used - a.used).slice(KEEP).forEach(dispose);
   // Faders: tracks (mute / solo are applied per clip) and the master.
@@ -521,7 +536,7 @@ function sync(t: number) {
 
 const preview: SourceProvider = {
   video(c, _src, r) {
-    const el = slots.get(c.id)?.el as HTMLVideoElement | undefined;
+    const el = slots.get(c.id)?.o.el as HTMLVideoElement | undefined;
     if (el && el.readyState >= 2 && el.videoWidth) {
       r.upload(c.id, el, el.videoWidth, el.videoHeight);
     }
@@ -543,7 +558,7 @@ const preview: SourceProvider = {
 
 /** The element showing a clip right now (for the AI matte module). */
 export function elementFor(clipId: string): HTMLMediaElement | null {
-  return slots.get(clipId)?.el ?? null;
+  return slots.get(clipId)?.o.el ?? null;
 }
 
 let texturesOf: Project | null = null; // the project version the textures were last checked against
