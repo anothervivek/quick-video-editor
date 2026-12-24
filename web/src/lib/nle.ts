@@ -5,7 +5,8 @@
 
 import { editor, rootProject } from './editor';
 import { MediaItem } from './api';
-import { Clip, Project, clipDur } from './project';
+import { Clip, Project, clipDur, clipEnd } from './project';
+import { trackAudible } from './audio/mix';
 import { flattenProject } from './compound';
 
 export type NleFormat = 'fcpxml' | 'xmeml';
@@ -14,8 +15,13 @@ export const NLE_FORMATS: { value: NleFormat; label: string; apps: string; ext: 
   { value: 'xmeml', label: 'XML (Premiere)', apps: 'Premiere Pro, DaVinci Resolve', ext: '.xml' },
 ];
 
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-const fileUrl = (dir: string, name: string) => 'file://' + encodeURI(`${dir.replace(/\/$/, '')}/${name}`).replace(/#/g, '%23').replace(/\?/g, '%3F');
+// eslint-disable-next-line no-control-regex
+const esc = (s: string) => s.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+/** Windows folders (C:\Users\...) become /C:/Users/... */
+const fileUrl = (dir: string, name: string) => {
+  const d = (/^[a-z]:[\\/]/i.test(dir) ? '/' + dir.replace(/\\/g, '/') : dir).replace(/\/$/, '');
+  return 'file://' + encodeURI(`${d}/${name}`).replace(/#/g, '%23').replace(/\?/g, '%3F');
+};
 
 interface Timebase { fps: number; num: number; den: number; ntsc: boolean; base: number }
 function timebase(fps: number): Timebase {
@@ -24,12 +30,13 @@ function timebase(fps: number): Timebase {
   return ntsc ? { fps, num: 1001, den: r * 1000, ntsc, base: r } : { fps: r, num: 1, den: r, ntsc: false, base: r };
 }
 
-interface Item { c: Clip; m: MediaItem; lane: number; video: boolean }
+/** s, d, src: timeline start, length and source start, in frames. see / hear: is its picture / sound on in the edit. db: its level. */
+interface Item { c: Clip; m: MediaItem; lane: number; video: boolean; s: number; d: number; src: number; see: boolean; hear: boolean; db: number }
 
 /** What goes into the file, and what doesn't. */
 export interface NleReport { clips: number; tracks: number; skipped: string[]; notes: string[] }
 
-function collect(p: Project, media: MediaItem[]): { items: Item[]; report: NleReport; videoTracks: string[]; audioTracks: string[] } {
+function collect(p: Project, media: MediaItem[], fr: (t: number) => number): { items: Item[]; report: NleReport; videoTracks: string[]; audioTracks: string[] } {
   const flat = flattenProject(p);
   const skipped = new Map<string, number>();
   const notes = new Set<string>();
@@ -45,11 +52,27 @@ function collect(p: Project, media: MediaItem[]): { items: Item[]; report: NleRe
       skipped.set(what, (skipped.get(what) ?? 0) + 1);
       continue;
     }
-    if (c.speed !== 1 || c.curve || c.reverse || c.freeze) notes.add('Speed changes, reverse and freeze frames are not carried over (the clips keep their length on the timeline).');
+    if (c.speed !== 1 || c.curve || c.reverse || c.freeze) notes.add('Speed changes, reverse and freeze frames are not carried over (the clips keep their length on the timeline, as far as the file reaches).');
     if (c.effects.length || c.transition || Object.keys(c.kf ?? {}).length) notes.add('Effects, transitions and keyframes stay in Quick Video Editor.');
     const video = c.kind !== 'audio';
     const lane = video ? videoTracks.indexOf(c.track) : audioTracks.indexOf(c.track);
-    items.push({ c, m, lane, video });
+    // Both ends are rounded, not start and length: neighbours then still touch when a cut falls between
+    // two frames (fr leans a hair up, so the same moment worked out two ways can't round apart).
+    const s = fr(c.start);
+    let d = Math.max(1, fr(clipEnd(c)) - s), src = c.kind === 'image' ? 0 : fr(c.in);
+    if (c.kind !== 'image' && m.duration) {
+      // A slowed clip is longer here than the piece of file it plays.
+      const have = Math.max(1, Math.floor(m.duration * p.canvas.fps + 1e-6));
+      d = Math.min(d, have);
+      src = Math.min(src, have - d);
+    }
+    const track = flat.tracks.find((t) => t.id === c.track);
+    const sounds = c.kind === 'audio' || (c.kind === 'video' && m.hasAudio);
+    items.push({
+      c, m, lane, video, s, d, src, see: video && !track?.hidden,
+      hear: sounds && !c.freeze && !c.audio?.mute && trackAudible(flat, track),
+      db: 20 * Math.log10(Math.max(1e-4, c.volume / 100)) + (c.audio?.gain ?? 0) + (track?.volume ?? 0),
+    });
   }
   notes.add('Color, text and stickers stay in Quick Video Editor; export them as a video with a transparent background to lay over the edit.');
   return {
@@ -58,14 +81,12 @@ function collect(p: Project, media: MediaItem[]): { items: Item[]; report: NleRe
   };
 }
 
-const vol = (c: Clip) => 20 * Math.log10(Math.max(1e-4, c.volume / 100));
-
 // ---------------------------------------------------------------- FCPXML
 
 export function toFcpxml(p: Project, media: MediaItem[], mediaDir: string, name: string): { xml: string; report: NleReport } {
-  const { items, report, videoTracks } = collect(p, media);
   const tb = timebase(p.canvas.fps || 30);
-  const fr = (t: number) => Math.max(0, Math.round(t * tb.fps));
+  const fr = (t: number) => Math.max(0, Math.round(t * tb.fps + 1e-6));
+  const { items, report, videoTracks } = collect(p, media, fr);
   const T = (frames: number) => (frames === 0 ? '0s' : `${frames * tb.num}/${tb.den}s`);
   const formats = new Map<string, string>();
   const fmtId = (w: number, h: number) => {
@@ -92,15 +113,16 @@ export function toFcpxml(p: Project, media: MediaItem[], mediaDir: string, name:
   });
 
   const clipXml = (it: Item, offset: number, lane: number | null, indent: string, kids: string[] = []) => {
-    const start = fr(it.c.in), dur = Math.max(1, fr(clipDur(it.c)));
     const ln = lane === null ? '' : ` lane="${lane}"`;
     const nm = esc(it.m.name);
+    // Switched off here (muted, hidden track): still there, but off.
+    const off = !it.see && !it.hear ? ' enabled="0"' : it.c.kind !== 'video' || !it.m.hasAudio || (it.see && it.hear) ? '' : ` srcEnable="${it.see ? 'video' : 'audio'}"`;
     const tag = it.c.kind === 'image' ? 'video' : 'asset-clip';
     const attrs = it.c.kind === 'image'
-      ? `ref="${assets.get(it.m.name)}"${ln} offset="${T(offset)}" name="${nm}" start="0s" duration="${T(dur)}"`
-      : `ref="${assets.get(it.m.name)}"${ln} offset="${T(offset)}" name="${nm}" start="${T(start)}" duration="${T(dur)}"${it.video ? ` format="${fmtId(it.m.width || p.canvas.w, it.m.height || p.canvas.h)}"` : ' audioRole="dialogue"'} tcFormat="NDF"`;
+      ? `ref="${assets.get(it.m.name)}"${ln} offset="${T(offset)}" name="${nm}" start="0s" duration="${T(it.d)}"${off}`
+      : `ref="${assets.get(it.m.name)}"${ln} offset="${T(offset)}" name="${nm}" start="${T(it.src)}" duration="${T(it.d)}"${off}${it.video ? ` format="${fmtId(it.m.width || p.canvas.w, it.m.height || p.canvas.h)}"` : ' audioRole="dialogue"'} tcFormat="NDF"`;
     const inner = [
-      ...(it.c.kind !== 'image' && Math.abs(vol(it.c)) > 0.05 ? [`${indent}  <adjust-volume amount="${vol(it.c).toFixed(1)}dB"/>`] : []),
+      ...(it.hear && Math.abs(it.db) > 0.05 ? [`${indent}  <adjust-volume amount="${it.db.toFixed(1)}dB"/>`] : []),
       ...kids,
     ];
     return inner.length ? `${indent}<${tag} ${attrs}>\n${inner.join('\n')}\n${indent}</${tag}>` : `${indent}<${tag} ${attrs}/>`;
@@ -109,12 +131,12 @@ export function toFcpxml(p: Project, media: MediaItem[], mediaDir: string, name:
   // Primary storyline: the bottom video track (the main track), with gaps.
   const mainId = videoTracks[0];
   const spineClips = items.filter((i) => i.video && i.c.track === mainId).sort((a, b) => a.c.start - b.c.start);
-  const total = Math.max(1, ...items.map((i) => fr(i.c.start + clipDur(i.c))));
+  const total = Math.max(1, ...items.map((i) => i.s + i.d));
   type Seg = { kind: 'gap'; o: number; d: number } | { kind: 'clip'; o: number; d: number; it: Item };
   const spine: Seg[] = [];
   let at = 0;
   for (const it of spineClips) {
-    const o = fr(it.c.start), d = Math.max(1, fr(clipDur(it.c)));
+    const { s: o, d } = it;
     if (o < at) continue; // overlapping (shouldn't happen on one track)
     if (o > at) spine.push({ kind: 'gap', o: at, d: o - at });
     spine.push({ kind: 'clip', o, d, it });
@@ -125,10 +147,10 @@ export function toFcpxml(p: Project, media: MediaItem[], mediaDir: string, name:
   const connected = new Map<number, string[]>();
   for (const it of items) {
     if (it.video && it.c.track === mainId) continue;
-    const o = fr(it.c.start);
+    const o = it.s;
     const k = Math.max(0, spine.findIndex((s) => o >= s.o && o < s.o + s.d));
     const s = spine[k];
-    const parentStart = s.kind === 'clip' ? fr(s.it.c.in) : 0;
+    const parentStart = s.kind === 'clip' ? s.it.src : 0;
     const lane = it.video ? Math.max(1, it.lane) : -(it.lane + 1);
     connected.set(k, [...(connected.get(k) ?? []), clipXml(it, parentStart + (o - s.o), lane, '            ')]);
   }
@@ -163,9 +185,9 @@ ${spineXml.join('\n')}
 // ---------------------------------------------------------------- xmeml (Final Cut 7 XML)
 
 export function toXmeml(p: Project, media: MediaItem[], mediaDir: string, name: string): { xml: string; report: NleReport } {
-  const { items, report, videoTracks, audioTracks } = collect(p, media);
   const tb = timebase(p.canvas.fps || 30);
-  const fr = (t: number) => Math.max(0, Math.round(t * tb.fps));
+  const fr = (t: number) => Math.max(0, Math.round(t * tb.fps + 1e-6));
+  const { items, report, videoTracks, audioTracks } = collect(p, media, fr);
   const rate = `<rate><timebase>${tb.base}</timebase><ntsc>${tb.ntsc ? 'TRUE' : 'FALSE'}</ntsc></rate>`;
   const files = new Map<string, number>();
   let clipN = 1;
@@ -179,22 +201,21 @@ export function toXmeml(p: Project, media: MediaItem[], mediaDir: string, name: 
     return `<file id="file-${id}"><name>${esc(m.name)}</name><pathurl>${esc(fileUrl(mediaDir, m.name).replace('file://', 'file://localhost'))}</pathurl>${rate}<duration>${dur}</duration><media>${v}${a}</media></file>`;
   };
   const item = (it: Item, audio: boolean) => {
-    const s = fr(it.c.start), d = Math.max(1, fr(clipDur(it.c)));
-    const i0 = it.c.kind === 'image' ? 0 : fr(it.c.in);
+    const { s, d, src: i0 } = it;
     const mdur = it.m.kind === 'image' ? fr(3600) : fr(it.m.duration);
-    const level = audio && Math.abs(vol(it.c)) > 0.05
-      ? `<filter><effect><name>Audio Levels</name><effectid>audiolevels</effectid><effecttype>audiolevels</effecttype><mediatype>audio</mediatype><parameter><parameterid>level</parameterid><name>Level</name><valuemin>0</valuemin><valuemax>3.98109</valuemax><value>${Math.pow(10, vol(it.c) / 20).toFixed(4)}</value></parameter></effect></filter>`
+    const level = audio && Math.abs(it.db) > 0.05
+      ? `<filter><effect><name>Audio Levels</name><effectid>audiolevels</effectid><effecttype>audiolevels</effecttype><mediatype>audio</mediatype><parameter><parameterid>level</parameterid><name>Level</name><valuemin>0</valuemin><valuemax>3.98109</valuemax><value>${Math.min(3.98109, Math.pow(10, it.db / 20)).toFixed(4)}</value></parameter></effect></filter>`
       : '';
-    const src = audio ? '<sourcetrack><mediatype>audio</mediatype><trackindex>1</trackindex></sourcetrack>' : '';
-    return `<clipitem id="clipitem-${clipN++}"><name>${esc(it.m.name)}</name><enabled>TRUE</enabled><duration>${mdur}</duration>${rate}<start>${s}</start><end>${s + d}</end><in>${i0}</in><out>${i0 + d}</out>${fileXml(it.m)}${src}${level}</clipitem>`;
+    const from = audio ? '<sourcetrack><mediatype>audio</mediatype><trackindex>1</trackindex></sourcetrack>' : '';
+    return `<clipitem id="clipitem-${clipN++}"><name>${esc(it.m.name)}</name><enabled>${(audio ? it.hear : it.see) ? 'TRUE' : 'FALSE'}</enabled><duration>${mdur}</duration>${rate}<start>${s}</start><end>${s + d}</end><in>${i0}</in><out>${i0 + d}</out>${fileXml(it.m)}${from}${level}</clipitem>`;
   };
-  const vTracks = videoTracks.map((id) => items.filter((i) => i.video && i.c.track === id).sort((a, b) => a.c.start - b.c.start));
+  const vTracks = videoTracks.map((id) => items.filter((i) => i.video && i.c.track === id).sort((a, b) => a.s - b.s)).filter((t) => t.length);
   // Audio: the sound of video clips (one track per video track), then the audio tracks.
   const aTracks = [
-    ...videoTracks.map((id) => items.filter((i) => i.video && i.c.track === id && i.m.hasAudio && i.c.kind === 'video' && !i.c.audio?.mute)),
+    ...videoTracks.map((id) => items.filter((i) => i.video && i.c.track === id && i.c.kind === 'video' && i.hear)),
     ...audioTracks.map((id) => items.filter((i) => !i.video && i.c.track === id)),
   ].filter((t) => t.length);
-  const total = Math.max(1, ...items.map((i) => fr(i.c.start + clipDur(i.c))));
+  const total = Math.max(1, ...items.map((i) => i.s + i.d));
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE xmeml>
 <xmeml version="4">

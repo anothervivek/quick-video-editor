@@ -5,7 +5,7 @@
 
 import { MediaItem, uploadFile } from '../api';
 import { editor, labelNext, refreshMedia, setProject, toast } from '../editor';
-import { Clip, Project, Track, clipEnd, collides, insertTrack, newTrack, trackFor } from '../project';
+import { Clip, Project, Track, clipEnd, collides, insertTrack, newTrack, sortOffline, trackFor } from '../project';
 import { createStore, useStore } from '../store';
 
 export interface MissingMedia {
@@ -40,6 +40,15 @@ export function missingMedia(p: Project = editor.get().project): MissingMedia[] 
     by.set(c.media, m);
   }
   return [...by.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * The open edit after a fresh look at the media folder: a file can go missing (or
+ * come back) while the app is open, and the list the app keeps would not show it.
+ */
+export async function recheckMedia(): Promise<Project> {
+  const items = await refreshMedia();
+  return sortOffline(editor.get().project, new Set(items.map((m) => m.name))).project;
 }
 
 /** Look for each missing file in `folder` (default: the media library). */

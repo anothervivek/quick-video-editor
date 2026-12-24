@@ -27,6 +27,12 @@ export function findClips(ids: string[], p: Project = editor.get().project): Cli
   return ids.map((id) => findClip(id, p));
 }
 
+/** Clips a tool may pick by itself when none are named: not the ones on locked tracks. */
+export function unlocked(clips: Clip[], p: Project = editor.get().project): Clip[] {
+  const locked = new Set(p.tracks.filter((t) => t.locked).map((t) => t.id));
+  return clips.filter((c) => !locked.has(c.track));
+}
+
 export function clipSummary(c: Clip): Record<string, unknown> {
   const o: Record<string, unknown> = { id: c.id, kind: c.kind, track: c.track, start: r3(c.start), end: r3(clipEnd(c)), dur: r3(clipDur(c)) };
   if (c.media) { o.media = c.media; if (c.kind !== 'image') { o.in = r3(c.in); o.out = r3(c.out); } }

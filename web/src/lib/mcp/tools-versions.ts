@@ -3,8 +3,9 @@
 // is no tool that starts it.
 
 import {
-  autoRelink, listVersions, missingMedia, projectKey, relinkFromPath, restoreVersion, scanMissing, snapshotNow, versions,
+  autoRelink, listVersions, missingMedia, projectKey, recheckMedia, relinkFromPath, restoreVersion, scanMissing, snapshotNow, versions,
 } from '../versions';
+import { editor, setProject } from '../editor';
 import { defineTools, fail, obj, reply, str, text } from './registry';
 import { r3 } from './describe';
 
@@ -47,7 +48,7 @@ defineTools([
     input: obj({}),
     description: 'Media files the open project uses that are no longer in the media folder. Their clips are offline (kept aside, not shown) until relinked with relink_media.',
     run: async () => {
-      const m = missingMedia();
+      const m = missingMedia(await recheckMedia());
       return reply(m.length ? `${m.length} missing file${m.length > 1 ? 's' : ''}` : 'No missing media', m.map((x) => ({ name: x.name, clips: x.clips, kind: x.kind, needsSeconds: r3(x.minDur) })));
     },
   },
@@ -60,7 +61,10 @@ defineTools([
     }),
     description: 'Bring offline clips back. With folder alone: searches it and relinks every confident match (same name, or a name + length match), reporting the rest with candidates. With missing + path + folder: uses that exact file for that missing name.',
     run: async (a) => {
-      if (!missingMedia().length) return text('No missing media');
+      const now = await recheckMedia();
+      const back = missingMedia().length && !missingMedia(now).length;
+      if (now !== editor.get().project) setProject(() => now);
+      if (!missingMedia(now).length) return text(back ? 'The missing files are back; their clips are on the timeline again' : 'No missing media');
       if (a.missing || a.path) {
         if (!a.missing || !a.path || !a.folder) fail('Give missing, path and the folder that contains path');
         await scanMissing(a.folder); // the server only links files a scan found

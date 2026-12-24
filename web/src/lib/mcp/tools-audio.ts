@@ -3,23 +3,23 @@
 
 import { editor, refreshMedia, setProject } from '../editor';
 import { addMedia } from '../actions';
-import { Clip, clipEnd } from '../project';
+import { Clip, clipDur, clipEnd } from '../project';
 import { hasSound } from '../audio/mix';
 import { setGain, normalizeClips, setRole } from '../audio/actions';
 import { AUDIO_PRESETS, FX_LIST, VOICE_IDS, addFx, applyPreset, fxDef, setAudio } from '../audio/fx';
 import { listSfx, useSfx } from '../library-actions';
 import { mainTrack } from '../timeline-actions';
-import { bool, defineTools, fail, ids, num, obj, reply, str, text } from './registry';
-import { clipSummary, findClips } from './describe';
+import { bool, defineTools, fail, ids, must, num, obj, reply, str, text } from './registry';
+import { clipSummary, findClips, unlocked } from './describe';
 
 const P = () => editor.get().project;
 const summaries = (list: string[]) => list.map((id) => P().clips.find((c) => c.id === id)).filter(Boolean).map((c) => clipSummary(c as Clip));
 
 /** Clips with sound among ids (default: every clip with sound). */
 function sound(idList?: string[]): Clip[] {
-  const clips = idList ? findClips(idList) : P().clips;
+  const clips = idList ? findClips(idList) : unlocked(P().clips);
   const out = clips.filter((c) => hasSound(c));
-  if (!out.length) fail(idList ? 'None of those clips has sound' : 'No clip on the timeline has sound');
+  if (!out.length) fail(idList ? 'None of those clips has sound' : 'No clip on the timeline has sound (clips on locked tracks are left alone)');
   return out;
 }
 
@@ -46,10 +46,12 @@ defineTools([
   },
   {
     name: 'add_audio_effect', title: 'Add an audio effect', label: (a) => `Adding ${fxDef(a.effect_id)?.name ?? 'audio effect'}`,
-    input: obj({ clip_ids: soundIds, effect_id: str('Effect id from list_audio_effects (eq, cut, comp, limit, gate, deess, dehum, denoise, isolate, reverb, delay, pitch, stereo)'), params: obj({}, [], 'Effect params by key; others keep defaults. For eq you can pass an EQ preset\'s params.', true) }, ['effect_id']),
-    description: 'Add an effect to the clips\' audio rack: equalizer, low/high cut, compressor, limiter, noise gate, de-esser, de-hum, noise reduction, voice isolation, reverb, echo, pitch shift, stereo tools. Heard in the preview and the export.',
+    input: obj({ clip_ids: soundIds, effect_id: str(`Effect id from list_audio_effects (${FX_LIST.map((f) => f.id).join(', ')})`), params: obj({}, [], 'Effect params by key; others keep defaults. For eq you can pass an EQ preset\'s params.', true) }, ['effect_id']),
+    description: 'Add an effect to the clips\' audio rack: click remover, equalizer, low/high cut, compressor, limiter, noise gate, de-esser, de-hum, noise reduction, voice isolation, reverb, echo, pitch shift, stereo tools. Heard in the preview and the export.',
     run: (a) => {
       if (!fxDef(a.effect_id)) fail(`No audio effect "${a.effect_id}" (list_audio_effects: ${FX_LIST.map((f) => f.id).join(', ')})`);
+      const params = fxDef(a.effect_id)!.params;
+      if (a.params) must(a.params, obj(Object.fromEntries(params.map((p) => [p.key, num('', { min: p.min, max: p.max })]))), 'params');
       const c = sound(a.clip_ids);
       addFx(c.map((x) => x.id), a.effect_id, a.params);
       return reply(`Added ${fxDef(a.effect_id)!.name} to ${c.length} clip(s)`, summaries(c.map((x) => x.id)));
@@ -64,7 +66,7 @@ defineTools([
   {
     name: 'apply_audio_preset', title: 'Apply an audio preset', label: (a) => `Audio: ${AUDIO_PRESETS.find((p) => p.id === a.preset_id)?.name ?? a.preset_id}`,
     input: obj({ clip_ids: soundIds, preset_id: str('Preset id', AUDIO_PRESETS.map((p) => p.id)) }, ['preset_id']),
-    description: 'One-click sound for clips: clear-voice, podcast, noisy-location (voice isolation), radio, phone, music-bed (quieter, ducks under speech), music-punch, lofi, big-room, ambience. Replaces the rack, sets the role and loudness.',
+    description: `One-click sound for clips: ${AUDIO_PRESETS.map((p) => `${p.id} (${p.hint.toLowerCase()})`).join(', ')}. Replaces the rack, sets the role and loudness.`,
     run: (a) => { const c = sound(a.clip_ids); applyPreset(c.map((x) => x.id), a.preset_id); return reply(`Applied ${a.preset_id} to ${c.length} clip(s)`, summaries(c.map((x) => x.id))); },
   },
   {
@@ -106,7 +108,7 @@ defineTools([
       setAudio(list, (au) => ({ ...au, ...(a.mute !== undefined ? { mute: a.mute } : {}), ...(a.pan !== undefined ? { pan: a.pan } : {}), ...(a.voice ? { voice: a.voice } : {}), ...(a.denoise !== undefined ? { denoise: a.denoise } : {}) }));
       if (a.volume !== undefined || a.fade_in !== undefined || a.fade_out !== undefined) {
         const set = new Set(list);
-        setProject((p) => ({ ...p, clips: p.clips.map((x) => (set.has(x.id) ? { ...x, ...(a.volume !== undefined ? { volume: a.volume } : {}), ...(a.fade_in !== undefined ? { fadeIn: a.fade_in } : {}), ...(a.fade_out !== undefined ? { fadeOut: a.fade_out } : {}) } : x)) }));
+        setProject((p) => ({ ...p, clips: p.clips.map((x) => (set.has(x.id) ? { ...x, ...(a.volume !== undefined ? { volume: a.volume } : {}), ...(a.fade_in !== undefined ? { fadeIn: Math.min(a.fade_in, clipDur(x) / 2) } : {}), ...(a.fade_out !== undefined ? { fadeOut: Math.min(a.fade_out, clipDur(x) / 2) } : {}) } : x)) }));
       }
       return reply(`Updated the sound of ${c.length} clip(s)`, summaries(list));
     },

@@ -7,9 +7,11 @@ import { seek } from '../actions';
 import {
   autoColor, clipColorStats, copyColor, matchColor, measurePreview, pasteColor, resetColor, setExposureOverlay, setScopePrefs, toggleScopes,
 } from '../color';
-import { LOOKS, applyLook, parseLookCode } from '../color/looks';
+import { LOOKS, applyLook, lookOf, parseLookCode } from '../color/looks';
+import { filterSpans } from '../filters';
+import { clipEnd, isFilter } from '../project';
 import { bool, defineTools, fail, ids, num, obj, reply, str, text } from './registry';
-import { findClip, findClips, r3 } from './describe';
+import { clipSummary, findClip, findClips, r3 } from './describe';
 
 const gradable = (id: string) => {
   const c = findClip(id);
@@ -126,16 +128,33 @@ defineTools([
     input: obj({
       look: str('Look id from list_looks, or "none" to take the look off', ['none', ...LOOKS.map((l) => l.id)]),
       code: str('Instead of look: a shared look code (starts with QVE-LOOK1:)'),
-      amount: num('Strength 0..100 (default 100)', { min: 0, max: 100 }),
-      clip_ids: ids('Video or photo clips (default: every one in the edit)'),
+      amount: num('Strength 1..100 (default 100)', { min: 1, max: 100 }),
+      clip_ids: ids('Only while these videos or photos play (default: the whole edit)'),
     }),
-    description: 'Put a color look on clips. It stacks on the clips\' own corrections (auto color, exposure fixes stay); switching looks replaces the previous one. Same as tapping a look in the Filters tab.',
+    description: 'Color the picture with a look, as a filter layer on the timeline like the Filters tab: one layer over the whole edit, or over the time the given clips play (it colors everything below it there). Replaces the filter layers already in that stretch. The clips\' own corrections (auto color, exposure fixes) stay underneath. The layer can be moved, trimmed, or removed with look "none" or delete_clips.',
     run: (a) => {
       if (!a.look && !a.code) fail('Give look (an id from list_looks) or code');
       if (a.clip_ids) a.clip_ids.forEach(gradable);
-      const target = a.code ? { id: 'code', ...parseLookCode(a.code) } : a.look === 'none' ? null : a.look;
-      const n = applyLook(target, a.amount ?? 100, a.clip_ids ?? []);
-      return text(target ? `Look on ${n} clip${n === 1 ? '' : 's'}` : `Look removed from ${n} clip${n === 1 ? '' : 's'}`);
+      const look = a.code ? { id: 'code', ...parseLookCode(a.code) } : LOOKS.find((l) => l.id === a.look) ?? null;
+      const p = editor.get().project;
+      const over = (a.clip_ids ? findClips(a.clip_ids) : p.clips.filter((c) => c.kind === 'video' || c.kind === 'image' || c.kind === 'compound')).sort((x, y) => x.start - y.start);
+      if (!over.length) fail('Add a video or photo first');
+      // Neighbouring clips share a layer; without clip_ids the whole edit is one.
+      const spans: { start: number; end: number }[] = [];
+      for (const c of over) {
+        const last = spans.at(-1);
+        if (last && (!a.clip_ids || c.start < last.end + 0.05)) last.end = Math.max(last.end, clipEnd(c));
+        else spans.push({ start: c.start, end: clipEnd(c) });
+      }
+      // Edits from before filter layers keep looks on the clips themselves: "none" takes those off too.
+      const old = look ? [] : over.filter((c) => lookOf(c)).map((c) => c.id);
+      const before = p.clips.filter(isFilter).length;
+      const made = filterSpans(look && { look }, spans, a.amount ?? 100);
+      if (old.length) applyLook(null, 100, old);
+      const now = editor.get().project;
+      if (!look) return text(before > now.clips.filter(isFilter).length || old.length ? 'Look removed' : 'There was no look there');
+      const under = now.clips.filter((c) => isFilter(c) && !made.includes(c.id) && spans.some((s) => c.start < s.end - 0.05 && clipEnd(c) > s.start + 0.05));
+      return reply(`${look.name} on ${made.length} filter layer${made.length === 1 ? '' : 's'}${under.length ? `. A longer filter layer is on there too (${under.map((c) => c.id).join(', ')}): the two add up` : ''}`, made.map((id) => clipSummary(findClip(id))));
     },
   },
 ]);

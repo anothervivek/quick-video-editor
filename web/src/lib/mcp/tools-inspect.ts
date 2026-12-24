@@ -14,7 +14,7 @@ import { FX_LIST, AUDIO_PRESETS, EQ_PRESETS, VOICE_IDS, ROLES } from '../audio/f
 import { listSfx } from '../library-actions';
 import { CAPTION_STYLES, LANGUAGES, captionClips, transcribeEdit } from '../ai/captions';
 import { PRESETS } from '../../components/export/presets';
-import { bool, defineTools, num, obj, reply, str, text } from './registry';
+import { bool, defineTools, fail, num, obj, reply, str, text } from './registry';
 import { describeTimeline, findClip, mediaSummary, projectSummary, r3 } from './describe';
 import { WAIT_DEFAULT, getJob, jobState, listJobs, cancelJob, startJob, waitJob } from './jobs';
 
@@ -92,9 +92,10 @@ defineTools([
   {
     name: 'list_effects', title: 'List video effects', readOnly: true,
     input: obj({ category: str('Only this category (Photo, Blur, Retro, Glitch, Light, Motion, Distort, Color, Frame)') }),
-    description: 'Video effects for apply_effect: id, name, category, params (key, min, max, default) and, for some, named styles (ready-made params). Effects go on one clip, or on an adjustment layer that changes everything below it.',
+    description: 'Video effects for apply_effect: id, name, category, params (key, min, max, default) and, for some, named styles (ready-made params). Effects are layers on the timeline that change everything below them, or go on single clips.',
     run: (a) => {
       const list = LIBRARY_EFFECTS.filter((e) => !a.category || e.category.toLowerCase() === String(a.category).toLowerCase());
+      if (!list.length) fail(`No effect category "${a.category}". Categories: ${[...new Set(LIBRARY_EFFECTS.map((e) => e.category))].join(', ')}`);
       return reply(`${list.length} effects`, list.map((e) => ({ id: e.id, name: e.name, category: e.category, params: e.params.map((p) => ({ key: p.key, min: p.min, max: p.max, def: p.def })), ...(e.styles ? { styles: e.styles.map((s) => s.name) } : {}) })));
     },
   },
@@ -138,6 +139,7 @@ defineTools([
     description: 'Built-in stickers (emoji and shapes) for add_sticker: id, name, category.',
     run: (a) => {
       const list = STICKERS.filter((s) => !a.category || s.category.toLowerCase() === String(a.category).toLowerCase());
+      if (!list.length) fail(`No sticker category "${a.category}". Categories: ${[...new Set(STICKERS.map((s) => s.category))].join(', ')}`);
       return reply(`${list.length} stickers`, list.map((s) => ({ id: s.id, name: s.name, category: s.category })));
     },
   },
