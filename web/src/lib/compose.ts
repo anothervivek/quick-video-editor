@@ -244,13 +244,14 @@ export function timing(p: Project): Timing {
     return t;
   });
   for (const row of byTrack.values()) {
-    if (!row.some((t) => t.clip.transition)) continue;
-    for (const t of row) {
-      t.prev = row.find((o) => o !== t && Math.abs(o.end - t.clip.start) < NEAR)?.clip;
-      const next = row.find((o) => o !== t && Math.abs(o.clip.start - t.end) < NEAR)?.clip;
+    row.sort((a, b) => a.clip.start - b.clip.start);
+    row.forEach((t, i) => {
+      const prev = row[i - 1], next = row[i + 1], tr = next?.clip.transition;
+      if (prev && Math.abs(prev.end - t.clip.start) < NEAR) t.prev = prev.clip;
       if (t.clip.transition && t.prev) t.from -= t.clip.transition.dur / 2;
-      if (next?.transition) t.to += next.transition.dur / 2;
-    }
+      // Touching clips can overlap by a rounding error: at the cut only the new one shows.
+      if (next && Math.abs(next.clip.start - t.end) < NEAR) t.to = tr ? t.end + tr.dur / 2 : Math.min(t.end, next.clip.start);
+    });
   }
   const shown: Timed[] = [];
   for (let i = p.tracks.length - 1; i >= 0; i--) {
