@@ -15,7 +15,7 @@ function shot(name) {
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `${name}${process.env.QVE_TEST_APP ? ' (packaged)' : ''}.png`);
   try {
-    execFileSync('powershell.exe', ['-NoProfile', '-Command', 'Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object Drawing.Bitmap $b.Width, $b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size); $i.Save($env:QVE_SHOT)'], { env: { ...process.env, QVE_SHOT: file }, timeout: 60_000 });
+    execFileSync('powershell.exe', ['-NoProfile', '-Command', 'Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object Drawing.Bitmap $b.Width, $b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size); $i.Save($env:QVE_SHOT)'], { env: { ...process.env, QVE_SHOT: file }, timeout: 60_000, windowsHide: true });
   } catch (err) { console.warn('No screenshot:', err.message); }
 }
 
@@ -26,11 +26,16 @@ test('the page knows the computer it runs on', async () => {
   try {
     const told = new URL(a.page.url()).searchParams.get('platform');
     assert.equal(told, { darwin: 'mac', win32: 'win' }[process.platform] ?? 'linux');
-    const seen = await a.app.evaluate(({ app, BrowserWindow, Menu }) => ({
-      menu: Menu.getApplicationMenu().items.length, size: BrowserWindow.getAllWindows()[0].getMinimumSize(), name: app.getName(),
-    }));
+    const seen = await a.app.evaluate(({ BrowserWindow, Menu, screen }) => {
+      const w = BrowserWindow.getAllWindows()[0];
+      return { menu: Menu.getApplicationMenu().items.length, least: w.getMinimumSize(), at: w.getBounds(), area: screen.getDisplayMatching(w.getBounds()).workArea };
+    });
     assert.ok(seen.menu >= 5);
-    assert.deepEqual(seen.size, [1100, 680]);
+    const { least, at, area } = seen;
+    assert.ok(least[0] <= area.width && least[1] <= area.height, `smallest size ${least} on ${area.width}x${area.height}`);
+    // A maximized window on Windows reaches a few pixels past the screen's edges with its invisible border.
+    const edge = process.platform === 'win32' ? 12 : 0;
+    assert.ok(at.x >= area.x - edge && at.y >= area.y - edge && at.x + at.width <= area.x + area.width + edge && at.y + at.height <= area.y + area.height + edge, `window ${JSON.stringify(at)} on ${JSON.stringify(area)}`);
     // The parts of the page that need WebGL2 have it (software drawing on machines without a graphics card).
     assert.ok(await a.page.evaluate(() => !!document.createElement('canvas').getContext('webgl2')));
     await wait(1000);
@@ -41,21 +46,57 @@ test('the page knows the computer it runs on', async () => {
   } finally { await a.close(); }
 });
 
+// Electron's own input: Playwright's keys go straight to the page and skip the shell.
 test('Alt opens the menu on Windows, Alt with something else does not', { skip: process.platform !== 'win32' }, async () => {
   const a = await launch();
   try {
     await a.page.evaluate(() => __qveDebug.appState.app.set({ homeOpen: false }));
     await a.app.evaluate(({ Menu }) => { globalThis.opened = 0; Menu.getApplicationMenu().popup = () => { globalThis.opened++; }; });
-    const opened = () => a.app.evaluate(() => globalThis.opened);
-    await a.page.keyboard.press('Alt');
-    await wait(200);
-    assert.equal(await opened(), 1);
-    await a.page.keyboard.press('Alt+KeyB');
-    await wait(200);
-    assert.equal(await opened(), 1);
-    await a.page.keyboard.press('F10');
-    await wait(200);
-    assert.equal(await opened(), 2);
+    const opened = async (...events) => {
+      await a.app.evaluate(({ BrowserWindow }, list) => {
+        globalThis.opened = 0;
+        for (const e of list) BrowserWindow.getAllWindows()[0].webContents.sendInputEvent(e);
+      }, events);
+      await wait(300);
+      return a.app.evaluate(() => globalThis.opened);
+    };
+    const down = (keyCode, ...modifiers) => ({ type: 'keyDown', keyCode, modifiers });
+    const up = (keyCode, ...modifiers) => ({ type: 'keyUp', keyCode, modifiers });
+    const click = (type) => ({ type, x: 300, y: 600, button: 'left', clickCount: 1, modifiers: ['alt'] });
+    assert.equal(await opened(down('Alt', 'alt'), up('Alt')), 1, 'Alt');
+    assert.equal(await opened(down('Alt', 'alt'), down('B', 'alt'), up('B', 'alt'), up('Alt')), 0, 'Alt+B');
+    assert.equal(await opened(down('Alt', 'alt'), click('mouseDown'), click('mouseUp'), up('Alt')), 0, 'Alt-click');
+    assert.equal(await opened(down('F10'), up('F10')), 1, 'F10');
+  } finally { await a.close(); }
+});
+
+/** Press keys as the keyboard does, through Windows itself. They go to whatever window is in front, so only on CI. */
+function realKeys(...codes) {
+  const press = codes.map((c) => `$k::keybd_event(${c}, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60; $k::keybd_event(${c}, 0, 2, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60`).join('; ');
+  execFileSync('powershell.exe', ['-NoProfile', '-Command', `$k = Add-Type -PassThru -Name Keys -Namespace Qve -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);'; ${press}`], { timeout: 60_000, windowsHide: true });
+}
+
+test('the Alt key really opens the menu, and it stays open until Escape', { skip: process.platform !== 'win32' || !process.env.CI }, async () => {
+  const a = await launch();
+  try {
+    await a.page.evaluate(() => __qveDebug.appState.app.set({ homeOpen: false, tourOpen: false }));
+    await a.app.evaluate(({ BrowserWindow, Menu }) => {
+      globalThis.menuLog = [];
+      const menu = Menu.getApplicationMenu();
+      menu.on('menu-will-show', () => menuLog.push('open'));
+      menu.on('menu-will-close', () => menuLog.push('close'));
+      BrowserWindow.getAllWindows()[0].focus();
+    });
+    await wait(500);
+    assert.ok(await a.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFocused()), 'the window is in front');
+    const log = () => a.app.evaluate(() => menuLog.join(' '));
+    realKeys(0x12); // Alt
+    await wait(700);
+    shot('alt menu');
+    assert.equal(await log(), 'open');
+    realKeys(0x1b); // Escape
+    await wait(700);
+    assert.equal(await log(), 'open close');
   } finally { await a.close(); }
 });
 
