@@ -78,8 +78,3 @@ export function tone(x, f, a, b) {
   for (let i = 0; i < s.length; i++) { const h = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / s.length); re += s[i] * h * Math.cos((2 * Math.PI * f * i) / RATE); im += s[i] * h * Math.sin((2 * Math.PI * f * i) / RATE); w += h; }
   return db((2 * Math.hypot(re, im)) / w);
 }
-/** Integrated loudness (LUFS) of a file, by ffmpeg. */
-export function lufs(file) {
-  const out = execFileSync(FFMPEG, ['-hide_banner', '-nostats', '-i', file, '-af', 'ebur128', '-f', 'null', '-'], { stdio: ['ignore', 'ignore', 'pipe'] , encoding: 'utf8' });
-  return out;
-}
