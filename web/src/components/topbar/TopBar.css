@@ -2,15 +2,15 @@
 .title-wrap { position: relative; display: inline-flex; align-items: center; min-width: 0; }
 .project-title {
   font: inherit; font-weight: 600; color: var(--text); background: transparent; border: 1px solid transparent;
-  border-radius: 6px; padding: 3px 6px; margin-left: -6px; max-width: 320px; outline: none;
+  border-radius: 6px; padding: 3px 6px; margin-left: -6px; min-width: 0; max-width: 320px; outline: none; text-overflow: ellipsis;
 }
 .project-title::placeholder { color: var(--text); opacity: 0.9; }
 .project-title:hover { border-color: var(--line-2); }
 .project-title:focus { border-color: var(--accent); background: var(--panel-2); }
 .dirty-dot { width: 6px; height: 6px; border-radius: 50%; background: #ffb340; margin-left: 2px; flex: none; }
 .topbar > .row { flex: none; }
-.topbar-info { margin-left: 6px; font-family: var(--mono); font-size: 11px; }
-.file-menu { position: relative; }
+.topbar-info { flex-shrink: 1000; margin-left: 6px; font-family: var(--mono); font-size: 11px; }
+.file-menu { position: relative; flex: none; }
 .file-menu .icon-btn { width: 22px; height: 22px; }
 .menu.down { top: calc(100% + 6px); bottom: auto; left: 0; right: auto; width: 250px; font-weight: 400; }
 .file-item { width: 100%; display: grid; grid-template-columns: 18px 1fr auto; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 6px; text-align: left; }
