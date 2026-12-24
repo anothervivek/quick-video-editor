@@ -266,6 +266,8 @@ export interface Project {
   comments?: ReviewComment[];
   /** The brief or script for this edit (lib/review/script.ts); assistants read it over MCP. */
   brief?: string;
+  /** 2: speed curves are measured exactly (see avgSpeed). Files without it get their curves rescaled so the clips keep their length. */
+  timing?: number;
 }
 
 /** A review note at a timeline time; an assistant (or you) addresses it and can reply. */
@@ -281,7 +283,8 @@ export interface ReviewComment {
 }
 
 export const DEFAULT_CANVAS: Canvas = { w: 1920, h: 1080, fps: 30, background: '#000000', auto: true, bgMode: 'color', bgBlur: 50, bgImage: null };
-export const EMPTY_PROJECT: Project = { canvas: DEFAULT_CANVAS, tracks: [], clips: [], markers: [] };
+const TIMING = 2;
+export const EMPTY_PROJECT: Project = { canvas: DEFAULT_CANVAS, tracks: [], clips: [], markers: [], timing: TIMING };
 
 export const DEFAULT_TEXT: TextStyle = {
   content: 'Your text',
@@ -325,18 +328,44 @@ export const ASPECT_PRESETS = [
 let counter = 0;
 export const uid = (p: string) => `${p}${Date.now().toString(36)}${(counter++).toString(36)}${Math.random().toString(36).slice(2, 5)}`;
 
-/** Average speed over the clip (curve area, or the constant speed). */
+// ---------------------------------------------------------------- frames
+// Edits land on whole frames of the canvas rate. A position on frame n is always the
+// same number, n / fps, so it equals the time the player and the export draw that frame at.
+
+/** The nearest whole frame to t. */
+export const toFrame = (t: number, fps: number) => Math.round(t * fps) / fps;
+/** The start of the frame showing at t. */
+export const frameFloor = (t: number, fps: number) => Math.floor(t * fps + 1e-3) / fps;
+/** The first frame that starts at t or later. */
+export const frameCeil = (t: number, fps: number) => Math.ceil(t * fps - 1e-3) / fps;
+export const fpsOf = (p: Pick<Project, 'canvas'>) => p.canvas.fps || 30;
+
+/**
+ * Average speed over the clip (the constant speed, or the curve's). Speed runs in a straight line
+ * between curve points, and timeline time is the integral of 1 / speed: ln(b / a) / (b - a) for each
+ * stretch. Exact, so the two halves of a split curve are as long as the whole.
+ */
 export function avgSpeed(c: Pick<Clip, 'speed' | 'curve' | 'freeze'>): number {
   if (c.freeze) return 1;
   const pts = c.curve;
   if (!pts || pts.length < 2) return Math.max(0.01, c.speed || 1);
-  // Timeline time per unit of source time is the integral of 1/speed.
   let inv = 0;
   for (let i = 1; i < pts.length; i++) {
-    const a = pts[i - 1], b = pts[i];
-    inv += (b.x - a.x) * (1 / Math.max(0.01, a.y) + 1 / Math.max(0.01, b.y)) / 2;
+    const a = Math.max(0.01, pts[i - 1].y), b = Math.max(0.01, pts[i].y);
+    inv += (pts[i].x - pts[i - 1].x) * (Math.abs(b - a) < 1e-6 * a ? 1 / a : Math.log(b / a) / (b - a));
   }
   return 1 / Math.max(1e-3, inv);
+}
+
+/**
+ * Before `timing` 2, avgSpeed measured only the curve's points. A curve from such a file,
+ * scaled so that measured exactly its clip is as long as it was.
+ */
+function keepCurveLength(pts: SpeedPoint[]): SpeedPoint[] {
+  let inv = 0;
+  for (let i = 1; i < pts.length; i++) inv += (pts[i].x - pts[i - 1].x) * (1 / Math.max(0.01, pts[i - 1].y) + 1 / Math.max(0.01, pts[i].y)) / 2;
+  const k = 1 / Math.max(1e-3, inv) / avgSpeed({ speed: 1, curve: pts, freeze: false });
+  return Math.abs(k - 1) < 1e-9 ? pts : pts.map((q) => ({ ...q, y: q.y * k }));
 }
 
 /** Timeline duration of a clip. For video/audio this is the source span divided by its speed. */
@@ -361,8 +390,26 @@ export function trackAccepts(t: Track, kind: ClipKind) {
   return t.type === trackFor(kind);
 }
 
-export function clipsOn(p: Project, trackId: string): Clip[] {
-  return p.clips.filter((c) => c.track === trackId).sort((a, b) => a.start - b.start);
+const sortedTracks = new WeakMap<Clip[], Map<string, Clip[]>>();
+const NONE: Clip[] = [];
+
+/** A track's clips in time order. Kept per clip list, so asking about every clip or frame stays cheap: don't change the result. */
+export function clipsOn(p: Pick<Project, 'clips'>, trackId: string): readonly Clip[] {
+  let map = sortedTracks.get(p.clips);
+  if (!map) {
+    map = new Map();
+    for (const c of p.clips) { const l = map.get(c.track); if (l) l.push(c); else map.set(c.track, [c]); }
+    for (const l of map.values()) l.sort((a, b) => a.start - b.start);
+    sortedTracks.set(p.clips, map);
+  }
+  return map.get(trackId) ?? NONE;
+}
+
+/** Index of the first clip in a time-ordered list starting at t or later. */
+function firstFrom(list: readonly Clip[], t: number): number {
+  let lo = 0, hi = list.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (list[mid].start < t) lo = mid + 1; else hi = mid; }
+  return lo;
 }
 
 const EPS = 1e-4;
@@ -395,11 +442,20 @@ export function transitionPads(p: Project, c: Clip): { before: number; after: nu
 
 const ADJ = 1 / 120;
 export function prevAdjacent(p: Project, c: Clip): Clip | undefined {
-  return p.clips.find((o) => o.track === c.track && o.id !== c.id && Math.abs(clipEnd(o) - c.start) < ADJ);
+  const list = clipsOn(p, c.track);
+  for (let i = firstFrom(list, c.start + ADJ) - 1; i >= 0; i--) {
+    const o = list[i];
+    if (o.id === c.id) continue;
+    const d = clipEnd(o) - c.start;
+    if (Math.abs(d) < ADJ) return o;
+    if (d < 0) return undefined; // everything before ends even earlier
+  }
+  return undefined;
 }
 export function nextAdjacent(p: Project, c: Clip): Clip | undefined {
-  const end = clipEnd(c);
-  return p.clips.find((o) => o.track === c.track && o.id !== c.id && Math.abs(o.start - end) < ADJ);
+  const list = clipsOn(p, c.track), end = clipEnd(c);
+  for (let i = firstFrom(list, end - ADJ); i < list.length && list[i].start < end + ADJ; i++) if (list[i].id !== c.id && Math.abs(list[i].start - end) < ADJ) return list[i];
+  return undefined;
 }
 
 /** Visual clips showing at time t (transitions included), bottom layer first. */
@@ -408,10 +464,17 @@ export function visibleAt(p: Project, t: number): Clip[] {
   for (let i = p.tracks.length - 1; i >= 0; i--) {
     const track = p.tracks[i];
     if (track.type === 'audio' || track.hidden) continue;
-    for (const c of p.clips) {
-      if (c.track !== track.id) continue;
-      const pad = c.transition || p.clips.some((o) => o.transition && o.track === c.track) ? transitionPads(p, c) : { before: 0, after: 0 };
-      if (t >= c.start - pad.before && t < clipEnd(c) + pad.after) out.push(c);
+    const list = clipsOn(p, track.id);
+    for (let k = 0; k < list.length; k++) {
+      const c = list[k], next = list[k + 1];
+      const before = c.transition && k && Math.abs(clipEnd(list[k - 1]) - c.start) < ADJ ? c.transition.dur / 2 : 0;
+      if (t < c.start - before) break; // the rest of the track is later still
+      let end = clipEnd(c);
+      if (next && Math.abs(next.start - end) < ADJ) {
+        // Touching clips can overlap by a rounding error: at the cut only the new one shows.
+        end = next.transition ? end + next.transition.dur / 2 : Math.min(end, next.start);
+      }
+      if (t < end) out.push(c);
     }
   }
   return out;
@@ -518,46 +581,166 @@ export function usedMedia(p: Partial<Project>): Set<string> {
   return new Set(names.filter((n): n is string => !!n));
 }
 
-/** Fill in anything missing from a saved project. */
-export function normalizeProject(raw: Partial<Project> | undefined): Project {
-  const canvas = { ...DEFAULT_CANVAS, ...raw?.canvas };
-  const { tracks, clips } = normalizeTracks(raw?.tracks, raw?.clips);
-  const compounds: Record<string, Sequence> = {};
-  for (const [id, seq] of Object.entries(raw?.compounds ?? {})) {
-    if (!seq || typeof seq !== 'object') continue;
-    compounds[id] = { id, name: String(seq.name || 'Compound clip'), ...normalizeTracks(seq.tracks, seq.clips) };
-  }
-  return {
-    ...(raw?.name ? { name: String(raw.name) } : {}), media: [...new Set([...(Array.isArray(raw?.media) ? raw.media.map(String) : []), ...usedMedia(raw ?? {})])],
-    canvas, tracks, clips, markers: raw?.markers ?? [], masterVolume: raw?.masterVolume ?? 0,
-    ...(Object.keys(compounds).length ? { compounds } : {}),
-    ...(Array.isArray(raw?.offline) && raw!.offline.length ? { offline: raw!.offline } : {}),
-    ...(raw?.multicams?.length ? { multicams: raw.multicams } : {}),
-    ...(raw?.transcript ? { transcript: { speakers: raw.transcript.speakers ?? [], names: raw.transcript.names ?? [] } } : {}),
-    ...(Array.isArray(raw?.comments) && raw!.comments.length ? { comments: raw!.comments } : {}),
-    ...(raw?.brief ? { brief: String(raw.brief) } : {}),
-  };
+/** Longest transition allowed between a clip and the one before it (0: nothing touches its start). */
+export function maxTransitionDur(p: Project, c: Clip): number {
+  const prev = prevAdjacent(p, c);
+  return prev ? Math.min(clipDur(prev), clipDur(c)) : 0;
 }
 
-function normalizeTracks(rawTracks: Track[] | undefined, rawClips: Clip[] | undefined): { tracks: Track[]; clips: Clip[] } {
-  const tracks: Track[] = (rawTracks ?? []).map((t) => ({ ...t, hidden: !!t.hidden, muted: !!t.muted, volume: t.volume ?? 0, pan: t.pan ?? 0, solo: !!t.solo }));
-  const ids = new Set(tracks.map((t) => t.id));
-  const clips = (rawClips ?? [])
-    .filter((c) => ids.has(c.track))
-    .map((c) => {
-      const base = newClip(c.kind, c.track, c.start, c.out - c.in);
-      return {
-        ...base, ...c,
-        text: c.kind === 'text' ? { ...DEFAULT_TEXT, ...c.text } : undefined,
-        crop: { ...DEFAULT_CROP, ...c.crop }, mask: { ...DEFAULT_MASK, ...c.mask }, chroma: { ...DEFAULT_CHROMA, ...c.chroma },
-        adjust: {
-          ...DEFAULT_ADJUST, ...c.adjust, lut: { ...DEFAULT_ADJUST.lut, ...c.adjust?.lut },
-          wheels: { ...DEFAULT_PARAMS.wheels, ...c.adjust?.wheels }, curves: { ...DEFAULT_PARAMS.curves, ...c.adjust?.curves }, hsl: { ...DEFAULT_PARAMS.hsl, ...c.adjust?.hsl },
-        },
-        audio: { ...DEFAULT_CLIP_AUDIO, ...c.audio, duck: { ...DEFAULT_DUCK, ...c.audio?.duck }, fx: c.audio?.fx ?? [] }, kf: c.kf ?? {}, anim: c.anim ?? {}, effects: c.effects ?? [],
-      };
+/** Fades can't be longer than their clip (after an edit made it shorter). */
+export function fitFades(c: Clip): Clip {
+  if (!c.fadeIn && !c.fadeOut) return c;
+  const dur = clipDur(c);
+  return c.fadeIn > dur + EPS || c.fadeOut > dur + EPS ? { ...c, fadeIn: Math.min(c.fadeIn, dur), fadeOut: Math.min(c.fadeOut, dur) } : c;
+}
+
+/**
+ * What must hold after every edit: transitions sit on a cut and fit the clips on both sides,
+ * fades fit their clip, links point at clips that exist, and starts that drifted off their frame by a rounding error
+ * go back on it. Returns the same project when there is nothing to fix.
+ */
+export function tidyProject(p: Project): Project {
+  const fps = fpsOf(p);
+  let ids: Set<string> | null = null;
+  let changed = false;
+  const clips = p.clips.map((c) => {
+    let n = fitFades(c);
+    const onFrame = toFrame(c.start, fps);
+    if (onFrame !== c.start && Math.abs(onFrame - c.start) < 1e-6) n = { ...n, start: onFrame };
+    if (c.transition) {
+      const max = maxTransitionDur(p, c);
+      if (max <= 0) n = { ...n, transition: null };
+      else if (c.transition.dur > max + EPS) n = { ...n, transition: { ...c.transition, dur: max } };
+    }
+    if (c.linkedTo) {
+      ids ??= new Set([...p.clips, ...(p.offline ?? [])].map((x) => x.id));
+      if (!ids.has(c.linkedTo)) n = { ...n, linkedTo: undefined };
+    }
+    if (n !== c) changed = true;
+    return n;
+  });
+  return changed ? { ...p, clips } : p;
+}
+
+const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+/** A number from a file, or `def` when it is missing or broken. */
+const num = (v: unknown, def: number, lo = -Infinity, hi = Infinity) => (finite(v) ? Math.min(hi, Math.max(lo, v)) : def);
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const list = <T>(v: T[] | undefined): T[] => (Array.isArray(v) ? v.filter((x) => isObj(x)) : []);
+
+/** Fill in anything missing from a saved project and repair what is broken, so one bad value can't stop it from opening. */
+export function normalizeProject(raw: Partial<Project> | undefined): Project {
+  raw = isObj(raw) ? raw : {};
+  const canvas: Canvas = { ...DEFAULT_CANVAS, ...raw.canvas };
+  canvas.w = num(canvas.w, DEFAULT_CANVAS.w, 2, 16384);
+  canvas.h = num(canvas.h, DEFAULT_CANVAS.h, 2, 16384);
+  canvas.fps = finite(canvas.fps) && canvas.fps >= 1 ? Math.min(240, canvas.fps) : DEFAULT_CANVAS.fps;
+  const oldCurves = raw.timing !== TIMING;
+  const { tracks, clips } = normalizeTracks(raw.tracks, raw.clips, canvas.fps, oldCurves);
+  const compounds: Record<string, Sequence> = {};
+  for (const [id, seq] of Object.entries(raw.compounds ?? {})) {
+    if (!seq || typeof seq !== 'object') continue;
+    const inner = normalizeTracks(seq.tracks, seq.clips, canvas.fps, oldCurves);
+    compounds[id] = { id, name: String(seq.name || 'Compound clip'), tracks: inner.tracks, clips: tidyProject({ canvas, ...inner, markers: [] }).clips };
+  }
+  const offline = list(raw.offline).map((c) => (oldCurves && Array.isArray(c.curve) && c.curve.length >= 2 ? { ...c, curve: keepCurveLength(c.curve) } : c));
+  const multicams = list(raw.multicams).filter((g) => Array.isArray(g.sources));
+  const markers = list(raw.markers).filter((m) => finite(m.t)).map((m) => ({ ...m, id: m.id || uid('m'), t: Math.max(0, m.t), color: m.color || '#20d0da', note: String(m.note ?? '') }));
+  return tidyProject({
+    ...(raw.name ? { name: String(raw.name) } : {}), media: [...new Set([...(Array.isArray(raw.media) ? raw.media.map(String) : []), ...usedMedia({ ...raw, clips, compounds, offline, multicams, canvas })])],
+    canvas, tracks, clips, markers, masterVolume: num(raw.masterVolume, 0), timing: TIMING,
+    ...(Object.keys(compounds).length ? { compounds } : {}),
+    ...(offline.length ? { offline } : {}),
+    ...(multicams.length ? { multicams } : {}),
+    ...(raw.transcript ? { transcript: { speakers: raw.transcript.speakers ?? [], names: raw.transcript.names ?? [] } } : {}),
+    ...(Array.isArray(raw.comments) && raw.comments.length ? { comments: raw.comments } : {}),
+    ...(raw.brief ? { brief: String(raw.brief) } : {}),
+  });
+}
+
+const TRACK_TYPES: TrackType[] = ['media', 'text', 'audio', 'effect'];
+const CLIP_KINDS: ClipKind[] = ['video', 'image', 'text', 'audio', 'sticker', 'effect', 'compound'];
+
+function normalizeKeyframes(raw: unknown): Record<string, Keyframe[]> {
+  if (!isObj(raw)) return {};
+  const out: Record<string, Keyframe[]> = {};
+  for (const [path, keys] of Object.entries(raw)) {
+    const ok = list(keys as Keyframe[]).filter((k) => finite(k.t) && finite(k.v)).sort((a, b) => a.t - b.t);
+    if (ok.length) out[path] = ok;
+  }
+  return out;
+}
+
+function normalizeTracks(rawTracks: Track[] | undefined, rawClips: Clip[] | undefined, fps: number, oldCurves: boolean): { tracks: Track[]; clips: Clip[] } {
+  const trackIds = new Set<string>();
+  const tracks: Track[] = [];
+  for (const t of list(rawTracks)) {
+    if (!t.id || trackIds.has(t.id) || !TRACK_TYPES.includes(t.type)) continue;
+    trackIds.add(t.id);
+    tracks.push({ ...t, name: String(t.name ?? 'Track'), hidden: !!t.hidden, muted: !!t.muted, volume: num(t.volume, 0), pan: num(t.pan, 0), solo: !!t.solo });
+  }
+  const clipIds = new Set<string>();
+  const clips: Clip[] = [];
+  for (const c of list(rawClips)) {
+    if (!trackIds.has(c.track) || !CLIP_KINDS.includes(c.kind)) continue;
+    const from = num(c.in, 0, 0);
+    const to = num(c.out, from + 3);
+    if (to - from < 1e-3) continue; // nothing left to show
+    const id = c.id && !clipIds.has(c.id) ? c.id : uid('c');
+    clipIds.add(id);
+    const base = newClip(c.kind, c.track, c.start, to - from);
+    const pts = list(c.curve ?? undefined).filter((q) => finite(q.x) && finite(q.y) && q.y > 0).sort((a, b) => a.x - b.x);
+    let curve = pts.length >= 2 && pts[pts.length - 1].x > pts[0].x ? pts : null;
+    // Same length as when it was saved: see avgSpeed.
+    if (curve && oldCurves) curve = keepCurveLength(curve);
+    const tr = c.transition;
+    clips.push({
+      ...base, ...c, id, start: num(c.start, 0, 0), in: from, out: to,
+      x: num(c.x, 0.5), y: num(c.y, 0.5), scale: num(c.scale, 100), rotation: num(c.rotation, 0), opacity: num(c.opacity, 100, 0, 100), volume: num(c.volume, 100, 0),
+      speed: finite(c.speed) && c.speed > 0 ? c.speed : 1, curve, fadeIn: num(c.fadeIn, 0, 0), fadeOut: num(c.fadeOut, 0, 0),
+      transition: isObj(tr) && tr.id && finite(tr.dur) && tr.dur > 0 ? tr : null,
+      text: c.kind === 'text' ? { ...DEFAULT_TEXT, ...c.text } : undefined,
+      crop: { ...DEFAULT_CROP, ...c.crop }, mask: { ...DEFAULT_MASK, ...c.mask }, chroma: { ...DEFAULT_CHROMA, ...c.chroma },
+      adjust: {
+        ...DEFAULT_ADJUST, ...c.adjust, lut: { ...DEFAULT_ADJUST.lut, ...c.adjust?.lut },
+        wheels: { ...DEFAULT_PARAMS.wheels, ...c.adjust?.wheels }, curves: { ...DEFAULT_PARAMS.curves, ...c.adjust?.curves }, hsl: { ...DEFAULT_PARAMS.hsl, ...c.adjust?.hsl },
+      },
+      audio: { ...DEFAULT_CLIP_AUDIO, ...c.audio, duck: { ...DEFAULT_DUCK, ...c.audio?.duck }, fx: list(c.audio?.fx) },
+      kf: normalizeKeyframes(c.kf), anim: isObj(c.anim) ? c.anim : {}, effects: list(c.effects),
     });
-  return { tracks, clips };
+  }
+  return separateOverlaps(tracks, clips, fps);
+}
+
+/**
+ * Two clips can't share a place on a track. A sliver of overlap is cut off the first clip;
+ * anything bigger moves the later clip to a new track just above, so both keep their time.
+ */
+function separateOverlaps(tracks: Track[], clips: Clip[], fps: number): { tracks: Track[]; clips: Clip[] } {
+  const extra = new Map<string, Track[]>(); // new tracks above each track
+  const next = new Map<string, Clip>();
+  for (const t of tracks) {
+    const ends = [-Infinity]; // end of the last clip on the track, then on each new one
+    let last: Clip | null = null;
+    for (const c of clipsOn({ clips }, t.id)) {
+      const over = ends[0] - c.start;
+      if (last && over > EPS && over < 1.5 / fps && clipDur(last) > 3 / fps) {
+        const cut = srcSpan(last, over);
+        next.set(last.id, last.reverse ? { ...last, in: last.in + cut } : { ...last, out: last.out - cut });
+        ends[0] = c.start;
+      }
+      let row = ends.findIndex((e) => e <= c.start + EPS);
+      if (row < 0) {
+        row = ends.push(-Infinity) - 1;
+        extra.set(t.id, [...(extra.get(t.id) ?? []), { ...t, id: uid('t'), name: `${t.name} ${row + 1}` }]);
+      }
+      if (row === 0) last = c;
+      else next.set(c.id, { ...c, track: extra.get(t.id)![row - 1].id });
+      ends[row] = clipEnd(c);
+    }
+  }
+  if (!next.size) return { tracks, clips };
+  return { tracks: tracks.flatMap((t) => [...(extra.get(t.id) ?? []).reverse(), t]), clips: clips.map((c) => next.get(c.id) ?? c) };
 }
 
 /**

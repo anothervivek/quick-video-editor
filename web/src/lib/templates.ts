@@ -8,7 +8,7 @@
 // 16:9 and 9:16 alike.
 
 import { editor, setProject, toast } from './editor';
-import { ClipAnim, Clip, DEFAULT_TEXT, Project, TextStyle, Track, clipEnd, collides, insertTrack, newClip, newTrack, uid } from './project';
+import { ClipAnim, Clip, DEFAULT_TEXT, Project, TextStyle, Track, clipEnd, collides, fpsOf, frameFloor, insertTrack, newClip, newTrack, toFrame, uid } from './project';
 import { fontByLabel, renderTextCanvas, textLayout } from './layout';
 import { ShapeSpec, shapeId, shapeSvg } from './shapes';
 import { loadSticker } from './stickers';
@@ -371,8 +371,9 @@ export function insertTemplate(id: string, at?: { track?: string | null; start: 
     }),
   };
   const s = editor.get();
-  const start = Math.max(0, at?.start ?? s.time);
-  const total = t.dur ?? TEMPLATE_DURATION;
+  const fps = fpsOf(s.project);
+  const start = Math.max(0, at?.start === undefined ? frameFloor(s.time, fps) : toFrame(at.start, fps));
+  const total = toFrame(t.dur ?? TEMPLATE_DURATION, fps);
   const placed = placeTemplate(t, s.project.canvas);
   const ids: string[] = [];
   // The template's clips form a group: they move, trim and delete together (lib/groups.ts).
@@ -390,7 +391,7 @@ export function insertTemplate(id: string, at?: { track?: string | null; start: 
     const clips: Clip[] = [];
     for (const pl of placed) {
       const el = pl.el;
-      const at0 = Math.min(el.at ?? 0, total - 0.5);
+      const at0 = toFrame(Math.max(0, Math.min(el.at ?? 0, total - 0.5)), fps);
       const t0 = start + at0, dur = total - at0;
       const type = pl.kind === 'text' ? 'text' : 'media';
       const pick = pickTrack({ ...p, clips: [...p.clips, ...clips] }, type, floor[type], t0, t0 + dur);

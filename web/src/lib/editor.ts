@@ -6,7 +6,7 @@ import { createStore, useStore } from './store';
 import { api, LutEntry, MediaItem, Preset, StabStatus } from './api';
 import { DEFAULT_PARAMS, GradeParams, normalizeParams } from './grade';
 import { Lut3D, decodeImage, lutFromImage, parseCube, sampleLut } from './lut';
-import { EMPTY_PROJECT, Project, newClip, newTrack, normalizeProject, sortOffline, usedMedia } from './project';
+import { EMPTY_PROJECT, Project, newClip, newTrack, normalizeProject, sortOffline, tidyProject, usedMedia } from './project';
 import { sampleFor, sampleThumb } from './samples';
 
 export type LeftTab = 'media' | 'audio' | 'text' | 'stickers' | 'effects' | 'transitions' | 'captions' | 'transcript' | 'multicam' | 'script' | 'review' | 'filters';
@@ -155,10 +155,13 @@ export function rootProject(p: Project = editor.get().project): Project {
 
 /**
  * Apply a change as an undo step. Changes with the same `key` in quick
- * succession (a slider drag) collapse into one step.
+ * succession (a slider drag) collapse into one step. A change that leaves
+ * everything as it was is not a step.
  */
 function commit(patch: Partial<Snapshot>, key?: string) {
   const s = editor.get();
+  if (patch.project && patch.project !== s.project) patch = { ...patch, project: tidyProject(patch.project) };
+  if ((patch.project ?? s.project) === s.project && (patch.params ?? s.params) === s.params) { takeLabel(); return; }
   const now = performance.now();
   const coalesce = !!key && key === lastKey && now - lastPush < 600;
   lastPush = now;
@@ -180,23 +183,33 @@ export function setProject(update: (p: Project) => Project, key?: string) {
   commit({ project: update(editor.get().project) }, key);
 }
 
+let pushed: { past: Snapshot[]; before: Snapshot[]; future: Snapshot[] } | null = null;
+
 /** Start a gesture (drag): record one undo step, then update live with updateProject(). */
 export function pushHistory() {
   const s = editor.get();
   lastKey = '';
-  editor.set({ past: [...s.past.slice(-99), stamped(s)], future: [] });
+  const past = [...s.past.slice(-99), stamped(s)];
+  pushed = { past, before: s.past, future: s.future };
+  editor.set({ past, future: [] });
 }
 
-/** Forget the step pushHistory() recorded (the gesture changed nothing). */
+/** Forget the step pushHistory() recorded (the gesture changed nothing). What could be redone before still can. */
 export function dropHistory() {
-  editor.set((s) => ({ past: s.past.slice(0, -1) }));
+  const p = pushed;
+  pushed = null;
+  editor.set((s) => (p && s.past === p.past ? { past: p.before, future: p.future } : { past: s.past.slice(0, -1) }));
 }
 
 export function updateProject(update: (p: Project) => Project) {
   editor.set((s) => ({ project: update(s.project) }));
 }
 
-const pruneSelection = (sel: string[], p: Project) => sel.filter((id) => p.clips.some((c) => c.id === id));
+/** The part of the selection that still exists in project p. */
+const pruneSelection = (s: EditorState, p: Project) => {
+  const ids = new Set(p.clips.map((c) => c.id));
+  return { selection: s.selection.filter((id) => ids.has(id)), selectedTransition: s.selectedTransition && ids.has(s.selectedTransition) ? s.selectedTransition : null };
+};
 
 export function undo() {
   const s = editor.get();
@@ -204,7 +217,7 @@ export function undo() {
   lastKey = '';
   const prev = s.past[s.past.length - 1];
   editor.set({
-    params: prev.params, project: prev.project, selection: pruneSelection(s.selection, prev.project),
+    params: prev.params, project: prev.project, ...pruneSelection(s, prev.project),
     past: s.past.slice(0, -1), future: [{ ...snap(s), label: prev.label, at: prev.at }, ...s.future],
   });
 }
@@ -215,7 +228,7 @@ export function redo() {
   lastKey = '';
   const next = s.future[0];
   editor.set({
-    params: next.params, project: next.project, selection: pruneSelection(s.selection, next.project),
+    params: next.params, project: next.project, ...pruneSelection(s, next.project),
     future: s.future.slice(1), past: [...s.past, { ...snap(s), label: next.label, at: next.at }],
   });
 }
