@@ -4,8 +4,7 @@
 //   GET /api/ai/pcm?media=&in=&out=&rate=11025              -> mono float32 samples (little endian)
 // Times are seconds in the original media.
 
-import { spawn } from 'node:child_process';
-import { FFMPEG, track } from './bin.js';
+import { FFMPEG, spawnTool } from './bin.js';
 import { mediaPath } from './media.js';
 
 const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
@@ -30,7 +29,7 @@ function input(file, t0, t1) {
 /** Run ffmpeg and collect stderr (where the analysis filters log). */
 function ffLog(args, res) {
   return new Promise((resolve, reject) => {
-    const proc = track(spawn(FFMPEG, args));
+    const proc = spawnTool(FFMPEG, args);
     let err = '';
     proc.stderr.on('data', (d) => { err += d; if (err.length > 8e6) err = err.slice(-4e6); });
     proc.on('error', reject);
@@ -89,7 +88,7 @@ export async function pcm(req, res) {
   const file = mediaPath(String(q.media || ''));
   const { t0, t1 } = range(q);
   const rate = Math.round(Math.min(48000, Math.max(4000, num(q.rate, 11025))));
-  const proc = track(spawn(FFMPEG, [...input(file, t0, t1).map((a) => (a === 'info' ? 'error' : a)), '-vn', '-ac', '1', '-ar', String(rate), '-f', 'f32le', '-']));
+  const proc = spawnTool(FFMPEG, [...input(file, t0, t1).map((a) => (a === 'info' ? 'error' : a)), '-vn', '-ac', '1', '-ar', String(rate), '-f', 'f32le', '-']);
   res.setHeader('Content-Type', 'application/octet-stream');
   res.setHeader('X-Sample-Rate', String(rate));
   proc.stdout.pipe(res);

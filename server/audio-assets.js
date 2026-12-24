@@ -8,8 +8,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import https from 'node:https';
 import { DIRS } from './paths.js';
+import { download } from './files.js';
 import { hashString } from '../shared/audiofx.js';
 
 const MODELS_DIR = path.join(DIRS.cache, 'models');
@@ -18,35 +18,6 @@ const RNNOISE = {
   file: 'rnnoise-sh.rnnn',
 };
 
-function download(url, dest, redirects = 5) {
-  return new Promise((resolve, reject) => {
-    https.get(url, (res) => {
-      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirects > 0) {
-        res.resume();
-        resolve(download(new URL(res.headers.location, url).toString(), dest, redirects - 1));
-        return;
-      }
-      if (res.statusCode !== 200) {
-        res.resume();
-        reject(new Error(`Voice isolation model download failed (HTTP ${res.statusCode})`));
-        return;
-      }
-      const tmp = dest + '.part';
-      const out = fs.createWriteStream(tmp);
-      res.pipe(out);
-      out.on('finish', () => {
-        // A model file starts with this header; anything else (an error page) is useless.
-        const head = fs.readFileSync(tmp, { encoding: 'utf8', flag: 'r' }).slice(0, 32);
-        if (!/^rnnoise-nu model/.test(head)) { fs.rmSync(tmp, { force: true }); reject(new Error('Voice isolation model download was corrupt')); return; }
-        fs.renameSync(tmp, dest);
-        resolve(dest);
-      });
-      out.on('error', reject);
-      res.on('error', reject);
-    }).on('error', (err) => reject(new Error(`Voice isolation model download failed: ${err.message}`)));
-  });
-}
-
 let pending = null;
 
 /** Path of the RNNoise model, downloading it (~300 KB) the first time. */
@@ -54,7 +25,8 @@ export async function ensureRnnoise() {
   const dest = path.join(MODELS_DIR, RNNOISE.file);
   if (fs.existsSync(dest)) return dest;
   fs.mkdirSync(MODELS_DIR, { recursive: true });
-  pending ??= download(RNNOISE.url, dest).finally(() => { pending = null; });
+  // The check: anything that doesn't start like a model is an error page.
+  pending ??= download(RNNOISE.url, dest, (start) => start.startsWith('rnnoise-nu model')).finally(() => { pending = null; });
   return pending;
 }
 

@@ -17,6 +17,8 @@ import { fileURLToPath } from 'node:url';
 import { DIRS } from './paths.js';
 import { FFMPEG, track } from './bin.js';
 import { mediaPath } from './media.js';
+import { writeAtomic } from './files.js';
+import { touch } from './cache.js';
 import { WHISPER, ensureModelsDir } from './models.js';
 
 const WORKER = path.join(path.dirname(fileURLToPath(import.meta.url)), 'captions-worker.js');
@@ -43,15 +45,17 @@ function publicJob(j) {
 function startWorker() {
   if (worker) return worker;
   // In the desktop app process.execPath is Electron: run it as plain Node.
-  worker = track(fork(WORKER, [], {
+  const proc = worker = track(fork(WORKER, [], {
     env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
     execArgv: [],
+    windowsHide: true,
     stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
   }));
   let stderr = '';
   worker.stderr?.on('data', (d) => { stderr = (stderr + d).slice(-2000); });
   worker.on('message', onMessage);
   worker.on('exit', (code) => {
+    if (worker !== proc) return; // stopped on purpose; a new one may be running already
     worker = null;
     if (current) {
       const msg = stderr.trim().split('\n').filter((l) => !/warn/i.test(l)).pop();
@@ -61,9 +65,15 @@ function startWorker() {
   return worker;
 }
 
+function stopWorker() {
+  const w = worker;
+  worker = null;
+  w?.kill();
+}
+
 function onMessage(m) {
   const job = m?.id ? jobs.get(m.id) : null;
-  if (!job) return;
+  if (!job || job !== current) return; // canceled meanwhile
   if (m.type === 'progress') {
     job.state = m.phase === 'download' ? 'download' : 'running';
     job.progress = Math.max(0, Math.min(1, m.progress || 0));
@@ -72,7 +82,7 @@ function onMessage(m) {
     const result = { language: m.language, task: m.task || 'transcribe', segments: m.segments };
     try {
       fs.mkdirSync(CACHE_DIR, { recursive: true });
-      fs.writeFileSync(cacheFile(job._key), JSON.stringify(result));
+      writeAtomic(cacheFile(job._key), JSON.stringify(result)).catch(() => {});
     } catch { /* cache is optional */ }
     finish(job, { state: 'done', progress: 1, ...result, ms: m.ms });
   } else if (m.type === 'error') {
@@ -92,7 +102,7 @@ function next() {
   const job = queue.shift();
   if (!job) {
     clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => { if (!current && worker) worker.kill(); }, IDLE_MS);
+    idleTimer = setTimeout(() => { if (!current) stopWorker(); }, IDLE_MS);
     return;
   }
   clearTimeout(idleTimer);
@@ -119,6 +129,7 @@ export function startCaptions(body = {}) {
   const id = `cap${Date.now().toString(36)}${(seq++).toString(36)}`;
   try {
     const cached = JSON.parse(fs.readFileSync(cacheFile(key), 'utf8'));
+    touch(cacheFile(key));
     const job = { id, media: name, in: t0, out: t1, state: 'done', progress: 1, cached: true, ...cached, _key: key };
     jobs.set(id, job);
     return publicJob(job);
@@ -149,6 +160,6 @@ export function cancelCaptions(id) {
   if (!job) throw fail(404, 'No such captions job');
   const i = queue.indexOf(job);
   if (i >= 0) { queue.splice(i, 1); job.state = 'error'; job.error = 'Canceled'; }
-  else if (current === job) { job.state = 'error'; job.error = 'Canceled'; current = null; worker?.kill(); next(); }
+  else if (current === job) { job.state = 'error'; job.error = 'Canceled'; current = null; stopWorker(); next(); }
   return publicJob(job);
 }

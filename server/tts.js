@@ -1,23 +1,70 @@
-// Text to speech with the voices built into macOS (`say`). The result is saved
-// as an .m4a in the media folder, so it behaves like any imported audio clip.
+// Text to speech with the voices built into the system: `say` on a Mac,
+// Windows' own speech voices (System.Speech, through PowerShell) on a PC. The
+// result is saved as an .m4a in the media folder, so it behaves like any
+// imported audio clip.
 
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DIRS, uniquePath } from './paths.js';
+import { rename } from './files.js';
 import { FFMPEG } from './bin.js';
 import { run, probe } from './media.js';
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
 let voiceList = null;
 
-/** [{id, name, lang, sample}] from `say -v ?`. `id` is what POST /api/tts takes. */
-export async function listVoices() {
-  if (!voiceList) {
-    voiceList = run('say', ['-v', '?']).then(({ stdout }) => stdout.split('\n').map((line) => {
+// ---------------------------------------------------------------- the two systems
+
+const mac = {
+  async voices() {
+    const { stdout } = await run('say', ['-v', '?']);
+    return stdout.split('\n').map((line) => {
       const m = line.match(/^(.+?)\s+([a-z]{2,3}[_-][A-Za-z0-9]+)\s+#\s?(.*)$/);
       return m && { id: m[1].trim(), name: m[1].trim(), lang: m[2].replace('-', '_'), sample: m[3].trim() };
-    }).filter((v, i, all) => v && all.findIndex((o) => o && o.id === v.id) === i))
+    });
+  },
+  speak: ({ voice, wpm, textFile, wav }) => run('say', [...(voice ? ['-v', voice.id] : []), '-r', String(wpm), '--file-format=WAVE', '--data-format=LEI16@22050', '-o', wav, '-f', textFile]),
+};
+
+/**
+ * Run a fixed PowerShell script. Values reach it only through environment
+ * variables and files, never as part of the command. (The scripts use no double
+ * quotes: those would need another layer of escaping.)
+ */
+const powershell = (script, env = {}) => run('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
+  `$ErrorActionPreference = 'Stop'; [Console]::OutputEncoding = [Text.Encoding]::UTF8; Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; ${script}; $s.Dispose()`],
+{ env: { ...process.env, ...env } });
+
+/** Words per minute to Windows' -10..10 scale (0 is about 180 wpm, 10 is three times as fast). */
+export const sapiRate = (wpm) => Math.max(-10, Math.min(10, Math.round((10 * Math.log(wpm / 180)) / Math.log(3))));
+
+export function parseSapiVoices(stdout) {
+  return stdout.split(/\r?\n/).map((line) => {
+    const [id, lang] = line.replace(/^\ufeff/, '').split('\t');
+    return id && lang ? { id, name: id.replace(/^Microsoft /, '').replace(/ Desktop$/, ''), lang: lang.trim().replace('-', '_') } : null;
+  });
+}
+
+const windows = {
+  async voices() {
+    const { stdout } = await powershell('$s.GetInstalledVoices() | Where-Object { $_.Enabled } | ForEach-Object { $_.VoiceInfo.Name + [char]9 + $_.VoiceInfo.Culture.Name }');
+    return parseSapiVoices(stdout);
+  },
+  speak: ({ voice, wpm, textFile, wav }) => powershell(
+    'if ($env:QVE_VOICE) { $s.SelectVoice($env:QVE_VOICE) }; $s.Rate = [int]$env:QVE_RATE; $s.SetOutputToWaveFile($env:QVE_OUT); $s.Speak([IO.File]::ReadAllText($env:QVE_TEXT, [Text.Encoding]::UTF8))',
+    { QVE_VOICE: voice?.id ?? '', QVE_RATE: String(sapiRate(wpm)), QVE_OUT: wav, QVE_TEXT: textFile }),
+};
+
+const system = { darwin: mac, win32: windows }[process.platform];
+
+// ----------------------------------------------------------------
+
+/** [{id, name, lang, sample?}]. `id` is what POST /api/tts takes. */
+export async function listVoices() {
+  if (!system) throw fail(501, 'Text to speech needs macOS or Windows');
+  if (!voiceList) {
+    voiceList = system.voices().then((all) => all.filter((v, i) => v && all.findIndex((o) => o && o.id === v.id) === i))
       .catch((err) => { voiceList = null; throw err; });
   }
   return voiceList;
@@ -31,48 +78,41 @@ function fileTitle(text) {
   return `Voice - ${short || 'speech'}`;
 }
 
+/** Speak into a temporary WAV and hand it to `use`. */
+async function speak({ text, voice, rate }, use) {
+  const voices = await listVoices();
+  const chosen = voice ? voices.find((v) => v.id === voice || v.name.toLowerCase() === String(voice).toLowerCase()) : null;
+  if (voice && !chosen) throw fail(400, `Unknown voice "${voice}"`);
+  const wpm = Math.round(Math.min(500, Math.max(60, Number(rate) || 175)));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qve-tts-'));
+  try {
+    const textFile = path.join(tmp, 'text.txt');
+    const wav = path.join(tmp, 'speech.wav');
+    fs.writeFileSync(textFile, text);
+    await system.speak({ voice: chosen, wpm, textFile, wav });
+    return await use(wav, tmp);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
 /** Speak `text` and save it to the media folder. Returns the media item (as listMedia). */
 export async function makeSpeech({ text, voice, rate } = {}) {
   text = String(text || '').trim();
   if (!text) throw fail(400, 'Type some text to speak');
   if (text.length > 20000) throw fail(400, 'The text is too long (20,000 characters at most)');
-  const voices = await listVoices();
-  const chosen = voice ? voices.find((v) => v.id === voice || v.name.toLowerCase() === String(voice).toLowerCase()) : null;
-  if (voice && !chosen) throw fail(400, `Unknown voice "${voice}"`);
-  const wpm = Math.round(Math.min(500, Math.max(60, Number(rate) || 175)));
-
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qve-tts-'));
-  try {
-    const textFile = path.join(tmp, 'text.txt');
-    const aiff = path.join(tmp, 'speech.aiff');
+  return speak({ text, voice, rate }, async (wav, tmp) => {
     const m4a = path.join(tmp, 'speech.m4a');
-    fs.writeFileSync(textFile, text);
-    await run('say', [...(chosen ? ['-v', chosen.id] : []), '-r', String(wpm), '-o', aiff, '-f', textFile]);
-    await run(FFMPEG, ['-v', 'error', '-y', '-i', aiff, '-ar', '48000', '-ac', '2', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', m4a]);
+    await run(FFMPEG, ['-v', 'error', '-y', '-i', wav, '-ar', '48000', '-ac', '2', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', m4a]);
     const dest = uniquePath(DIRS.media, fileTitle(text), '.m4a');
     fs.copyFileSync(m4a, dest + '.part');
-    fs.renameSync(dest + '.part', dest);
+    await rename(dest + '.part', dest);
     return { name: path.basename(dest), ...(await probe(dest)), mtime: fs.statSync(dest).mtimeMs };
-  } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
-  }
+  });
 }
 
 /** A short spoken sample as WAV bytes, for auditioning a voice. Nothing is saved. */
 export async function previewSpeech({ text, voice, rate } = {}) {
   text = String(text || '').trim().slice(0, 300) || 'Hello, this is my voice.';
-  const voices = await listVoices();
-  const chosen = voice ? voices.find((v) => v.id === voice || v.name.toLowerCase() === String(voice).toLowerCase()) : null;
-  if (voice && !chosen) throw fail(400, `Unknown voice "${voice}"`);
-  const wpm = Math.round(Math.min(500, Math.max(60, Number(rate) || 175)));
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qve-tts-'));
-  try {
-    const textFile = path.join(tmp, 'text.txt');
-    const wav = path.join(tmp, 'preview.wav');
-    fs.writeFileSync(textFile, text);
-    await run('say', [...(chosen ? ['-v', chosen.id] : []), '-r', String(wpm), '--file-format=WAVE', '--data-format=LEI16@22050', '-o', wav, '-f', textFile]);
-    return fs.readFileSync(wav);
-  } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
-  }
+  return speak({ text, voice, rate }, (wav) => fs.readFileSync(wav));
 }

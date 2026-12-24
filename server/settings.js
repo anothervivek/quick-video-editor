@@ -2,7 +2,7 @@
 //
 //   GET  /api/settings                -> the settings, defaults filled in
 //   PUT  /api/settings                -> merge the body into the settings; answers the result
-//   POST /api/settings/choose-folder  -> macOS folder picker; answers { path } (null when canceled)
+//   POST /api/settings/choose-folder  -> the system's folder picker; answers { path } (null when canceled)
 //   POST /api/open                    -> { folder: 'exports', file } opens the file in its default app
 //   GET  /api/app-info                -> { version, data }
 //   GET  /api/update-check            -> { configured, current, latest?, newer?, url, notes?, error? }
@@ -14,11 +14,11 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import express from 'express';
 import { EventEmitter } from 'node:events';
 import { DATA, DIRS, ROOT, safeJoin } from './paths.js';
-import { run } from './media.js';
+import { writeAtomic } from './files.js';
+import { openPath, pickFolder } from './native.js';
 
 export const SETTINGS_FILE = path.join(DATA, 'settings.json');
 export const RELEASES_URL = 'https://github.com/anothervivek/quick-video-editor/releases';
@@ -92,7 +92,7 @@ export function registerSettings(app, h) {
 
   app.get('/api/settings', h((req, res) => res.json(readSettings())));
 
-  app.put('/api/settings', express.json({ limit: '1mb' }), h((req, res) => {
+  app.put('/api/settings', express.json({ limit: '1mb' }), h(async (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const prev = readSettings();
     const next = { ...prev };
@@ -100,20 +100,14 @@ export function registerSettings(app, h) {
     if (next.exportFolder && !(path.isAbsolute(String(next.exportFolder)) && fs.existsSync(String(next.exportFolder)))) {
       return res.status(400).json({ error: 'That export folder does not exist' });
     }
-    fs.writeFileSync(SETTINGS_FILE + '.tmp', JSON.stringify(next, null, 2));
-    fs.renameSync(SETTINGS_FILE + '.tmp', SETTINGS_FILE);
+    await writeAtomic(SETTINGS_FILE, JSON.stringify(next, null, 2));
     applyExportFolder(next);
     settingsEvents.emit('change', next, prev);
     res.json(next);
   }));
 
   app.post('/api/settings/choose-folder', h(async (req, res) => {
-    try {
-      const { stdout } = await run('osascript', ['-e', 'POSIX path of (choose folder with prompt "Choose where exports are saved")']);
-      res.json({ path: stdout.trim().replace(/\/$/, '') || null });
-    } catch {
-      res.json({ path: null }); // canceled
-    }
+    res.json({ path: await pickFolder({ title: 'Choose where exports are saved', defaultPath: DIRS.exports }) });
   }));
 
   app.post('/api/open', express.json(), h((req, res) => {
@@ -121,7 +115,7 @@ export function registerSettings(app, h) {
     if (folder !== 'exports' || !file) return res.status(400).json({ error: 'Unknown file' });
     const target = safeJoin(DIRS.exports, path.basename(String(file)));
     if (!fs.existsSync(target)) return res.status(404).json({ error: 'The file is gone' });
-    spawn('open', [target]);
+    openPath(target);
     res.json({ ok: true });
   }));
 

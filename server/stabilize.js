@@ -12,10 +12,12 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import { DIRS } from './paths.js';
-import { FFMPEG, track } from './bin.js';
-import { probe, mediaPath, inputColor } from './media.js';
+import { FFMPEG, spawnTool } from './bin.js';
+import { probe, mediaPath, inputColor, evenCrop } from './media.js';
+import { copyArgs } from './encoders.js';
+import { rename } from './files.js';
+import { touch } from './cache.js';
 
 /** Strengths, as in CapCut: less smoothing crops less, more smoothing is steadier. */
 export const LEVELS = {
@@ -38,14 +40,16 @@ export async function stabilizedPath(name, level) {
   checkLevel(level);
   const info = await probe(mediaPath(name));
   const out = path.join(stabDir(), `${info.key}-${level}.mp4`);
-  return fs.existsSync(out) ? out : null;
+  if (!fs.existsSync(out)) return null;
+  touch(out);
+  return out;
 }
 
 /** Run ffmpeg, reporting progress (0..1) through the clip's duration. */
 function ffmpeg(args, duration, onProgress) {
   return new Promise((resolve, reject) => {
     // Run inside the cache folder so vid.stab's file names need no escaping.
-    const proc = track(spawn(FFMPEG, ['-hide_banner', '-nostats', '-progress', 'pipe:1', ...args], { cwd: stabDir() }));
+    const proc = spawnTool(FFMPEG, ['-hide_banner', '-nostats', '-progress', 'pipe:1', ...args], { cwd: stabDir() });
     let stderr = '';
     proc.stderr.on('data', (d) => { stderr = (stderr + d).slice(-4000); });
     proc.stdout.on('data', (d) => {
@@ -61,7 +65,7 @@ function ffmpeg(args, duration, onProgress) {
 function toRec709(info) {
   const { matrix, range } = inputColor(info);
   return `scale=in_color_matrix=${matrix}:in_range=${range}:flags=accurate_rnd+full_chroma_int,format=gbrp16le,` +
-    'scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv420p';
+    'scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv420p' + evenCrop(info);
 }
 
 function detect(file, info, onProgress) {
@@ -76,7 +80,8 @@ function detect(file, info, onProgress) {
       '-vf', `${toRec709(info)},vidstabdetect=shakiness=8:accuracy=15:stepsize=6:result=${path.basename(tmp)}`,
       '-f', 'null', '-',
     ], info.duration, onProgress)
-      .then(() => { fs.renameSync(tmp, trf); return trf; })
+      .then(() => rename(tmp, trf))
+      .then(() => trf)
       .catch((err) => { fs.rmSync(tmp, { force: true }); throw err; })
       .finally(() => detects.delete(info.key));
     detects.set(info.key, run);
@@ -101,7 +106,7 @@ async function render(name, level, job) {
     await ffmpeg([
       '-y', '-i', file, '-map', '0:v:0', '-map', '0:a:0?',
       '-vf', `${toRec709(info)},vidstabtransform=input=${path.basename(trf)}:smoothing=${smoothing}:optzoom=1:interpol=bicubic,unsharp=5:5:0.5:3:3:0.25`,
-      '-c:v', 'h264_videotoolbox', '-profile:v', 'high', '-b:v', String(rate), '-allow_sw', '1',
+      ...await copyArgs({ w: info.width, h: info.height, rate }),
       '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv',
       '-fps_mode', 'passthrough',
       '-c:a', 'aac', '-b:a', '256k', '-movflags', '+faststart', tmp,
@@ -112,7 +117,7 @@ async function render(name, level, job) {
     if (/localmotion|preprocessing transforms/i.test(err.message)) fs.rmSync(trf, { force: true });
     throw err;
   }
-  fs.renameSync(tmp, out);
+  await rename(tmp, out);
 }
 
 const publicJob = (j) => ({ state: j.state, phase: j.phase, progress: j.progress, error: j.error });
@@ -133,6 +138,8 @@ export async function startStabilize(name, level) {
   if (status.state === 'done' || status.state === 'running') return status;
   const info = await probe(mediaPath(name));
   const key = `${info.key}-${level}`;
+  const running = jobs.get(key); // another request may have started it meanwhile
+  if (running?.state === 'running') return publicJob(running);
   const job = { state: 'running', phase: 'analyze', progress: 0, error: null };
   jobs.set(key, job);
   render(name, level, job)

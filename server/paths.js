@@ -34,13 +34,29 @@ export function ensureDirs() {
 /** Resolve `rel` inside `base`, refusing anything that escapes it. */
 export function safeJoin(base, rel) {
   const full = path.resolve(base, rel);
-  if (full !== base && !full.startsWith(base + path.sep)) throw new Error('Invalid path');
+  if (full !== base && !full.startsWith(base + path.sep)) throw Object.assign(new Error('Invalid path'), { status: 400 });
   return full;
+}
+
+/** Names Windows keeps for itself, with any extension. */
+export const reservedName = (name) => /^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i.test(name);
+
+/**
+ * A name every system accepts, without the extension: no characters or endings
+ * Windows refuses, none of its reserved names (CON, NUL, COM1...), not too long.
+ */
+export function fileBase(name, fallback = 'export') {
+  // eslint-disable-next-line no-control-regex
+  let base = String(name).replace(/[/\\:*?"<>|\x00-\x1f]+/g, '-').trim();
+  while (Buffer.byteLength(base) > 200) base = [...base].slice(0, -1).join('');
+  base = base.replace(/^\.+/, '').replace(/[. ]+$/, '');
+  if (reservedName(base)) base = '_' + base;
+  return base || fallback;
 }
 
 /** Pick a file name in `dir` that does not exist yet: "name.ext", "name (2).ext", ... */
 export function uniquePath(dir, base, ext) {
-  const clean = base.replace(/[/\\:*?"<>|]+/g, '-').trim() || 'export';
+  const clean = fileBase(base);
   let candidate = path.join(dir, clean + ext);
   for (let i = 2; fs.existsSync(candidate); i++) candidate = path.join(dir, `${clean} (${i})${ext}`);
   return candidate;

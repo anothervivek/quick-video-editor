@@ -2,11 +2,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
 import { DIRS, uniquePath } from './paths.js';
 import { probe, mediaPath, inputColor } from './media.js';
+import { pickEncoder, hardwareArgs } from './encoders.js';
+import { graphPath } from '../shared/audiofx.js';
 import { vignetteAt } from '../shared/vignette.js';
-import { FFMPEG, track } from './bin.js';
+import { FFMPEG, spawnTool } from './bin.js';
 import { stabilizedPath } from './stabilize.js';
 import { addJob, publicJob } from './jobs.js';
 import { buildAudio } from './audio.js';
@@ -36,15 +37,15 @@ function writeVignetteMask(file, w, h, amount, size) {
 const BITRATE = { low: 0.5, recommended: 1, high: 1.6 };
 
 /**
- * Encoder arguments. `software` picks libx264 / libx265 instead of VideoToolbox;
- * `bitrate` ('low' | 'recommended' | 'high') scales the target rate.
+ * Encoder arguments. `encoder` is a hardware encoder (encoders.js), or null for
+ * libx264 / libx265; `bitrate` ('low' | 'recommended' | 'high') scales the target rate.
  */
-export function videoCodecArgs(format, quality, w, h, fps, software, bitrate = 'recommended') {
+export function videoCodecArgs(format, quality, w, h, fps, encoder, bitrate = 'recommended') {
   if (format === 'prores') {
     return ['-c:v', 'prores_ks', '-profile:v', quality === 'high' ? '3' : '2', '-vendor', 'apl0'];
   }
   const scale = BITRATE[bitrate] || 1;
-  if (software) {
+  if (!encoder) {
     const crf = (quality === 'high' ? 16 : 20) + (scale < 1 ? 4 : scale > 1 ? -2 : 0);
     return format === 'hevc'
       ? ['-c:v', 'libx265', '-preset', 'medium', '-crf', String(crf + 4), '-tag:v', 'hvc1']
@@ -52,10 +53,7 @@ export function videoCodecArgs(format, quality, w, h, fps, software, bitrate = '
   }
   const bpp = (quality === 'high' ? 0.2 : 0.1) * (format === 'hevc' ? 0.6 : 1) * scale;
   const rate = Math.max(2e6, Math.round(w * h * Math.min(fps, 60) * bpp));
-  const common = ['-b:v', String(rate), '-maxrate', String(Math.round(rate * 1.5)), '-bufsize', String(rate * 2), '-allow_sw', '1'];
-  return format === 'hevc'
-    ? ['-c:v', 'hevc_videotoolbox', '-tag:v', 'hvc1', ...common]
-    : ['-c:v', 'h264_videotoolbox', '-profile:v', 'high', ...common];
+  return hardwareArgs(encoder, rate, { peak: true });
 }
 
 /**
@@ -134,7 +132,7 @@ export async function startExport(body) {
           const { matrix, range } = inputColor(info);
           f.push(`scale=in_color_matrix=${matrix}:in_range=${range}:flags=accurate_rnd+full_chroma_int`, 'format=gbrp16le');
         }
-        if (graded) f.push(`lut3d=file='${cubePath}':interp=trilinear`);
+        if (graded) f.push(`lut3d=file=${graphPath(cubePath)}:interp=trilinear`);
         f.push('format=gbrap');
         if (layer.flipH) f.push('hflip');
         if (layer.flipV) f.push('vflip');
@@ -175,7 +173,7 @@ export async function startExport(body) {
     addJob(job);
     const cleanup = () => { job.proc = null; fs.rmSync(tmp, { recursive: true, force: true }); };
 
-    const launch = (software) => {
+    const launch = (encoder) => {
       const audioArgs = audio.label
         ? ['-map', audio.label, '-c:a', format === 'prores' ? 'pcm_s16le' : 'aac', ...(format === 'prores' ? [] : ['-b:a', '256k'])]
         : ['-an'];
@@ -184,15 +182,16 @@ export async function startExport(body) {
         ...inputs.flat(),
         '-filter_complex', graph.join(';'),
         '-map', '[vout]', ...audioArgs,
-        ...videoCodecArgs(format, output?.quality, W, H, fps, software, output?.bitrate),
+        ...videoCodecArgs(format, output?.quality, W, H, fps, encoder, output?.bitrate),
         '-r', String(fps), '-t', f4(duration),
         '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv',
         ...(format === 'prores' ? [] : ['-movflags', '+faststart']),
         outPath,
       ];
-      const proc = track(spawn(FFMPEG, args));
+      const proc = spawnTool(FFMPEG, args);
       job.proc = proc;
       let stderr = '';
+      proc.on('error', (err) => { stderr += err.message; });
       proc.stderr.on('data', (d) => { stderr = (stderr + d).slice(-8000); });
       proc.stdout.on('data', (d) => {
         const m = String(d).match(/out_time_us=(\d+)/g);
@@ -201,9 +200,9 @@ export async function startExport(body) {
       proc.on('close', (code) => {
         if (job.status === 'canceled') { fs.rmSync(outPath, { force: true }); return cleanup(); }
         if (code === 0) { job.status = 'done'; job.progress = 1; return cleanup(); }
-        if (!software && format !== 'prores' && /videotoolbox|encoder/i.test(stderr)) {
-          console.warn('Hardware encoder failed, retrying with libx264');
-          return launch(true);
+        if (encoder && /encoder|encoding|_(videotoolbox|nvenc|qsv|amf|mf)/i.test(stderr)) {
+          console.warn('Hardware encoder failed, retrying with the software one');
+          return launch(null);
         }
         job.status = 'error';
         job.error = stderr.trim().split('\n').slice(-6).join('\n');
@@ -211,7 +210,7 @@ export async function startExport(body) {
         cleanup();
       });
     };
-    launch(false);
+    launch(format === 'prores' ? null : await pickEncoder(format, W, H));
     return publicJob(job);
   } catch (err) {
     fs.rmSync(tmp, { recursive: true, force: true });

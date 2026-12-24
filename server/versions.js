@@ -23,8 +23,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
-import { DATA, DIRS, SESSION_FILE, safeJoin } from './paths.js';
+import { DATA, DIRS, SESSION_FILE, reservedName, safeJoin } from './paths.js';
 import { MEDIA_EXT, probe } from './media.js';
+import { receiveFile, writeAtomic } from './files.js';
+import { pickFolder } from './native.js';
 
 export const VERSIONS_DIR = path.join(DATA, 'versions');
 const MARKER = path.join(DATA, '.qve-running.json');
@@ -32,24 +34,30 @@ const KEEP_AUTO = 40; // automatic versions kept per project
 const KEEP_ALL = 120;
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const cleanKey = (k) => String(k || '').replace(/[/\\:*?"<>|.]+/g, '-').trim().slice(0, 120) || '_session';
-const keyDir = (key) => safeJoin(VERSIONS_DIR, cleanKey(key));
+const keyDir = (key) => safeJoin(VERSIONS_DIR, (process.platform === 'win32' && reservedName(cleanKey(key)) ? '_' : '') + cleanKey(key));
 const cleanId = (id) => { const s = String(id || ''); if (!/^[a-z0-9-]+$/i.test(s)) throw fail(400, 'Bad version id'); return s; };
 
 // ---------------------------------------------------------------- versions
 
+// Versions never change once saved, and each holds a whole edit: read them once.
+const entries = new Map(); // file -> { id, at, reason, label, ...meta }
+
 export function listVersions(key) {
   const dir = keyDir(key);
   if (!fs.existsSync(dir)) return [];
-  return fs.readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => {
-    try {
-      const body = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
-      const id = f.slice(0, -5);
-      return { id, at: body.at, reason: body.reason, label: body.label ?? null, ...body.meta, thumb: fs.existsSync(path.join(dir, id + '.jpg')) };
+  const names = new Set(fs.readdirSync(dir));
+  return [...names].filter((f) => f.endsWith('.json')).map((f) => {
+    const file = path.join(dir, f);
+    const id = f.slice(0, -5);
+    if (!entries.has(file)) try {
+      const body = JSON.parse(fs.readFileSync(file, 'utf8'));
+      entries.set(file, { id, at: body.at, reason: body.reason, label: body.label ?? null, ...body.meta });
     } catch { return null; }
+    return { ...entries.get(file), thumb: names.has(id + '.jpg') };
   }).filter(Boolean).sort((a, b) => b.at - a.at);
 }
 
-export function saveVersion(body) {
+export async function saveVersion(body) {
   const key = cleanKey(body?.project);
   const data = body?.data;
   if (!data || typeof data !== 'object' || !data.project) throw fail(400, 'Nothing to save');
@@ -59,15 +67,14 @@ export function saveVersion(body) {
   const id = `${at.toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   const reason = String(body.reason || 'auto').slice(0, 40);
   const file = path.join(dir, id + '.json');
-  fs.writeFileSync(file + '.tmp', JSON.stringify({ id, at, reason, label: body.label ? String(body.label).slice(0, 200) : null, meta: body.meta || {}, data }));
-  fs.renameSync(file + '.tmp', file);
-  prune(dir);
+  await writeAtomic(file, JSON.stringify({ id, at, reason, label: body.label ? String(body.label).slice(0, 200) : null, meta: body.meta || {}, data }));
+  prune(dir, key);
   return { id, key, at };
 }
 
 /** Keep the newest KEEP_AUTO automatic versions and at most KEEP_ALL in total. */
-function prune(dir) {
-  const all = listVersions(path.basename(dir));
+function prune(dir, key) {
+  const all = listVersions(key);
   const auto = all.filter((v) => v.reason === 'auto');
   const drop = new Set([...auto.slice(KEEP_AUTO), ...all.slice(KEEP_ALL)].map((v) => v.id));
   for (const id of drop) {
@@ -196,6 +203,7 @@ export function linkIntoMedia(src, as) {
   const from = path.resolve(String(src || ''));
   if (!scanned.has(from) || !fs.existsSync(from)) throw fail(400, 'Scan the folder first');
   const want = path.basename(String(as || path.basename(from)));
+  if (!MEDIA_EXT.has((path.extname(want) || path.extname(from)).toLowerCase())) throw fail(400, 'Not a media file');
   const ext = path.extname(want) || path.extname(from);
   let dest = path.join(DIRS.media, path.basename(want, path.extname(want)) + ext);
   for (let i = 2; fs.existsSync(dest); i++) dest = path.join(DIRS.media, `${path.basename(want, path.extname(want))} (${i})${ext}`);
@@ -209,17 +217,11 @@ export function registerVersions(app, h) {
   markRunning();
 
   app.get('/api/versions', h((req, res) => res.json(listVersions(req.query.project))));
-  app.post('/api/versions', express.json({ limit: '64mb' }), h((req, res) => res.json(saveVersion(req.body))));
+  app.post('/api/versions', express.json({ limit: '64mb' }), h(async (req, res) => res.json(await saveVersion(req.body))));
   app.put('/api/versions/:key/:id/thumb', h(async (req, res) => {
     const file = path.join(keyDir(req.params.key), cleanId(req.params.id) + '.jpg');
     if (!fs.existsSync(file.replace(/\.jpg$/, '.json'))) throw fail(404, 'No such version');
-    await new Promise((resolve, reject) => {
-      const out = fs.createWriteStream(file + '.tmp');
-      req.pipe(out);
-      out.on('finish', resolve);
-      out.on('error', reject);
-    });
-    fs.renameSync(file + '.tmp', file);
+    await receiveFile(req, path.dirname(file), file);
     res.json({ ok: true });
   }));
   app.get('/api/versions/:key/:id', h((req, res) => {
@@ -246,9 +248,7 @@ export function registerVersions(app, h) {
 
   app.post('/api/relink/scan', express.json(), h(async (req, res) => res.json(await scanForMissing(req.body?.names, req.body?.folder))));
   app.post('/api/relink/pick-folder', h(async (req, res) => {
-    const n = globalThis.__qveNative;
-    if (!n?.pickFolder) throw fail(501, 'Choosing a folder needs the desktop app');
-    const folder = await n.pickFolder({ title: 'Find missing media', defaultPath: os.homedir() });
+    const folder = await pickFolder({ title: 'Find missing media', defaultPath: os.homedir() });
     res.json(folder ? { folder } : { canceled: true });
   }));
   app.post('/api/relink/link', express.json(), h((req, res) => res.json(linkIntoMedia(req.body?.path, req.body?.as))));

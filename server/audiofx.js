@@ -13,10 +13,11 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import { DIRS } from './paths.js';
-import { FFMPEG, track } from './bin.js';
-import { probe, mediaPath } from './media.js';
+import { FFMPEG, spawnTool } from './bin.js';
+import { probe, mediaPath, once, readPeaks } from './media.js';
+import { rename } from './files.js';
+import { touch } from './cache.js';
 import { reversedPath } from './reverse.js';
 import { VOICES, toStereo } from './audio.js';
 import { chainGraph, normalizeSpec, specString, hashString, CLASSIC_DENOISE } from '../shared/audiofx.js';
@@ -65,7 +66,7 @@ async function keyOf(name, s) {
 
 function ffmpeg(args, { onTime, cwd } = {}) {
   return new Promise((resolve, reject) => {
-    const proc = track(spawn(FFMPEG, ['-hide_banner', '-nostats', '-progress', 'pipe:1', ...args], { cwd }));
+    const proc = spawnTool(FFMPEG, ['-hide_banner', '-nostats', '-progress', 'pipe:1', ...args], { cwd });
     let stderr = '';
     proc.stderr.on('data', (d) => { stderr = (stderr + d).slice(-200000); });
     proc.stdout.on('data', (d) => {
@@ -119,8 +120,11 @@ async function render(name, s, len, key, job) {
       '-filter_complex', graph.join(';'), '-map', '[out]', '-vn',
       '-c:a', 'aac', '-b:a', '256k', '-movflags', '+faststart', tmp,
     ], { onTime: (t) => { job.progress = Math.min(0.99, t / Math.max(0.1, len)); } });
-    fs.renameSync(tmp, out);
+    await rename(tmp, out);
     return out;
+  } catch (err) {
+    fs.rmSync(path.join(dir(), `${key}.part.m4a`), { force: true });
+    throw err;
   } finally {
     release();
   }
@@ -180,7 +184,7 @@ export async function ensureAudioFx(name, { spec, from = 0, len = null, reverse 
   if (!s.spec) return null;
   const { key, len: l } = await keyOf(name, s);
   const out = path.join(dir(), `${key}.m4a`);
-  if (fs.existsSync(out)) return out;
+  if (fs.existsSync(out)) { touch(out); return out; }
   return startJob(name, s, l, key).promise;
 }
 
@@ -270,31 +274,9 @@ export async function finePeaks(name, rate = 200) {
   const info = await probe(file);
   if (!info.hasAudio) return { rate, peaks: [] };
   const cache = path.join(DIRS.cache, 'waves', `${info.key}-fine${rate}.json`);
-  if (fs.existsSync(cache)) return JSON.parse(fs.readFileSync(cache, 'utf8'));
-  fs.mkdirSync(path.dirname(cache), { recursive: true });
-  const sr = rate * 40;
-  const peaks = await new Promise((resolve, reject) => {
-    const proc = track(spawn(FFMPEG, ['-v', 'error', '-nostdin', '-i', file, '-vn', '-ac', '1', '-ar', String(sr), '-f', 's16le', '-']));
-    const out = [];
-    let max = 0, count = 0, carry = null;
-    proc.stdout.on('data', (buf) => {
-      if (carry) { buf = Buffer.concat([carry, buf]); carry = null; }
-      const n = buf.length >> 1;
-      for (let i = 0; i < n; i++) {
-        const v = Math.abs(buf.readInt16LE(i * 2));
-        if (v > max) max = v;
-        if (++count === 40) { out.push(Math.round((max / 32768) * 1000) / 1000); max = 0; count = 0; }
-      }
-      if (buf.length & 1) carry = buf.subarray(buf.length - 1);
-    });
-    proc.on('error', reject);
-    proc.on('close', (code) => {
-      if (count) out.push(Math.round((max / 32768) * 1000) / 1000);
-      code === 0 ? resolve(out) : reject(new Error('Waveform failed'));
-    });
+  await once(cache, async (tmp) => {
+    const peaks = (await readPeaks(file, rate)).map((p) => Math.round((p / 32768) * 1000) / 1000);
+    fs.writeFileSync(tmp, JSON.stringify({ rate, peaks }));
   });
-  const res = { rate, peaks };
-  fs.writeFileSync(cache + '.tmp', JSON.stringify(res));
-  fs.renameSync(cache + '.tmp', cache);
-  return res;
+  return JSON.parse(fs.readFileSync(cache, 'utf8'));
 }

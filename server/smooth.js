@@ -16,11 +16,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
 import { DIRS } from './paths.js';
-import { FFMPEG, track } from './bin.js';
+import { FFMPEG, spawnTool } from './bin.js';
 import { probe, mediaPath, inputColor } from './media.js';
 import { stabilizedPath } from './stabilize.js';
+import { copyArgs } from './encoders.js';
+import { rename } from './files.js';
+import { touch } from './cache.js';
 
 const jobs = new Map(); // key -> { state, progress, error, procs }
 const smoothDir = () => path.join(DIRS.cache, 'smooth');
@@ -54,12 +56,14 @@ async function resolve(name, q) {
 /** Path of a finished copy for frames.js, with its offset (source time of copy time 0), or null. */
 export async function smoothedPath(name, q) {
   const r = await resolve(name, q);
-  return fs.existsSync(r.out) ? { file: r.out, offset: r.from } : null;
+  if (!fs.existsSync(r.out)) return null;
+  touch(r.out);
+  return { file: r.out, offset: r.from };
 }
 
 function ffmpeg(args, onTime, procs) {
   return new Promise((resolveP, reject) => {
-    const proc = track(spawn(FFMPEG, ['-hide_banner', '-nostats', '-progress', 'pipe:1', ...args]));
+    const proc = spawnTool(FFMPEG, ['-hide_banner', '-nostats', '-progress', 'pipe:1', ...args]);
     procs?.add(proc);
     let stderr = '';
     proc.stderr.on('data', (d) => { stderr = (stderr + d).slice(-4000); });
@@ -101,6 +105,9 @@ async function render(r, job) {
     ? `minterpolate=fps=${outFps}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1:scd=fdiff`
     : `framerate=fps=${outFps}:interp_start=0:interp_end=255:scene=10`;
   const rate = Math.round(Math.min(80e6, Math.max(8e6, W * H * outFps * 0.12)));
+  // Graphics cards allow only a few encodes at once, and here the interpolation is the slow part.
+  const vcodec = await copyArgs({ w: W, h: H, rate, software: process.platform !== 'darwin' && pieces.length > 2 });
+  const tmp = out.replace(/\.mp4$/, '.part.mp4');
   const colorTags = ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv'];
 
   const hasAudio = (await probe(mediaPath(r.name))).hasAudio;
@@ -116,23 +123,23 @@ async function render(r, job) {
         '-y', '-ss', f6(start), '-t', f6((p.count + 1.5) / fps), '-i', file, '-map', '0:v:0', '-an',
         '-vf', `setpts=PTS-STARTPTS,${color},${interp}`,
         '-frames:v', String(p.count * mult),
-        '-c:v', 'h264_videotoolbox', '-profile:v', 'high', '-b:v', String(rate), '-allow_sw', '1', '-g', String(Math.round(outFps)),
+        ...vcodec, '-g', String(Math.round(outFps)),
         ...colorTags, '-r', String(outFps), seg,
       ], (t) => { done[i] = Math.min(p.count, t * fps); report(); }, job.procs);
     }));
     if (job.canceled) throw new Error('canceled');
     const listFile = path.join(parts, 'list.txt');
-    fs.writeFileSync(listFile, pieces.map((p) => `file '${p.file.replace(/'/g, "'\\''")}'`).join('\n') + '\n');
-    const tmp = out.replace(/\.mp4$/, '.part.mp4');
+    fs.writeFileSync(listFile, pieces.map((p) => `file '${path.basename(p.file)}'`).join('\n') + '\n');
     await ffmpeg([
       '-y', '-f', 'concat', '-safe', '0', '-i', listFile,
       ...(hasAudio ? ['-ss', f6(from), '-t', f6(to - from), '-i', mediaPath(r.name)] : []),
       '-map', '0:v:0', ...(hasAudio ? ['-map', '1:a:0?', '-c:a', 'aac', '-b:a', '256k'] : []),
       '-c:v', 'copy', ...colorTags, '-movflags', '+faststart', tmp,
     ], null, job.procs);
-    fs.renameSync(tmp, out);
+    await rename(tmp, out);
   } finally {
-    fs.rmSync(parts, { recursive: true, force: true });
+    fs.rmSync(parts, { recursive: true, force: true, maxRetries: 5 });
+    fs.rmSync(tmp, { force: true });
   }
 }
 
@@ -151,6 +158,8 @@ export async function startSmooth(name, q) {
   const status = await smoothStatus(name, q);
   if (status.state === 'done' || status.state === 'running') return status;
   const r = await resolve(name, q);
+  const running = jobs.get(r.id); // another request may have started it meanwhile
+  if (running?.state === 'running') return publicJob(running);
   r.name = name;
   const job = { state: 'running', progress: 0, error: null, procs: new Set(), canceled: false };
   jobs.set(r.id, job);

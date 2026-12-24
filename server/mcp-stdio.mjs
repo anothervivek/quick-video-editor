@@ -10,11 +10,15 @@
 // runtime:
 //   ELECTRON_RUN_AS_NODE=1 "/Applications/Quick Video Editor.app/Contents/MacOS/Quick Video Editor" \
 //     "/Applications/Quick Video Editor.app/Contents/Resources/app.asar.unpacked/server/mcp-stdio.mjs"
+// On Windows the same with "%LOCALAPPDATA%\\Programs\\quick-video-editor\\Quick Video Editor.exe"
+// and its resources\\app.asar.unpacked folder.
 // From source: node server/mcp-stdio.mjs
 //
 // Env: QVE_MCP_DISCOVERY (discovery file), QVE_MCP_LAUNCH (shell command that
-// starts the editor, instead of `open`), QVE_MCP_WAIT (seconds to wait for it, default 90).
+// starts the editor, instead of opening the installed app), QVE_MCP_WAIT (seconds to wait for it, default 90).
 
+import fs from 'node:fs';
+import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { readDiscovery, pidAlive, discoveryFile } from './mcp/discovery.mjs';
 
@@ -58,7 +62,16 @@ function launchApp() {
   launchedAt = Date.now();
   if (process.env.QVE_MCP_LAUNCH) {
     log('starting the editor:', process.env.QVE_MCP_LAUNCH);
-    spawn(process.env.QVE_MCP_LAUNCH, { shell: true, detached: true, stdio: 'ignore', env: launchEnv }).unref();
+    spawn(process.env.QVE_MCP_LAUNCH, { shell: true, detached: true, stdio: 'ignore', windowsHide: true, env: launchEnv }).unref();
+    return;
+  }
+  if (process.platform === 'win32') {
+    // Running with the app's own runtime: start that very program, else the one the installer put in its usual place.
+    const own = /^(electron|node)\.exe$/i.test(path.basename(process.execPath)) ? null : process.execPath;
+    const exe = own ?? path.join(process.env.LOCALAPPDATA || '', 'Programs', 'quick-video-editor', 'Quick Video Editor.exe');
+    if (!fs.existsSync(exe)) { log('Quick Video Editor is not running; open it first.'); return; }
+    log('starting the editor:', exe);
+    spawn(exe, [], { detached: true, stdio: 'ignore', env: launchEnv }).unref();
     return;
   }
   if (process.platform !== 'darwin') { log('Quick Video Editor is not running; open it first.'); return; }

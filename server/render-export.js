@@ -19,6 +19,7 @@ import { FFMPEG, track } from './bin.js';
 import { addJob, findJob, publicJob } from './jobs.js';
 import { buildAudio } from './audio.js';
 import { videoCodecArgs } from './export.js';
+import { pickEncoder, encoderLabel } from './encoders.js';
 
 const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
 const f4 = (v) => num(v).toFixed(4);
@@ -42,32 +43,6 @@ const BT709 = ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc'
 const TO_YUV = 'scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int';
 // Tag the frames too: ProRes (prores_ks) only writes color tags it finds on the frames.
 const TAG_709 = 'setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv';
-
-// ---------- Hardware encoder check ----------
-
-const hwChecks = new Map(); // `${encoder} ${w}x${h}` -> Promise<boolean>
-
-/** Whether VideoToolbox can encode this size (2 test frames to null). Cached. */
-export function hardwareWorks(encoder, w, h) {
-  const key = `${encoder} ${w}x${h}`;
-  if (!hwChecks.has(key)) {
-    hwChecks.set(key, new Promise((resolve) => {
-      const proc = spawn(FFMPEG, [
-        '-hide_banner', '-v', 'error', '-f', 'lavfi', '-i', `testsrc=s=${w}x${h}:r=30`, '-frames:v', '2',
-        '-pix_fmt', 'yuv420p', '-c:v', encoder, '-b:v', '4M', '-allow_sw', '1', '-f', 'null', '-',
-      ], { stdio: 'ignore' });
-      proc.on('error', () => resolve(false));
-      proc.on('close', (code) => resolve(code === 0));
-    }));
-  }
-  return hwChecks.get(key);
-}
-
-/** Check the common size once at startup so the first export doesn't wait for it. */
-export function warmEncoders() {
-  for (const enc of ['h264_videotoolbox', 'hevc_videotoolbox']) hardwareWorks(enc, 1920, 1080)
-    .then((ok) => { if (!ok) console.warn(`${enc} is not available; exports will use the software encoder`); });
-}
 
 // ---------- Jobs ----------
 
@@ -117,14 +92,13 @@ export async function startRenderExport(body) {
   const audio = withAudio
     ? await buildAudio(body?.audio, { duration, firstInput: spec.video ? 1 : 0, fill: !spec.video })
     : { inputs: [], filters: [], label: null };
-  const software = spec.video && (format === 'h264' || format === 'hevc')
-    && !(await hardwareWorks(format === 'hevc' ? 'hevc_videotoolbox' : 'h264_videotoolbox', W - (W % 2), H - (H % 2)));
+  const encoder = format === 'h264' || format === 'hevc' ? await pickEncoder(format, W, H) : null;
 
   const job = addJob({
     id: crypto.randomUUID(), kind: 'render', format, status: 'running', phase: spec.video ? 'frames' : 'encoding',
     progress: 0, outPath, fileName: path.basename(outPath), error: null, startedAt: Date.now(),
     frame: spec.video ? { w: W, h: H, fps, bytes: frameBytes } : null,
-    expectedFrames, framesWritten: 0, encoder: spec.video ? (software ? 'software' : format === 'h264' || format === 'hevc' ? 'videotoolbox' : format) : null,
+    expectedFrames, framesWritten: 0, encoder: format === 'h264' || format === 'hevc' ? encoderLabel(encoder) : spec.video ? format : null,
     proc: null, _stdin: null, _chain: Promise.resolve(), _bytes: 0, _timer: null, _tmp: null,
   });
 
@@ -202,7 +176,7 @@ export async function startRenderExport(body) {
       args: [...videoIn, ...audio.inputs.flat(),
         '-filter_complex', [`[0:v]${even},${TO_YUV},format=${pixFmt},${TAG_709}[vout]`, ...audio.filters].join(';'),
         '-map', '[vout]', ...audioMap(aCodec),
-        ...videoCodecArgs(format, output.quality, W - (W % 2), H - (H % 2), fps, software, output.bitrate),
+        ...videoCodecArgs(format, output.quality, W - (W % 2), H - (H % 2), fps, encoder, output.bitrate),
         '-t', f4(duration), ...BT709,
         ...(format === 'prores' ? [] : ['-movflags', '+faststart']), outPath],
     }];

@@ -1,10 +1,14 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import express from 'express';
 import { fileURLToPath } from 'node:url';
 import { ROOT, DATA, DIRS, SESSION_FILE, LOOKS_FILE, ensureDirs, safeJoin, uniquePath } from './paths.js';
+import { cleanLeftovers, plainError, receiveFile, rename, writeAtomic } from './files.js';
+import { openPath, openUrl, reveal } from './native.js';
+import { keepCacheSmall, touchServed } from './cache.js';
+import { warmEncoders } from './encoders.js';
+import { guard } from './security.js';
 import { listLuts, watchLuts, LUT_EXT } from './luts.js';
 import { listMedia, projectsUsing, thumbnail, filmstrip, ensurePreview, trashMedia, waveform, registerProxies, MEDIA_EXT, STRIP_FRAMES } from './media.js';
 import { startExport } from './export.js';
@@ -13,14 +17,14 @@ import { startStabilize, stabilizeStatus } from './stabilize.js';
 import { startReverse, reverseStatus } from './reverse.js';
 import { startAudioFx, audioFxStatus, measureAudio, speechRanges, finePeaks } from './audiofx.js';
 import { streamFrames } from './frames.js';
-import { startRenderExport, postFrames, finishRender, warmEncoders } from './render-export.js';
+import { startRenderExport, postFrames, finishRender } from './render-export.js';
 import { listVoices, makeSpeech, previewSpeech } from './tts.js';
-import { registerProjects } from './projects.js';
+import { PROJECTS_DIR, registerProjects } from './projects.js';
 import { registerSettings } from './settings.js';
 import { FFMPEG } from './bin.js';
 import { startCaptions, captionsStatus, cancelCaptions } from './captions.js';
 import { silences, scenes, pcm } from './smart.js';
-import { modelStatus, ensureSegmenter, mediapipeWasmDir } from './models.js';
+import { MODELS_DIR, modelStatus, ensureSegmenter, mediapipeWasmDir } from './models.js';
 import { SFX_DIR, listSfx, useSfx } from './sfx.js';
 import { extractAudio, saveRecording } from './extract.js';
 import { registerVision } from './vision.js';
@@ -29,6 +33,9 @@ import { registerVersions } from './versions.js';
 import { syncMedia } from './sync.js';
 import { registerReview } from './review.js';
 import { registerMcp } from './mcp/index.js';
+
+// A forgotten promise somewhere must not end the app with an unsaved edit.
+process.on('unhandledRejection', (err) => console.error('Unhandled:', err));
 
 /**
  * Start the editor's local server. `dev` serves the UI through Vite with hot
@@ -39,25 +46,19 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1',
   ensureDirs();
 
   const app = express();
+  app.disable('x-powered-by');
   const server = http.createServer(app);
+  server.requestTimeout = 0; // importing a huge file from a slow disk may take longer than Node's 5 minutes
+  app.use(guard);
 
   // Wrap async handlers so thrown errors become JSON responses.
-  const h = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch((err) => {
-    console.error(err.message);
-    res.status(err.status || 500).json({ error: err.message });
-  });
-
-  /** Stream the raw request body into `dest` (written atomically). */
-  function receiveFile(req, dest) {
-    return new Promise((resolve, reject) => {
-      const tmp = dest + '.uploading';
-      const out = fs.createWriteStream(tmp);
-      req.pipe(out);
-      out.on('finish', () => { fs.renameSync(tmp, dest); resolve(dest); });
-      out.on('error', reject);
-      req.on('error', reject);
-    });
-  }
+  const failed = (err, res) => {
+    const status = err.code === 'ENOSPC' ? 507 : err.status || 500;
+    if (status >= 500) console.error(err.message);
+    if (res.headersSent) res.destroy();
+    else res.status(status).json({ error: plainError(err) });
+  };
+  const h = (fn) => async (req, res) => { try { await fn(req, res); } catch (err) { failed(err, res); } };
 
   // ---------- LUTs ----------
   app.get('/api/luts', h((req, res) => res.json(listLuts())));
@@ -75,8 +76,7 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1',
     const name = path.basename(String(req.query.name || ''));
     const ext = path.extname(name).toLowerCase();
     if (!LUT_EXT.has(ext)) return res.status(400).json({ error: 'LUTs must be .png, .cube or .jpg' });
-    const dest = uniquePath(DIRS.luts, path.basename(name, ext), ext);
-    await receiveFile(req, dest);
+    const dest = await receiveFile(req, DIRS.luts, () => uniquePath(DIRS.luts, path.parse(name).name, ext));
     res.json({ id: path.basename(dest) });
   }));
 
@@ -89,8 +89,7 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1',
     const name = path.basename(String(req.query.name || ''));
     const ext = path.extname(name).toLowerCase();
     if (!MEDIA_EXT.has(ext)) return res.status(400).json({ error: `Unsupported file type ${ext}` });
-    const dest = uniquePath(DIRS.media, path.basename(name, ext), ext);
-    await receiveFile(req, dest);
+    const dest = await receiveFile(req, DIRS.media, () => uniquePath(DIRS.media, path.parse(name).name, ext));
     res.json({ name: path.basename(dest) });
   }));
 
@@ -105,10 +104,10 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1',
   }));
 
   app.use('/media', express.static(DIRS.media));
-  app.use('/cache/proxy', express.static(path.join(DIRS.cache, 'proxy')));
-  app.use('/cache/stab', express.static(path.join(DIRS.cache, 'stab')));
-  app.use('/cache/rev', express.static(path.join(DIRS.cache, 'rev')));
-  app.use('/cache/afx', express.static(path.join(DIRS.cache, 'afx')));
+  for (const sub of ['proxy', 'stab', 'rev', 'afx']) {
+    const dir = path.join(DIRS.cache, sub);
+    app.use(`/cache/${sub}`, touchServed(dir), express.static(dir));
+  }
 
   // Raw RGBA source frames for the exporter's renderer (frames.js).
   app.get('/api/frames', h(streamFrames));
@@ -159,13 +158,18 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1',
   app.post('/api/media/:name/stabilize', h(async (req, res) => res.json(await startStabilize(req.params.name, String(req.query.level)))));
 
   // ---------- Session (the open edit, autosaved) ----------
-  app.get('/api/session', (req, res) => {
-    try { res.type('json').send(fs.readFileSync(SESSION_FILE, 'utf8')); }
-    catch { res.json(null); }
-  });
-  app.put('/api/session', express.json({ limit: '64mb' }), h((req, res) => {
-    fs.writeFileSync(SESSION_FILE + '.tmp', JSON.stringify(req.body));
-    fs.renameSync(SESSION_FILE + '.tmp', SESSION_FILE);
+  app.get('/api/session', h(async (req, res) => {
+    let text;
+    try { text = fs.readFileSync(SESSION_FILE, 'utf8'); } catch { return res.json(null); }
+    try { JSON.parse(text); } catch {
+      // Damaged (a disk problem): keep it for a rescue and start with an empty edit.
+      await rename(SESSION_FILE, `${SESSION_FILE}.damaged-${Date.now()}`).catch(() => {});
+      return res.json(null);
+    }
+    res.type('json').send(text);
+  }));
+  app.put('/api/session', express.json({ limit: '64mb' }), h(async (req, res) => {
+    await writeAtomic(SESSION_FILE, JSON.stringify(req.body));
     res.json({ ok: true });
   }));
 
@@ -193,8 +197,8 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1',
       .sort((a, b) => b.mtime - a.mtime);
     res.json(items);
   }));
-  app.put('/api/presets/:name', express.json({ limit: '2mb' }), h((req, res) => {
-    fs.writeFileSync(presetFile(req.params.name), JSON.stringify(req.body, null, 2));
+  app.put('/api/presets/:name', express.json({ limit: '2mb' }), h(async (req, res) => {
+    await writeAtomic(presetFile(req.params.name), JSON.stringify(req.body, null, 2));
     res.json({ ok: true });
   }));
   app.delete('/api/presets/:name', h((req, res) => {
@@ -206,10 +210,9 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1',
   app.get('/api/looks', h((req, res) => {
     try { const list = JSON.parse(fs.readFileSync(LOOKS_FILE, 'utf8')); res.json(Array.isArray(list) ? list : []); } catch { res.json([]); }
   }));
-  app.put('/api/looks', express.json({ limit: '1mb' }), h((req, res) => {
+  app.put('/api/looks', express.json({ limit: '1mb' }), h(async (req, res) => {
     if (!Array.isArray(req.body) || req.body.length > 500) return res.status(400).json({ error: 'Expected a list of at most 500 looks' });
-    fs.writeFileSync(LOOKS_FILE + '.tmp', JSON.stringify(req.body));
-    fs.renameSync(LOOKS_FILE + '.tmp', LOOKS_FILE);
+    await writeAtomic(LOOKS_FILE, JSON.stringify(req.body));
     res.json({ ok: true });
   }));
 
@@ -222,24 +225,23 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1',
   app.post('/api/export/:id/cancel', (req, res) => res.json(cancelJob(req.params.id)));
 
   // Frame-input export: the browser renders, ffmpeg encodes (render-export.js).
-  warmEncoders();
   app.post('/api/render-export', express.json({ limit: '64mb' }), h(async (req, res) => res.json(await startRenderExport(req.body))));
   app.post('/api/render-export/:id/frames', h(async (req, res) => res.json(await postFrames(req.params.id, req))));
   app.post('/api/render-export/:id/finish', h(async (req, res) => res.json(await finishRender(req.params.id))));
 
   app.post('/api/export-lut', h(async (req, res) => {
     const ext = String(req.query.ext) === 'png' ? '.png' : '.cube';
-    const dest = uniquePath(DIRS.exports, String(req.query.name || 'My Grade'), ext);
-    await receiveFile(req, dest);
+    const dest = await receiveFile(req, DIRS.exports, () => uniquePath(DIRS.exports, String(req.query.name || 'My Grade'), ext));
     res.json({ fileName: path.basename(dest) });
   }));
 
-  // ---------- Finder helpers ----------
+  // ---------- Finder / Explorer helpers ----------
   app.post('/api/reveal', express.json(), h((req, res) => {
-    const { folder, file } = req.body;
+    const { folder, file } = req.body ?? {};
     if (!['luts', 'media', 'exports', 'presets'].includes(folder)) return res.status(400).json({ error: 'Unknown folder' });
-    const target = file ? safeJoin(DIRS[folder], path.basename(file)) : DIRS[folder];
-    spawn('open', file ? ['-R', target] : [target]);
+    const target = file ? safeJoin(DIRS[folder], path.basename(String(file))) : DIRS[folder];
+    if (!fs.existsSync(target)) return res.status(404).json({ error: 'The file is gone' });
+    if (file) reveal(target); else openPath(target);
     res.json({ ok: true });
   }));
 
@@ -250,9 +252,11 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1',
     onNeedWindow: onNeedWindow ?? (() => {
       if (process.env.NO_OPEN || Date.now() - lastOpen < 60_000) return;
       lastOpen = Date.now();
-      spawn('open', [`http://localhost:${server.address().port}`]);
+      openUrl(`http://localhost:${server.address().port}`);
     }),
   });
+
+  app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 
   // ---------- Frontend ----------
   if (dev) {
@@ -269,13 +273,23 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1',
     app.get('*', (req, res) => res.sendFile(path.join(dist, 'index.html')));
   }
 
+  // Errors outside our handlers (a body that isn't JSON or is too big, a missing file).
+  app.use((err, req, res, next) => failed(err, res)); // eslint-disable-line no-unused-vars
+
   await new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(port, host, resolve);
   });
-  const url = `http://localhost:${server.address().port}`;
+  // On Windows "localhost" tries IPv6 first, which costs a moment for every connection.
+  const url = `http://${process.platform === 'win32' ? '127.0.0.1' : 'localhost'}:${server.address().port}`;
   mcp.started(server.address().port);
   server.on('close', () => mcp.close());
+  // Housekeeping, once the editor is up and has loaded.
+  setTimeout(() => {
+    cleanLeftovers([DATA, ...Object.values(DIRS), PROJECTS_DIR, MODELS_DIR]);
+    warmEncoders();
+  }, 4000).unref();
+  keepCacheSmall();
   console.log(`\n  Quick Video Editor running at ${url}\n  Files: ${DATA}\n  ffmpeg: ${FFMPEG}\n`);
   return { url, server };
 }
@@ -283,5 +297,5 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1',
 // `npm start`: run from source with hot reload and open the browser.
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const { url } = await startServer({ port: Number(process.env.PORT) || 5317, dev: !process.env.QVE_STATIC });
-  if (!process.env.NO_OPEN) spawn('open', [url]);
+  if (!process.env.NO_OPEN) openUrl(url);
 }

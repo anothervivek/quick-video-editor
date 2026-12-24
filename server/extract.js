@@ -3,7 +3,9 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { DIRS, uniquePath } from './paths.js';
+import { receiveFile, rename } from './files.js';
 import { mediaPath, probe, run } from './media.js';
 import { FFMPEG } from './bin.js';
 import { mediaItem } from './sfx.js';
@@ -18,7 +20,7 @@ export async function extractAudio(name) {
   const tmp = dest + '.part.m4a';
   try {
     await run(FFMPEG, ['-y', '-v', 'error', '-i', src, '-map', '0:a:0', '-vn', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', tmp]);
-    fs.renameSync(tmp, dest);
+    await rename(tmp, dest);
   } finally {
     fs.rmSync(tmp, { force: true });
   }
@@ -28,19 +30,13 @@ export async function extractAudio(name) {
 /** Save a voiceover recording (request body: any audio ffmpeg reads) as an .m4a in media/. */
 export async function saveRecording(req, baseName) {
   const clean = path.basename(String(baseName || 'Voiceover')).replace(/\.[^.]+$/, '') || 'Voiceover';
-  const raw = path.join(DIRS.cache, `rec-${Date.now()}.bin`);
-  await new Promise((resolve, reject) => {
-    const out = fs.createWriteStream(raw);
-    req.pipe(out);
-    out.on('finish', resolve);
-    out.on('error', reject);
-    req.on('error', reject);
-  });
+  const raw = path.join(DIRS.cache, `rec-${crypto.randomUUID()}.bin`);
+  await receiveFile(req, DIRS.cache, raw);
   const dest = uniquePath(DIRS.media, clean, '.m4a');
   const tmp = dest + '.part.m4a';
   try {
     await run(FFMPEG, ['-y', '-v', 'error', '-i', raw, '-vn', '-ac', '1', '-ar', '48000', '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', tmp]);
-    fs.renameSync(tmp, dest);
+    await rename(tmp, dest);
   } finally {
     fs.rmSync(tmp, { force: true });
     fs.rmSync(raw, { force: true });

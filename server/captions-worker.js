@@ -36,7 +36,7 @@ function decode(ffmpeg, file, t0, t1) {
     args.push('-i', file);
     if (t1 > t0) args.push('-t', (t1 - t0).toFixed(3));
     args.push('-vn', '-ac', '1', '-ar', String(RATE), '-f', 'f32le', '-');
-    const proc = spawn(ffmpeg, args);
+    const proc = spawn(ffmpeg, args, { windowsHide: true });
     const chunks = [];
     let err = '';
     proc.stdout.on('data', (d) => chunks.push(d));
