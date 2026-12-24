@@ -4,7 +4,7 @@ import { updateClip } from '../lib/actions';
 import { DEFAULT_PARAMS, GradeParams, isDefault } from '../lib/grade';
 import { CurvesSection, HslSection, WheelsSection } from './color/GradeControls';
 import { PanelScopes } from './color/ScopesPanel';
-import { ASPECT_PRESETS, Canvas, Clip, aspectOf, canvasFor } from '../lib/project';
+import { ASPECT_PRESETS, Canvas, Clip, aspectOf, canvasFor, isFilter } from '../lib/project';
 import { Slider, Section, Segmented, Switch } from './Controls';
 import { later } from './later';
 import { tabKeys } from './focus';
@@ -40,7 +40,7 @@ export function Inspector() {
   const trClip = useEditor((s) => (s.selectedTransition ? s.project.clips.find((c) => c.id === s.selectedTransition) : undefined));
   const count = useEditor((s) => s.selection.length);
   const lookChanged = useEditor((s) => !isDefault(s.params));
-  const first = trClip ? 'Transition' : clip ? KIND_LABEL[clip.kind] : count > 1 ? `${count} clips` : 'Project';
+  const first = trClip ? 'Transition' : clip ? (isFilter(clip) ? 'Filter' : KIND_LABEL[clip.kind]) : count > 1 ? `${count} clips` : 'Project';
   return (
     <aside className="panel right">
       <nav className="tabs" role="tablist" onKeyDown={tabKeys}>

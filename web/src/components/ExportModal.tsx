@@ -139,7 +139,7 @@ export function ExportModal() {
 
   const copyChapters = async () => {
     try { await navigator.clipboard.writeText(chapterText); setCopied(true); setTimeout(() => setCopied(false), 1600); }
-    catch { toast('Could not copy to the clipboard'); }
+    catch { toast('Couldn\'t copy. Select the text and copy it by hand.'); }
   };
 
   const saveLut = async () => {

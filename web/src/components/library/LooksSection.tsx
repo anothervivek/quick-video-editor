@@ -92,13 +92,13 @@ export function LooksSection() {
     if (!Object.keys(p).length) throw new Error('There is no look here to save yet');
     const l = await saveMyLook(text || 'My look', p);
     setPanel(null);
-    toast(`Saved "${l.name}" to My looks`);
+    toast(`Saved “${l.name}” to My looks`);
   });
   const paste = () => run(async () => {
     if (/QVE-LOOK1:/.test(text) && (text.match(/QVE-LOOK1:/g) ?? []).length === 1) {
       const look = parseLookCode(text);
       tapFilter({ look: { id: 'code', ...look } });
-      toast(`Added ${look.name} to the timeline`);
+      toast(`Added “${look.name}” to the timeline`);
     } else {
       const n = await installPack(text);
       setGroup('Mine');

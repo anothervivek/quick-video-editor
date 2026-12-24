@@ -110,8 +110,7 @@
 .more-menu > .btn { border: 0; padding: 0 6px; color: var(--muted); }
 .more-menu .menu { width: 250px; }
 .more-menu .file-item.on { color: var(--accent); }
-.transport.tight { padding: 0 10px; grid-template-columns: auto 1fr auto; }
-.transport.tight .transport-center { justify-content: center; }
+.transport.tight { padding: 0 10px; column-gap: 4px; }
 .transport.tight .ratio-auto, .transport.tight .view-menu > .btn > svg:first-child { display: none; }
 .transport.tight .transport-center { gap: 4px; }
 .transport.tight .tl-sep { margin: 0 3px; }

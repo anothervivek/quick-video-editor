@@ -149,7 +149,7 @@
 .scope-switch button.on span { color: var(--muted); }
 .scope-switch button.on { background: var(--panel-3); color: var(--accent); box-shadow: 0 1px 2px #0006; }
 .clip-luts { max-height: 330px; overflow-y: auto; overflow-x: hidden; padding: 2px 2px 4px; }
-.clip-luts .chips.scroll { margin: 0; padding: 0; }
+.clip-luts .chips.scroll { margin: 8px 0 0; padding: 0; }
 .clip-luts > * + * { margin-top: 8px; }
 .adj-actions .btn { gap: 6px; }
 

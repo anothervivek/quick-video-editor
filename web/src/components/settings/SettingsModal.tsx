@@ -254,7 +254,7 @@ function About() {
         </div>
       </div>
       <div className="about-links">
-        <p>Made with ❤️ by <a href={SITE_URL} target="_blank" rel="noreferrer">@anothervivek</a></p>
+        <p>Made with ❤️ by <a href={SITE_URL} target="_blank" rel="noreferrer">@anothervivek</a></p>
         <p>Feedback and anything else: <a href={feedbackHref(version)} target="_blank" rel="noreferrer">{FEEDBACK_EMAIL}</a></p>
         <p><a href={SITE_URL} target="_blank" rel="noreferrer">anothervivek.com</a></p>
       </div>

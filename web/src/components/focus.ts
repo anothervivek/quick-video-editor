@@ -36,6 +36,9 @@ export function tabKeys(e: ReactKeyboardEvent<HTMLElement>) {
 
 // ---------------------------------------------------------------- dialogs
 
+let cameFrom: EventTarget | null = null; // where the focus was before its last move
+document.addEventListener('focusin', (e) => { cameFrom = e.relatedTarget; }, true);
+
 const open: object[] = []; // the last one is on top and owns the keys
 
 /**
@@ -49,10 +52,10 @@ export function useDialog(ref: RefObject<HTMLElement>, onClose?: () => void) {
   useLayoutEffect(() => {
     const box = ref.current!;
     const me = {};
-    const before = document.activeElement as HTMLElement | null;
+    // An autoFocus field has the focus by now.
+    const before = (box.contains(document.activeElement) ? cameFrom : document.activeElement) as HTMLElement | null;
     open.push(me);
-    if (!box.contains(before)) box.focus({ preventScroll: true }); // an autoFocus field may have it already
-    const back = box.contains(before) ? null : before;
+    if (!box.contains(document.activeElement)) box.focus({ preventScroll: true });
     const key = (e: KeyboardEvent) => {
       if (open[open.length - 1] !== me) return;
       if (e.key === 'Escape') {
@@ -74,7 +77,7 @@ export function useDialog(ref: RefObject<HTMLElement>, onClose?: () => void) {
       window.removeEventListener('keydown', key, true);
       open.splice(open.indexOf(me), 1);
       // Closing by clicking something else keeps that focus.
-      if (back?.isConnected && (document.activeElement === document.body || !document.activeElement?.isConnected || box.contains(document.activeElement))) back.focus({ preventScroll: true });
+      if (before?.isConnected && (document.activeElement === document.body || !document.activeElement?.isConnected || box.contains(document.activeElement))) before.focus({ preventScroll: true });
     };
   }, []);
 }

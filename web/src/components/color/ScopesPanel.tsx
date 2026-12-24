@@ -34,15 +34,17 @@ function ScopeView({ kind }: { kind: ScopeKind }) {
   return (
     <div className={'scope-view kind-' + kind} title={info.hint}>
       <canvas ref={ref} />
-      <span className="scope-name">{info.label}{kind === 'waveform' ? (waveMode === 'rgb' ? ' · RGB' : ' · Luma') : ''}</span>
+      {kind === 'waveform' ? (
+        <button className="scope-name" onClick={() => setScopePrefs({ waveMode: waveMode === 'luma' ? 'rgb' : 'luma' })} title="Click to switch between brightness only (luma) and red, green and blue">Waveform · {waveMode === 'rgb' ? 'RGB' : 'Luma'}</button>
+      ) : kind === 'vectorscope' ? (
+        <button className="scope-name" onClick={() => setScopePrefs({ vecZoom: vecZoom === 1 ? 2 : 1 })} title="Click to magnify, for footage with little color">Vectorscope · {vecZoom}×</button>
+      ) : <span className="scope-name">{info.label}</span>}
     </div>
   );
 }
 
 export function ScopesPanel({ where }: { where: 'viewer' | 'panel' }) {
   const kinds = useScopePrefs((s) => s.kinds);
-  const waveMode = useScopePrefs((s) => s.waveMode);
-  const vecZoom = useScopePrefs((s) => s.vecZoom);
   return (
     <div className={'scopes-panel at-' + where}>
       <div className="scopes-head">
@@ -52,12 +54,6 @@ export function ScopesPanel({ where }: { where: 'viewer' | 'panel' }) {
           ))}
         </div>
         <span className="grow" />
-        {kinds.includes('waveform') && (
-          <button className="scope-mini" onClick={() => setScopePrefs({ waveMode: waveMode === 'luma' ? 'rgb' : 'luma' })} title="Waveform: brightness only, or red, green and blue overlaid">{waveMode === 'luma' ? 'Luma' : 'RGB'}</button>
-        )}
-        {kinds.includes('vectorscope') && (
-          <button className="scope-mini" onClick={() => setScopePrefs({ vecZoom: vecZoom === 1 ? 2 : 1 })} title="Magnify the vectorscope for low-saturation footage">{vecZoom}×</button>
-        )}
         <button className="scope-icon" onClick={() => setScopePrefs({ dock: where === 'viewer' ? 'panel' : 'viewer', open: true })} title={where === 'viewer' ? 'Move the scopes into the Color panel' : 'Move the scopes beside the player'}>
           {where === 'viewer' ? <PanelRightClose size={13} /> : <PanelRight size={13} />}
         </button>
