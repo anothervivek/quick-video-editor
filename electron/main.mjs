@@ -3,9 +3,10 @@
 // ~/Documents/Quick Video Editor (Windows: Videos\Quick Video Editor) so
 // they're easy to find.
 
-import { app, BrowserWindow, Menu, desktopCapturer, dialog, nativeImage, shell, session, systemPreferences } from 'electron';
+import { app, BrowserWindow, Menu, desktopCapturer, dialog, nativeImage, screen, shell, session, systemPreferences } from 'electron';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { leastSize, windowSize } from './fit.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -250,12 +251,15 @@ function altMenu(w) {
   w.on('blur', () => { alone = false; }); // Alt+Tab
 }
 
+/** Another screen, or another scaling of this one, may have less room than the smallest size allows. */
+function refit() {
+  if (win) { const { minWidth, minHeight } = leastSize(screen.getDisplayMatching(win.getBounds()).workArea); win.setMinimumSize(minWidth, minHeight); }
+}
+
 function createWindow() {
+  const { fills, ...size } = windowSize(screen.getPrimaryDisplay().workArea);
   win = new BrowserWindow({
-    width: 1480,
-    height: 920,
-    minWidth: 1100,
-    minHeight: 680,
+    ...size,
     title: 'Quick Video Editor',
     backgroundColor: '#141416',
     ...titleBar(),
@@ -263,7 +267,9 @@ function createWindow() {
     show: false,
     webPreferences: { contextIsolation: true, sandbox: true, spellcheck: false },
   });
-  win.once('ready-to-show', () => win.show());
+  // Maximizing also shows it. On a small Windows screen that beats a window just as big with resize borders around it.
+  win.once('ready-to-show', () => (isWin && fills ? win.maximize() : win.show()));
+  win.on('moved', refit);
   win.on('closed', () => { win = null; });
   if (isWin) altMenu(win);
 
@@ -401,6 +407,7 @@ app.whenReady().then(async () => {
   setAboutPanel();
   buildMenu();
   createWindow();
+  screen.on('display-metrics-changed', refit);
   app.on('activate', () => { if (!win) createWindow(); });
 });
 

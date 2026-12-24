@@ -18,6 +18,7 @@ const { writeAtomic, receiveFile, plainError } = await import('../../server/file
 const { trimCache } = await import('../../server/cache.js');
 const { exifOrientation, unfinished } = await import('../../server/media.js');
 const { sapiRate, parseSapiVoices } = await import('../../server/tts.js');
+const { windowSize } = await import('../../electron/fit.mjs');
 const { hardwareArgs } = await import('../../server/encoders.js');
 ensureDirs();
 
@@ -119,6 +120,15 @@ test('every hardware encoder gets its own options', () => {
   assert.deepEqual(hardwareArgs('h264_videotoolbox', 5e6), ['-c:v', 'h264_videotoolbox', '-profile:v', 'high', '-b:v', '5000000', '-allow_sw', '1']);
   assert.ok(hardwareArgs('hevc_nvenc', 5e6, { peak: true }).join(' ').includes('-tag:v hvc1 -b:v 5000000 -maxrate 7500000 -bufsize 10000000 -preset p5'));
   assert.ok(hardwareArgs('h264_mf', 5e6).includes('-hw_encoding'));
+});
+
+test('the window fits small and scaled screens', () => {
+  const size = (width, height) => { const { fills, ...s } = windowSize({ x: 0, y: 0, width, height }); return [s.width, s.height, s.minWidth, s.minHeight, fills]; };
+  assert.deepEqual(size(1920, 1032), [1480, 920, 1100, 680, false]);
+  assert.deepEqual(size(1536, 816), [1480, 816, 1100, 680, true], '1920x1080 at 125%');
+  assert.deepEqual(size(1366, 720), [1366, 720, 1100, 680, true]);
+  assert.deepEqual(size(1280, 672), [1280, 672, 1100, 672, true], '1920x1080 at 150%');
+  assert.deepEqual(size(1024, 720), [1024, 720, 1024, 680, true]);
 });
 
 test('shortcuts in Windows words', async () => {
