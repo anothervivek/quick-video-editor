@@ -11,6 +11,7 @@ import { sourceTimeAt } from '../../lib/anim';
 import { fmtTime } from '../Controls';
 import { shortcutLabel } from '../../lib/keymap';
 import './editing.css';
+import { keys } from '../../lib/platform';
 
 // ---------------------------------------------------------------- history panel
 
@@ -116,7 +117,7 @@ function PaletteBox() {
           ))}
         </div>
         <footer className="ed-palette-foot dim small">
-          <span><kbd>↑</kbd><kbd>↓</kbd> choose</span><span><kbd>↩</kbd> run</span><span>{results.length} of {list.length}</span>
+          <span><kbd>↑</kbd><kbd>↓</kbd> choose</span><span><kbd>{keys('↩')}</kbd> run</span><span>{results.length} of {list.length}</span>
         </footer>
       </div>
     </div>,

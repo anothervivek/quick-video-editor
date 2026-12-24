@@ -18,6 +18,7 @@ import { CLIP_COLORS, setClipColor, setClipsEnabled } from '../../lib/track-tool
 import { shortcutLabel } from '../../lib/keymap';
 import './editing.css';
 import './Timeline.css';
+import { keys as keyLabel } from '../../lib/platform';
 
 export interface MenuState { x: number; y: number; t: number; clip: string | null }
 
@@ -99,7 +100,7 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
       <Item icon={<RotateCw size={14} />} label="Rotate 90°" onClick={run(() => rotate90())} disabled={!visual.length} />
       <Item icon={<Crop size={14} />} label="Crop…" onClick={run(() => openCrop(visual[0]?.id))} disabled={visual.length !== 1 || visual[0].kind === 'text'} />
       <hr />
-      <Item icon={<Trash2 size={14} />} label="Delete" keys="⌫" onClick={run(() => removeClips())} danger />
+      <Item icon={<Trash2 size={14} />} label="Delete" keys={keyLabel('⌫')} onClick={run(() => removeClips())} danger />
       <Item icon={<BetweenHorizontalStart size={14} />} label="Delete and close the gap" keys={shortcutLabel('rippleDelete')} onClick={run(() => removeClips(undefined, true))} danger />
     </Popover>
   );

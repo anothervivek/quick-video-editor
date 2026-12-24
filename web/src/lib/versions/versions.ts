@@ -10,6 +10,7 @@ import { createStore, useStore } from '../store';
 import { closeAllCompounds } from '../compound';
 import { renderFrame } from '../../components/viewer/snapshot';
 import { hasPicture } from '../exporter';
+import { keys } from '../platform';
 
 export type VersionReason = 'auto' | 'manual' | 'before-risky' | 'before-restore' | 'assistant' | 'recovered';
 
@@ -262,7 +263,7 @@ export async function restoreVersion(id: string, key = versions.get().key): Prom
   pushHistory();
   editor.set({ project, params, selection: [], selectedTransition: null, cropping: null });
   lastSaved.set(projectKey(project), editor.get().project);
-  toast(`Restored the version from ${when(v.at)}. Undo with ⌘Z.`);
+  toast(`Restored the version from ${when(v.at)}. Undo with ${keys('⌘Z')}.`);
 }
 
 /** Save a version as a new project file ("<name> (version Dec 23, 14:05)") and return its name. */

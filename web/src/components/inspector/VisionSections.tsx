@@ -13,6 +13,7 @@ import { cutoutKey, picking, retryCutout, setCutout, startPicking, stopPicking, 
 import { useStore } from '../../lib/store';
 import { startTrackPick } from '../viewer/VisionOverlay';
 import './VisionSections.css';
+import { thisComputer } from '../../lib/platform';
 
 // ---------------------------------------------------------------- auto reframe
 
@@ -141,7 +142,7 @@ export function ObjectCutoutSection({ clip }: { clip: Clip }) {
     <Section id="cutout-object" title="Cut out an object" right={<Switch checked={on} onChange={toggle} label="Cut out an object" />}>
       <div className="row ai-note">
         <MousePointerClick size={18} />
-        <p className="hint">Click any object in the player (a person, a pet, a car, a cup…) to keep only it. Add or remove parts with more clicks. The cutout follows the object as it moves. Runs on this Mac.</p>
+        <p className="hint">Click any object in the player (a person, a pet, a car, a cup…) to keep only it. Add or remove parts with more clicks. The cutout follows the object as it moves. Runs on {thisComputer}.</p>
       </div>
       {on && (
         <>

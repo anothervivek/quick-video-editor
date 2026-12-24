@@ -11,6 +11,7 @@ import { BAND_COLORS, EqCurve, fmtHz } from './EqCurve';
 
 const SHORT = ['Low', 'Low mid', 'Mid', 'High mid', 'Air', 'High'];
 import './audio.css';
+import { thisComputer } from '../../lib/platform';
 
 const isFreq = (p: FxParam) => p.unit === 'Hz' && p.max >= 1000;
 const fmt = (p: FxParam, v: number) => {
@@ -117,7 +118,7 @@ function FxCard({ clip, index, fx, count, onDragStart, onDropAt }: {
           {fx.id === 'eq' ? <EqBody clip={clip} index={index} fx={fx} /> : visible.map((p) => (
             <ParamControl key={p.key} p={p} value={params[p.key]} onChange={(v) => set(p.key, v)} />
           ))}
-          {fx.id === 'isolate' && <p className="hint inline">Runs a small neural network on this Mac (downloaded once, about 300 KB).</p>}
+          {fx.id === 'isolate' && <p className="hint inline">Runs a small neural network on {thisComputer} (downloaded once, about 300 KB).</p>}
         </div>
       )}
     </div>

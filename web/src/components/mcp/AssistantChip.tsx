@@ -7,6 +7,7 @@ import { Check, Sparkles, X } from 'lucide-react';
 import { useActivity } from '../../lib/mcp/activity';
 import { openSettings } from '../../lib/appState';
 import './AssistantChip.css';
+import { keys } from '../../lib/platform';
 
 const LINGER_MS = 3500;
 
@@ -30,7 +31,7 @@ export function AssistantChip() {
     <button
       className={'assistant-chip' + (working ? ' busy' : '')}
       onClick={() => openSettings('assistants')}
-      title="An AI assistant is editing through MCP. Every change can be undone with ⌘Z."
+      title={keys('An AI assistant is editing through MCP. Every change can be undone with ⌘Z.')}
     >
       <span className="ac-icon">{working ? <Sparkles size={13} /> : last.ok === false ? <X size={13} /> : <Check size={13} />}</span>
       <b>{working ? `${last.client} is editing…` : last.client}</b>

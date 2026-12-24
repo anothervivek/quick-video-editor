@@ -10,6 +10,7 @@ import { PanelHead } from './library/PanelHead';
 import { later } from './later';
 import { tabKeys } from './focus';
 import './LeftPanel.css';
+import { fileManager, trashLabel } from '../lib/platform';
 
 const AudioPanel = later(() => import('./library/AudioPanel').then((m) => m.AudioPanel));
 const TextPanel = later(() => import('./library/TextPanel').then((m) => m.TextPanel));
@@ -95,7 +96,7 @@ function MediaPanel() {
   return (
     <>
       <PanelHead title="Media">
-        <button className="icon-btn" onClick={() => api.reveal('media')} title="Show media folder in Finder"><Folder /></button>
+        <button className="icon-btn" onClick={() => api.reveal('media')} title={`Show media folder in ${fileManager}`}><Folder /></button>
         <button className="btn primary sm" onClick={() => input.current?.click()}><Plus width={13} height={13} /> Import</button>
         <input ref={input} type="file" multiple accept="video/*,image/*,audio/*,.mov,.mkv" hidden onChange={(e) => { importFiles([...(e.target.files ?? [])], 'media'); e.target.value = ''; }} />
       </PanelHead>
@@ -168,7 +169,7 @@ function MediaPanel() {
                 <span className="badge">{m.error ? 'Can\'t read' : m.kind === 'image' ? 'Photo' : fmtTime(m.duration)}</span>
                 {m.hdr && <span className="badge tl">HDR</span>}
                 {inEdit && <span className="badge tl used">In edit</span>}
-                <button className="media-delete" title={others ? 'Move to Trash' : 'Remove from this project'} aria-label={`${others ? 'Move to Trash' : 'Remove'}: ${m.name}`} onClick={(e) => { e.stopPropagation(); removeMedia(m, inEdit); }} onDoubleClick={(e) => e.stopPropagation()}><Trash width={13} height={13} /></button>
+                <button className="media-delete" title={others ? `Move to ${trashLabel}` : 'Remove from this project'} aria-label={`${others ? `Move to ${trashLabel}` : 'Remove'}: ${m.name}`} onClick={(e) => { e.stopPropagation(); removeMedia(m, inEdit); }} onDoubleClick={(e) => e.stopPropagation()}><Trash width={13} height={13} /></button>
                 {!m.error && (
                   <button className="media-add" title={others ? 'Use in this project' : 'Add to the timeline'} aria-label={`Add ${m.name}`} onClick={(e) => { e.stopPropagation(); use(m); }} onDoubleClick={(e) => e.stopPropagation()}><Plus width={15} height={15} /></button>
                 )}

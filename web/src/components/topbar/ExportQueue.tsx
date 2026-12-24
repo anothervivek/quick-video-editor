@@ -3,6 +3,7 @@ import { CircleAlert, CircleCheck, Clock, ExternalLink, FolderSearch, ListVideo,
 import { QueueItem, cancelExport, clearFinished, openExport, removeItem, revealExport, useQueue } from '../../lib/exportQueue';
 import { useMenu } from '../focus';
 import './ExportQueue.css';
+import { revealLabel } from '../../lib/platform';
 
 /** A small ring showing 0..1. */
 export function Ring({ p, size = 16 }: { p: number; size?: number }) {
@@ -78,7 +79,7 @@ function Item({ it }: { it: QueueItem }) {
           {active && <button className="icon-btn sm" onClick={() => cancelExport(it.id)} title={it.status === 'queued' ? 'Remove from the queue' : 'Cancel this export'}><X size={13} /></button>}
           {it.status === 'done' && it.fileName && (
             <>
-              <button className="icon-btn sm" onClick={() => revealExport(it.fileName!)} title="Show in Finder"><FolderSearch size={13} /></button>
+              <button className="icon-btn sm" onClick={() => revealExport(it.fileName!)} title={revealLabel}><FolderSearch size={13} /></button>
               <button className="icon-btn sm" onClick={() => openExport(it.fileName!)} title="Open"><ExternalLink size={13} /></button>
             </>
           )}

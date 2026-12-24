@@ -7,6 +7,7 @@ import { Folder, Plus, Trash } from '../Icons';
 import { PanelHead } from './PanelHead';
 import { LooksSection } from './LooksSection';
 import { LutPicker } from './LutPicker';
+import { fileManager, keys } from '../../lib/platform';
 
 export function FiltersPanel() {
   const luts = useEditor((s) => s.luts);
@@ -17,12 +18,12 @@ export function FiltersPanel() {
   return (
     <>
       <PanelHead title="Filters">
-        <button className="icon-btn" onClick={() => api.reveal('luts')} title="Show LUT folder in Finder"><Folder /></button>
+        <button className="icon-btn" onClick={() => api.reveal('luts')} title={`Show LUT folder in ${fileManager}`}><Folder /></button>
         <button className="btn sm" onClick={() => input.current?.click()} title="Add .cube, .png or .jpg LUTs"><Plus width={13} height={13} /> Add LUT</button>
         <input ref={input} type="file" multiple accept=".cube,.png,.jpg,.jpeg" hidden onChange={(e) => { importFiles([...(e.target.files ?? [])], 'lut'); e.target.value = ''; }} />
       </PanelHead>
       <div className="panel-body">
-      <p className="hint">Click a filter to add it over the shot at the playhead, or drag it onto the timeline. Click another to swap it, ⇧-click to stack.</p>
+      <p className="hint">Click a filter to add it over the shot at the playhead, or drag it onto the timeline. Click another to swap it, {keys('⇧-click')} to stack.</p>
       <LooksSection />
       <div className="looks-head"><h4>Your LUTs</h4></div>
       {luts.length > 0 && <LutPicker drag value={layer ? layer.adjust.lut.id : whole} onPick={(id, e) => (id ? tapFilter({ lut: id }, e.shiftKey) : clearFilter())} />}

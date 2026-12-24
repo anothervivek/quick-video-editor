@@ -15,6 +15,7 @@ import { BEAT_NOTE, DEFAULT_SILENCE, clearBeatMarkers, cutFillerWords, markBeats
 import { aiApi, ModelStatus } from '../../lib/ai/api';
 import { TIGHTEN_LEVELS, tightenSpeech } from '../../lib/transcript/transcript';
 import './CaptionsPanel.css';
+import { thisComputer } from '../../lib/platform';
 
 const OPTS_KEY = 'qve.captions';
 
@@ -96,7 +97,7 @@ export function CaptionsPanel() {
       <div className="panel-body cap-panel">
         <div className="cap-card">
           <div className="cap-title"><Wand2 size={15} /> <b>Auto captions</b></div>
-          <p className="hint">Turns the speech in your edit into captions, timed to every word. It all runs on this Mac.</p>
+          <p className="hint">Turns the speech in your edit into captions, timed to every word. It all runs on {thisComputer}.</p>
 
           <label className="field">
             <span>Spoken language</span>
@@ -144,7 +145,7 @@ export function CaptionsPanel() {
             </button>
           )}
           {needsModel && !capBusy && (
-            <p className="hint inline">The first time, the speech model (Whisper, about {Math.round(models!.whisper.bytes / 1e6)} MB) is downloaded once. Your videos never leave this Mac.</p>
+            <p className="hint inline">The first time, the speech model (Whisper, about {Math.round(models!.whisper.bytes / 1e6)} MB) is downloaded once. Your videos never leave {thisComputer}.</p>
           )}
         </div>
 

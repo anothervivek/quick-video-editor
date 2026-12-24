@@ -10,6 +10,7 @@ import { openProject } from '../topbar/projectFiles';
 import { Segmented, fmtTime } from '../Controls';
 import { CloseButton, Dialog } from '../Dialog';
 import './Versions.css';
+import { keys } from '../../lib/platform';
 
 const REASON_ICON: Record<VersionReason, React.ReactNode> = {
   auto: <Clock3 size={12} />, manual: <Save size={12} />, 'before-risky': <ShieldAlert size={12} />, 'before-restore': <RotateCcw size={12} />,
@@ -130,7 +131,7 @@ export function VersionsPanel() {
                 <button className="btn" disabled={busy} onClick={() => run(async () => { const name = await restoreAsCopy(v.id, key); setCopied(name); toast(`Saved as the project “${name}”`); })} title="Save this version as a new project file; your current edit stays as it is">
                   <CopyPlus size={13} /> Restore as copy
                 </button>
-                <button className="btn primary" disabled={busy} onClick={() => run(async () => { await restoreVersion(v.id, key); close(); })} data-testid="version-restore" title="Replace the edit with this version (undo with ⌘Z)">
+                <button className="btn primary" disabled={busy} onClick={() => run(async () => { await restoreVersion(v.id, key); close(); })} data-testid="version-restore" title={keys('Replace the edit with this version (undo with ⌘Z)')}>
                   <RotateCcw size={13} /> Restore
                 </button>
               </div>

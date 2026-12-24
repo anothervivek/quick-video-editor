@@ -8,6 +8,7 @@ import { addComment, clearAddressed, commentsOf, deleteComment, setCommentStatus
 import { EditIssue, ISSUE_LABEL, checkEdit, fixIssue } from '../../lib/review/check';
 import { fmtTime } from '../Controls';
 import './Review.css';
+import { thisComputer } from '../../lib/platform';
 
 /** Review: timestamped comments (you or an AI assistant address them) and the edit check. */
 export function ReviewPanel() {
@@ -108,7 +109,7 @@ function EditCheck() {
       <p className="hint inline">Finds black screens and black frames, flash frames, cuts that clip a word, words repeated across a cut, shots used twice and missing media.</p>
       <label className="rv-check">
         <input type="checkbox" checked={deep} onChange={(e) => setDeep(e.target.checked)} />
-        <span>Also listen for clipped and repeated words <span className="dim">(transcribes speech, on this Mac)</span></span>
+        <span>Also listen for clipped and repeated words <span className="dim">(transcribes speech, on {thisComputer})</span></span>
       </label>
       <button className="btn primary full" onClick={run} disabled={!!busy} data-testid="check-edit">
         {busy ? <><span className="mc-spin" /> {busy}</> : <><ClipboardCheck size={14} /> {issues ? 'Check again' : 'Check the edit'}</>}

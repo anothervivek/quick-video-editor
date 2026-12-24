@@ -7,6 +7,7 @@ import { toast } from '../../lib/editor';
 import { flushSettings, updateSettings } from '../../lib/settings';
 import { Switch } from '../Controls';
 import './McpSettings.css';
+import { keys, thisComputer } from '../../lib/platform';
 
 interface Status {
   running: boolean;
@@ -91,7 +92,7 @@ export function McpSettings() {
         <span className="mcp-badge"><Sparkles size={16} /></span>
         <div>
           <h3>AI assistants (MCP)</h3>
-          <p className="dim">Let Claude and other AI assistants edit with you. Ask for “cut the silences, add captions, put a lower third with my name, make it 9:16 and export for TikTok” and watch it happen here. Every change can be undone with ⌘Z.</p>
+          <p className="dim">Let Claude and other AI assistants edit with you. Ask for “cut the silences, add captions, put a lower third with my name, make it 9:16 and export for TikTok” and watch it happen here. Every change can be undone with {keys('⌘Z')}.</p>
         </div>
       </div>
 
@@ -131,7 +132,7 @@ export function McpSettings() {
       <CopyBlock label="Run in a terminal" value={st.claudeCode} hint="Claude Code starts the bridge itself; it opens Quick Video Editor if it isn’t running." />
 
       <h4 className="mcp-sub">Other MCP clients</h4>
-      <CopyBlock label="Streamable HTTP (while the app is open)" value={showToken ? `${st.url}\nAuthorization: Bearer ${st.token}` : `${st.url}\nAuthorization: Bearer ••••••••••••`} hint="Only programs on this Mac can connect, and only with the token. Web pages can’t reach it." />
+      <CopyBlock label="Streamable HTTP (while the app is open)" value={showToken ? `${st.url}\nAuthorization: Bearer ${st.token}` : `${st.url}\nAuthorization: Bearer ••••••••••••`} hint={`Only programs on ${thisComputer} can connect, and only with the token. Web pages can’t reach it.`} />
       <div className="row mcp-token-row">
         <button className="btn ghost sm" onClick={() => setShowToken((v) => !v)}><KeyRound size={12} />{showToken ? 'Hide token' : 'Show token'}</button>
         <button className="btn ghost sm" onClick={regenerate}><RefreshCw size={12} />Regenerate token</button>

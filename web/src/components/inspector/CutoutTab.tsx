@@ -5,6 +5,7 @@ import { updateClip } from '../../lib/actions';
 import { Chroma, Clip, DEFAULT_CHROMA } from '../../lib/project';
 import { Section, Slider, Switch, ColorField } from '../Controls';
 import { ObjectCutoutSection } from './VisionSections';
+import { thisComputer } from '../../lib/platform';
 
 const hex = (r: number, g: number, b: number) => '#' + [r, g, b].map((v) => Math.round(v).toString(16).padStart(2, '0')).join('');
 
@@ -102,7 +103,7 @@ export function CutoutTab({ clip }: { clip: Clip }) {
       <Section id="cutout-removebg" title="Remove background" right={<Switch checked={clip.removeBg} onChange={(removeBg) => updateClip(clip.id, { removeBg })} label="Remove background" />}>
         <div className="row ai-note">
           <UserRound size={18} />
-          <p className="hint">Finds the people in the shot and hides everything behind them. Runs with on-device AI, so your video never leaves this Mac. Works best on people.</p>
+          <p className="hint">Finds the people in the shot and hides everything behind them. Runs with on-device AI, so your video never leaves {thisComputer}. Works best on people.</p>
         </div>
       </Section>
       <ObjectCutoutSection clip={clip} />

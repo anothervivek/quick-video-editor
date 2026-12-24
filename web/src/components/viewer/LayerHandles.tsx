@@ -5,6 +5,7 @@ import { Clip, hitBox } from '../../lib/project';
 import { anyKeyframed, boxAt, layersAt, snapBox, snapTargets, valuesAt, writeProps } from './geometry';
 import { canvasPoint, dragGesture } from './gesture';
 import { MaskHandles } from './MaskHandles';
+import { modHeld } from '../../lib/keymap';
 
 const patchClip = (id: string, fn: (c: Clip) => Clip) =>
   updateProject((q) => ({ ...q, clips: q.clips.map((c) => (c.id === id ? fn(c) : c)) }));
@@ -32,7 +33,7 @@ export function LayerHandles({ scale }: { scale: number }) {
     dragGesture((ev) => {
       const p = canvasPoint(ev, el, scale);
       let dx = p.x - p0.x, dy = p.y - p0.y;
-      if (!ev.metaKey) {
+      if (!modHeld(ev)) {
         const s = snapBox({ ...b0, cx: b0.cx + dx, cy: b0.cy + dy }, targets.xs, targets.ys, thr);
         dx += s.dx;
         dy += s.dy;
@@ -70,7 +71,7 @@ export function LayerHandles({ scale }: { scale: number }) {
       const p = canvasPoint(ev, el, scale);
       if (mode === 'scale') {
         let s = Math.max(1, Math.min(1000, rc.scale * (Math.hypot(p.x - b.cx, p.y - b.cy) / d0)));
-        if (!ev.metaKey && Math.abs(s - 100) < 2) s = 100;
+        if (!modHeld(ev) && Math.abs(s - 100) < 2) s = 100;
         s = Math.round(s * 10) / 10;
         patchClip(clip.id, () => writeProps(clip, t, fps, { scale: s }));
         setHud(`${Math.round(s)}%`);
@@ -78,7 +79,7 @@ export function LayerHandles({ scale }: { scale: number }) {
         let r = rc.rotation + ((Math.atan2(p.y - b.cy, p.x - b.cx) - a0) * 180) / Math.PI;
         r = ((r + 540) % 360) - 180;
         if (ev.shiftKey) r = Math.round(r / 15) * 15;
-        else if (!ev.metaKey) for (const k of [-180, -90, 0, 90, 180]) if (Math.abs(r - k) < 3) r = k;
+        else if (!modHeld(ev)) for (const k of [-180, -90, 0, 90, 180]) if (Math.abs(r - k) < 3) r = k;
         r = Math.round(r * 10) / 10;
         patchClip(clip.id, () => writeProps(clip, t, fps, { rotation: r }));
         setHud(`${Math.round(r)}°`);

@@ -9,6 +9,7 @@ import { addImageSticker, importStickers, STICKER_IMAGE_RE } from '../../lib/lib
 import { dnd } from '../Timeline';
 import { PanelHead } from './PanelHead';
 import './Library.css';
+import { trashLabel } from '../../lib/platform';
 
 const RECENT_KEY = 'qve.stickers.recent';
 const readRecent = (): string[] => { try { return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); } catch { return []; } };
@@ -121,8 +122,8 @@ function ImageSticker({ item }: { item: MediaItem }) {
       <span
         role="button"
         className="stk-del"
-        title="Move to Trash"
-        onClick={(e) => { e.stopPropagation(); if (confirm(`Move "${item.name}" to the Trash?`)) removeMedia(item); }}
+        title={`Move to ${trashLabel}`}
+        onClick={(e) => { e.stopPropagation(); if (confirm(`Move "${item.name}" to the ${trashLabel}?`)) removeMedia(item); }}
       ><X size={11} /></span>
     </button>
   );

@@ -12,6 +12,7 @@ import { PanelHead } from './PanelHead';
 import { PreviewCard } from './PreviewCard';
 import { SampleToggle } from './SampleToggle';
 import './Library.css';
+import { keys } from '../../lib/platform';
 
 /** Effects library: live previews. Tap or drag one onto the timeline as a layer; with a layer selected, a tap swaps its effect. */
 export function EffectsPanel() {
@@ -38,7 +39,7 @@ export function EffectsPanel() {
         <SampleToggle />
       </PanelHead>
       <div className="panel-body">
-        <p className="hint">Click an effect to add it at the playhead, or drag it onto the timeline. Click another to swap it, ⇧-click to add one more.</p>
+        <p className="hint">Click an effect to add it at the playhead, or drag it onto the timeline. Click another to swap it, {keys('⇧-click')} to add one more.</p>
         {layer?.effect && def?.styles && (
           <div className="fx-applied">
             <span className="dim small">{def.name} style</span>
@@ -61,7 +62,7 @@ export function EffectsPanel() {
                 <PreviewCard
                   key={e.id}
                   name={e.name}
-                  title={layer ? `Swap the layer's effect for ${e.name} (⇧-click to add another layer)` : `Add ${e.name} at the playhead`}
+                  title={layer ? `Swap the layer's effect for ${e.name} (${keys('⇧-click')} to add another layer)` : `Add ${e.name} at the playhead`}
                   on={layer?.effect?.id === e.id}
                   still={(out) => drawEffect(e.id, e.thumbT ?? 0.9, out)}
                   frame={(t, out) => drawEffect(e.id, t + 0.3, out)}

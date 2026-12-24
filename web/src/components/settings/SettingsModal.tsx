@@ -15,6 +15,7 @@ import { tabKeys } from '../focus';
 import { SITE_URL, FEEDBACK_EMAIL, feedbackHref, useAppVersion } from '../about/MadeBy';
 import { McpSettings } from './McpSettings';
 import './SettingsModal.css';
+import { keys } from '../../lib/platform';
 
 const TABS: { value: SettingsTab; label: string; icon: React.ReactNode }[] = [
   { value: 'general', label: 'General', icon: <Settings2 size={14} /> },
@@ -73,7 +74,7 @@ function General() {
       <Row label="New project frame rate">
         <Segmented value={fps} onChange={(v) => updateSettings({ defaultFps: v })} options={[24, 25, 30, 50, 60].map((f) => ({ value: f, label: String(f) }))} />
       </Row>
-      <Row label="Autosave" hint="Your open edit is always kept between launches. This also saves the project file you saved with ⌘S.">
+      <Row label="Autosave" hint={keys('Your open edit is always kept between launches. This also saves the project file you saved with ⌘S.')}>
         <Segmented value={autosave} onChange={(v) => updateSettings({ autosaveMinutes: v })} options={[{ value: 0, label: 'Off' }, { value: 1, label: 'Every minute' }, { value: 5, label: '5 min' }, { value: 10, label: '10 min' }]} />
       </Row>
       <Row label="Accent color">

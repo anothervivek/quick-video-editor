@@ -6,6 +6,7 @@ import { toast, useEditor } from '../../lib/editor';
 import { LineMatch, buildRoughCut, getBrief, matchScript, scriptLines, setBrief } from '../../lib/review/script';
 import { fmtTime } from '../Controls';
 import './Review.css';
+import { thisComputer } from '../../lib/platform';
 
 /**
  * Script: keep the brief or script with the edit (assistants can read it), and
@@ -67,7 +68,7 @@ export function ScriptPanel() {
 
         <section className="rv-card">
           <div className="rv-title"><Clapperboard size={15} /> <b>Rough cut from the script</b></div>
-          <p className="hint inline">Finds each line in your footage by what was said (transcribed on this Mac) and lays the takes out in script order.</p>
+          <p className="hint inline">Finds each line in your footage by what was said (transcribed on {thisComputer}) and lays the takes out in script order.</p>
           <div className="field"><span>Several takes</span>
             <span className="rv-seg">
               <button className={prefer === 'best' ? 'on' : ''} onClick={() => setPrefer('best')}>Closest to the script</button>

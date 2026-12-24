@@ -10,6 +10,7 @@ import {
   ProjectEntry, deleteProject, duplicateProject, listProjects, newProject, openProject, projectThumbUrl, renameProject, useFiles,
 } from '../topbar/projectFiles';
 import './HomeScreen.css';
+import { keys, trashLabel } from '../../lib/platform';
 
 const ASPECTS: { value: string; label: string; hint: string; w: number; h: number }[] = [
   { value: '16:9', label: 'Landscape', hint: '16:9 · 1920×1080', w: 16, h: 9 },
@@ -50,7 +51,7 @@ export function HomeScreen({ onImport }: { onImport: () => void }) {
           {version && <span className="dim small">v{version}</span>}
         </div>
         <div className="row">
-          <button className="btn ghost" onClick={() => openSettings()} title="Settings (⌘,)"><Settings size={14} /> Settings</button>
+          <button className="btn ghost" onClick={() => openSettings()} title={keys('Settings (⌘,)')}><Settings size={14} /> Settings</button>
           {hasEdit && (
             <button className="btn primary" onClick={close}>
               Continue {project.name || savedName ? `“${project.name || savedName}”` : 'editing'} <ArrowRight size={14} />
@@ -89,7 +90,7 @@ export function HomeScreen({ onImport }: { onImport: () => void }) {
             <div className="home-empty">
               <Plus size={18} />
               <p>No saved projects yet.</p>
-              <p className="hint">Start one on the left. Save it with ⌘S to see it here next time; your open edit is also kept automatically.</p>
+              <p className="hint">Start one on the left. Save it with {keys('⌘S')} to see it here next time; your open edit is also kept automatically.</p>
             </div>
           )}
           {!!items?.length && (
@@ -147,10 +148,10 @@ function ProjectCard({ p, current, onOpen, onChanged }: { p: ProjectEntry; curre
         <div className="menu home-menu">
           {confirmDel ? (
             <>
-              <div className="menu-hint">Move “{p.name}” to the Trash? You can put it back from the Trash in Finder.</div>
+              <div className="menu-hint">Move “{p.name}” to the {trashLabel}? You can put it back from there.</div>
               <div className="row end" style={{ padding: 4 }}>
                 <button className="btn ghost sm" onClick={() => setConfirmDel(false)}>Keep</button>
-                <button className="btn sm danger" onClick={async () => { setMenu(false); try { await deleteProject(p.name); toast(`Moved “${p.name}” to the Trash`); } catch (e) { toast((e as Error).message); } onChanged(); }}>Move to Trash</button>
+                <button className="btn sm danger" onClick={async () => { setMenu(false); try { await deleteProject(p.name); toast(`Moved “${p.name}” to the ${trashLabel}`); } catch (e) { toast((e as Error).message); } onChanged(); }}>Move to {trashLabel}</button>
               </div>
             </>
           ) : (
@@ -159,7 +160,7 @@ function ProjectCard({ p, current, onOpen, onChanged }: { p: ProjectEntry; curre
               <button className="file-item" onClick={() => { setMenu(false); setRenaming(true); }}><Pencil size={14} /><span>Rename</span><i /></button>
               <button className="file-item" onClick={async () => { setMenu(false); try { const n = await duplicateProject(p.name); toast(`Made “${n}”`); onChanged(); } catch (e) { toast((e as Error).message); } }}><Copy size={14} /><span>Duplicate</span><i /></button>
               <div className="menu-sep" />
-              <button className="file-item danger-item" onClick={() => setConfirmDel(true)}><Trash2 size={14} /><span>Move to Trash</span><i /></button>
+              <button className="file-item danger-item" onClick={() => setConfirmDel(true)}><Trash2 size={14} /><span>Move to {trashLabel}</span><i /></button>
             </>
           )}
         </div>

@@ -7,6 +7,7 @@ import { soloActive } from '../../lib/audio/mix';
 import { toggleMixer } from '../../lib/audio/actions';
 import { Meter } from './Meter';
 import './audio.css';
+import { keys } from '../../lib/platform';
 
 export const FADER_MIN = -60; // dB; the bottom of the fader is silence
 
@@ -68,7 +69,7 @@ export function Fader({ value, onChange, height, label }: { value: number; onCha
           if (e.key === 'ArrowUp') { e.preventDefault(); onChange(Math.min(12, Math.round((value + 0.5) * 10) / 10)); }
           if (e.key === 'ArrowDown') { e.preventDefault(); onChange(Math.max(FADER_MIN, Math.round((value - 0.5) * 10) / 10)); }
         }}
-        title="Drag to set the level · double-click for 0 dB · ⌥ for fine steps"
+        title={keys('Drag to set the level · double-click for 0 dB · ⌥ for fine steps')}
       >
         <i className="ax-fader-zero" style={{ bottom: `${75}%` }} />
         <i className="ax-fader-fill" style={{ height: `${pos * 100}%` }} />

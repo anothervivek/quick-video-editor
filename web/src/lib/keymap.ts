@@ -7,6 +7,7 @@
 // only for letters, digits and named keys: "?" already means Shift+/.
 
 import { settings, updateSettings } from './settings';
+import { isMac } from './platform';
 
 export type ActionGroup = 'Playback' | 'Editing' | 'Timeline' | 'View' | 'File';
 
@@ -51,7 +52,7 @@ export const ACTIONS: ActionDef[] = [
   { id: 'selectAll', label: 'Select all clips', group: 'Editing', keys: ['Mod+A'] },
   { id: 'deselect', label: 'Deselect', group: 'Editing', keys: ['Escape'] },
   { id: 'undo', label: 'Undo', group: 'Editing', keys: ['Mod+Z'] },
-  { id: 'redo', label: 'Redo', group: 'Editing', keys: ['Mod+Shift+Z'] },
+  { id: 'redo', label: 'Redo', group: 'Editing', keys: isMac ? ['Mod+Shift+Z'] : ['Mod+Y', 'Mod+Shift+Z'] },
   { id: 'crop', label: 'Crop on the canvas', group: 'Editing', keys: ['Mod+Shift+C'] },
   { id: 'group', label: 'Group clips', group: 'Editing', keys: ['Mod+G'] },
   { id: 'ungroup', label: 'Ungroup', group: 'Editing', keys: ['Mod+Shift+G'] },
@@ -133,7 +134,7 @@ const KEY_LABELS: Record<string, string> = {
   Space: 'Space', Enter: '↩', Tab: '⇥', PageUp: 'PgUp', PageDown: 'PgDn', '-': '−',
 };
 
-export const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
+export { isMac };
 /** What the modifier keys are called here: "Hold ⌘ while dragging", "Hold Ctrl while dragging". */
 export const MOD_KEY = isMac ? '⌘' : 'Ctrl', ALT_KEY = isMac ? '⌥' : 'Alt', SHIFT_KEY = isMac ? '⇧' : 'Shift';
 /** Is ⌘ (Ctrl on Windows) held? On a Mac, Ctrl-click is a right-click. */

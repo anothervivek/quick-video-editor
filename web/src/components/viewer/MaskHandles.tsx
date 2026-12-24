@@ -2,6 +2,8 @@ import { editor, updateProject, useEditor } from '../../lib/editor';
 import type { Clip, Mask } from '../../lib/project';
 import { Pt, boxAt, fromLocal, rotate, toLocal, valuesAt, writeProps } from './geometry';
 import { canvasPoint, dragGesture } from './gesture';
+import { keys } from '../../lib/platform';
+import { modHeld } from '../../lib/keymap';
 
 type Mode = 'move' | 'w' | 'h' | 'wh' | 'rot' | 'feather';
 
@@ -52,7 +54,7 @@ export function MaskHandles({ clip, scale }: { clip: Clip; scale: number }) {
         vals['mask.cx'] = q.x;
         vals['mask.cy'] = q.y;
         // Snap the mask's center to the layer's center lines.
-        if (!ev.metaKey) {
+        if (!modHeld(ev)) {
           if (Math.abs(q.x - 0.5) * B.w < 6 / scale) vals['mask.cx'] = 0.5;
           if (Math.abs(q.y - 0.5) * B.h < 6 / scale) vals['mask.cy'] = 0.5;
         }
@@ -90,7 +92,7 @@ export function MaskHandles({ clip, scale }: { clip: Clip; scale: number }) {
       style={{ left: C.x * scale - W / 2, top: C.y * scale - H / 2, width: W, height: H, transform: `rotate(${angle}deg)` }}
     >
       <MaskOutline shape={shape} w={W} h={H} round={m.round} feather={featherPx * scale} />
-      <span className="mh-center" onPointerDown={(e) => start(e, 'move')} title="Drag to move the mask (⌘ turns off snapping)" />
+      <span className="mh-center" onPointerDown={(e) => start(e, 'move')} title={keys('Drag to move the mask (⌘ turns off snapping)')} />
       {sized && <span className="mh-dot e" onPointerDown={(e) => start(e, 'w')} title="Width" />}
       {(sized || band) && <span className="mh-dot s" onPointerDown={(e) => start(e, 'h')} title={band ? 'Band height' : 'Height'} />}
       {sized && <span className="mh-dot se" onPointerDown={(e) => start(e, 'wh')} title="Size (Shift keeps proportions)" />}

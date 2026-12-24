@@ -18,6 +18,7 @@ import { Segmented, Switch, fmtTime } from './Controls';
 import { CloseButton, Dialog } from './Dialog';
 import { BITRATE_LABEL, Bitrate, ExportPreset, FORMAT_LABEL, PRESETS, presetFps, presetSize, shapeMismatch } from './export/presets';
 import './export/ExportModal.css';
+import { keys, revealLabel } from '../lib/platform';
 
 type Kind = 'video' | 'audio' | 'nle' | 'lut';
 type LutFormat = 'cube33' | 'cube65' | 'strip16' | 'strip32' | 'grid64';
@@ -134,7 +135,7 @@ export function ExportModal() {
     if (!presetAspect) return;
     const short = Math.min(project.canvas.w, project.canvas.h);
     setProject((p) => ({ ...p, canvas: { ...p.canvas, ...canvasFor(presetAspect, short), auto: false } }), 'canvas');
-    toast(`Canvas is now ${presetAspect}. Undo with ⌘Z.`);
+    toast(`Canvas is now ${presetAspect}. Undo with ${keys('⌘Z')}.`);
   };
 
   const copyChapters = async () => {
@@ -345,7 +346,7 @@ export function ExportModal() {
           {savedLut ? (
             <div className="row space">
               <span>Saved <b>{savedLut}</b> to exports/</span>
-              <button className="btn ghost" onClick={() => api.reveal('exports', savedLut)}>Show in Finder</button>
+              <button className="btn ghost" onClick={() => api.reveal('exports', savedLut)}>{revealLabel}</button>
             </div>
           ) : (
             <button className="btn primary full lg" onClick={saveLut} disabled={busy}>Save LUT</button>
@@ -392,7 +393,7 @@ function SendToApp({ name }: { name: string }) {
       <p className="hint">For {f.apps}. The timeline opens there with your cuts, tracks, timing and clip volume, linked to the original media files.</p>
       {done && (
         <div className="xp-nle-done" data-testid="nle-done">
-          <div className="row space"><b>Saved {done.file}</b><button className="btn ghost sm" onClick={() => api.reveal('exports', done.file).catch(() => {})}>Show in Finder</button></div>
+          <div className="row space"><b>Saved {done.file}</b><button className="btn ghost sm" onClick={() => api.reveal('exports', done.file).catch(() => {})}>{revealLabel}</button></div>
           <span className="dim small">{done.report.clips} clips on {done.report.tracks} track{done.report.tracks === 1 ? '' : 's'}{done.report.skipped.length ? ` · not included: ${done.report.skipped.join(', ')}` : ''}</span>
           <ul>{done.report.notes.map((n) => <li key={n} className="dim small">{n}</li>)}</ul>
           <span className="dim small">In {format === 'fcpxml' ? 'Final Cut Pro: File › Import › XML. In DaVinci Resolve: File › Import › Timeline.' : 'Premiere Pro: File › Import. In DaVinci Resolve: File › Import › Timeline.'}</span>

@@ -12,6 +12,7 @@ import {
 } from './project';
 import { applyLinkage, canCut, copiesOf, mainTrack, playhead, splitClipsAt } from './timeline-actions';
 import { isLocked } from './track-tools';
+import { trashLabel } from './platform';
 
 export const IMAGE_DURATION = 5;
 export const TEXT_DURATION = 3;
@@ -140,14 +141,14 @@ export async function removeMedia(item: MediaItem, used = editor.get().project.c
   const others = users.filter((n) => !mine || n !== editor.get().project.name);
   const keep = others.length > 0;
   if (keep && !mine) return toast(`"${others[0]}" uses this file, so it stays`);
-  if (!confirm(`${mine ? `Remove "${item.name}" from this project?` : `Move "${item.name}" to the Trash?`}${used ? ' Its clips will be removed from the timeline.' : ''}${keep ? ' The file stays: another project uses it.' : mine ? ' The file goes to the Trash.' : ''}`)) return;
+  if (!confirm(`${mine ? `Remove "${item.name}" from this project?` : `Move "${item.name}" to the ${trashLabel}?`}${used ? ' Its clips will be removed from the timeline.' : ''}${keep ? ' The file stays: another project uses it.' : mine ? ` The file goes to the ${trashLabel}.` : ''}`)) return;
   if (used) setProject((p) => ({ ...p, clips: p.clips.filter((c) => c.media !== item.name) }));
   dropFromProject(item.name);
   if (keep) return;
   engine.forgetMedia(item.name);
   try {
     await api.trashMedia(item.name);
-    toast(`Moved ${item.name} to Trash`);
+    toast(`Moved ${item.name} to ${trashLabel}`);
   } catch (err) {
     toast((err as Error).message);
   }

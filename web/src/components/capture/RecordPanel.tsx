@@ -1,3 +1,4 @@
+import { isMac } from '../../lib/platform';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppWindow, Camera, Circle, Lock, Mic, Monitor, RefreshCw, Settings2 } from 'lucide-react';
 import { useEditor } from '../../lib/editor';
@@ -158,11 +159,11 @@ export function RecordPanel() {
             </div>
           )}
 
-          {screenBlocked && <PermissionHelp pane="screen" what="Screen recording" detail="macOS needs your OK before any app can record the screen. Turn on Quick Video Editor in Privacy & Security › Screen & System Audio Recording, then quit and reopen the app." />}
-          {camBlocked && <PermissionHelp pane="camera" what="Camera" detail="Turn on Quick Video Editor in Privacy & Security › Camera, then try again." />}
-          {micBlocked && <PermissionHelp pane="microphone" what="Microphone" detail="Turn on Quick Video Editor in Privacy & Security › Microphone, then try again." />}
+          {screenBlocked && <PermissionHelp pane="screen" what="Screen recording" detail={isMac ? 'macOS needs your OK before any app can record the screen. Turn on Quick Video Editor in Privacy & Security › Screen & System Audio Recording, then quit and reopen the app.' : 'Allow screen recording for apps in your computer\'s privacy settings, then try again.'} />}
+          {camBlocked && <PermissionHelp pane="camera" what="Camera" detail={isMac ? 'Turn on Quick Video Editor in Privacy & Security › Camera, then try again.' : 'Turn on camera access for desktop apps in Privacy & security › Camera, then try again.'} />}
+          {micBlocked && <PermissionHelp pane="microphone" what="Microphone" detail={isMac ? 'Turn on Quick Video Editor in Privacy & Security › Microphone, then try again.' : 'Turn on microphone access for desktop apps in Privacy & security › Microphone, then try again.'} />}
           {problem?.kind === 'failed' && <p className="rec-error">{problem.message}</p>}
-          {cfg.screen && perm?.screen === 'not-determined' && !screenBlocked && <p className="hint inline">macOS asks for permission the first time you record the screen.</p>}
+          {cfg.screen && isMac && perm?.screen === 'not-determined' && !screenBlocked && <p className="hint inline">macOS asks for permission the first time you record the screen.</p>}
         </div>
 
         <div className="rec-right">
@@ -265,7 +266,7 @@ function PermissionHelp({ pane, what, detail }: { pane: PrivacyPane; what: strin
         <p>{detail}</p>
         <div className="row">
           {DESKTOP ? (
-            <button className="btn sm" onClick={() => openPrivacySettings(pane).then(() => setOpened(true)).catch(() => {})}><Settings2 size={12} /> Open System Settings</button>
+            <button className="btn sm" onClick={() => openPrivacySettings(pane).then(() => setOpened(true)).catch(() => {})}><Settings2 size={12} /> {isMac ? 'Open System Settings' : 'Open Settings'}</button>
           ) : <span className="dim small">Allow it in your browser's site settings.</span>}
           {opened && <span className="dim small">After switching it on, quit and reopen the app.</span>}
         </div>

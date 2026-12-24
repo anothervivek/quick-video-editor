@@ -17,6 +17,7 @@ import { openRelink } from '../../lib/versions';
 import { OfflineChip } from '../versions/OfflineChip';
 import { openVersions } from '../versions/open';
 import './TopBar.css';
+import { keys } from '../../lib/platform';
 
 type Dialog = null | { kind: 'save' } | { kind: 'open' } | { kind: 'new' };
 
@@ -86,7 +87,7 @@ export function TopBar() {
       {dialog?.kind === 'new' && (
         <ConfirmDialog
           title="Start a new project?"
-          body={savedName && !dirty ? 'Your current project is saved, so you can open it again later.' : 'The current edit has not been saved to a project file. You can still undo this with ⌘Z.'}
+          body={savedName && !dirty ? 'Your current project is saved, so you can open it again later.' : 'The current edit has not been saved to a project file. You can still undo this with ' + keys('⌘Z') + '.'}
           action="New project"
           onConfirm={() => { newProject(); setDialog(null); }}
           onClose={() => setDialog(null)}
@@ -122,7 +123,7 @@ function ProjectTitle({ name, dirty }: { name: string; dirty: boolean }) {
           e.stopPropagation();
         }}
       />
-      {dirty && <i className="dirty-dot" title="Changed since the last save (⌘S)" />}
+      {dirty && <i className="dirty-dot" title={keys('Changed since the last save (⌘S)')} />}
     </span>
   );
 }
@@ -140,16 +141,16 @@ function FileMenu({ onNew, onOpen, onSave, onSaveAs }: { onNew: () => void; onOp
         <div className="menu down">
           {item(<House size={14} />, 'Home', '', openHome)}
           {item(<FilePlus2 size={14} />, 'New project', '', onNew)}
-          {item(<FolderOpen size={14} />, 'Open…', '⌘O', onOpen)}
+          {item(<FolderOpen size={14} />, 'Open…', keys('⌘O'), onOpen)}
           <div className="menu-sep" />
-          {item(<Save size={14} />, 'Save project', '⌘S', onSave)}
-          {item(<SaveAll size={14} />, 'Save as…', '⇧⌘S', onSaveAs)}
-          {item(<History size={14} />, 'Version history…', '⇧⌘Y', openVersions)}
+          {item(<Save size={14} />, 'Save project', keys('⌘S'), onSave)}
+          {item(<SaveAll size={14} />, 'Save as…', keys('⇧⌘S'), onSaveAs)}
+          {item(<History size={14} />, 'Version history…', keys('⇧⌘Y'), openVersions)}
           {item(<Link2 size={14} />, 'Relink media…', '', openRelink)}
           <div className="menu-sep" />
-          {item(<Circle size={14} />, 'Record screen / camera…', '⇧⌘R', openRecorder)}
+          {item(<Circle size={14} />, 'Record screen / camera…', keys('⇧⌘R'), openRecorder)}
           <div className="menu-sep" />
-          {item(<Settings size={14} />, 'Settings…', '⌘,', () => openSettings())}
+          {item(<Settings size={14} />, 'Settings…', keys('⌘,'), () => openSettings())}
           <div className="menu-hint">Your edit is also saved automatically while you work.</div>
         </div>
       )}
@@ -187,7 +188,7 @@ function SaveDialog({ initial, onClose }: { initial: string; onClose: () => void
         <input className="text-input" autoFocus value={name} onChange={(e) => setName(e.target.value)} onFocus={(e) => e.target.select()} />
       </label>
       {taken && <p className="hint inline">A project with this name exists and will be replaced.</p>}
-      <p className="hint inline">Saved in the Projects folder next to your media. Open it again from the project menu (⌘O).</p>
+      <p className="hint inline">Saved in the Projects folder next to your media. Open it again from the project menu ({keys('⌘O')}).</p>
       <div className="row end">
         <button className="btn ghost" onClick={onClose}>Cancel</button>
         <button className="btn primary" onClick={go} disabled={busy || !name.trim()}>{taken ? 'Replace' : 'Save'}</button>
@@ -208,7 +209,7 @@ function OpenDialog({ onClose, unsaved }: { onClose: () => void; unsaved: boolea
   return (
     <Modal title="Open project" onClose={onClose}>
       {items === null && <p className="dim">Loading…</p>}
-      {items?.length === 0 && <p className="dim">No saved projects yet. Use Save project (⌘S) to keep an edit you want to come back to.</p>}
+      {items?.length === 0 && <p className="dim">No saved projects yet. Use Save project ({keys('⌘S')}) to keep an edit you want to come back to.</p>}
       {!!items?.length && (
         <div className="project-list">
           {items.map((p) => (
@@ -232,7 +233,7 @@ function OpenDialog({ onClose, unsaved }: { onClose: () => void; unsaved: boolea
           ))}
         </div>
       )}
-      {unsaved && !!items?.length && <p className="hint inline">Opening replaces the current edit. You can undo it with ⌘Z.</p>}
+      {unsaved && !!items?.length && <p className="hint inline">Opening replaces the current edit. You can undo it with {keys('⌘Z')}.</p>}
     </Modal>
   );
 }

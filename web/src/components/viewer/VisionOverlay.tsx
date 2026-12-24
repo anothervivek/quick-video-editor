@@ -18,6 +18,7 @@ import { addPoint, picking, pointAt, refreshPickMask, setCutout, stopPicking } f
 import { cancelTracking, trackMotion, trackState, useTrackState } from '../../lib/ai/tracking';
 import { canvasPoint } from './gesture';
 import './VisionOverlay.css';
+import { keys } from '../../lib/platform';
 
 // ---------------------------------------------------------------- track mode state
 
@@ -174,7 +175,7 @@ function CutoutPick({ clipId, scale }: { clipId: string; scale: number }) {
         })}
       </div>
       <div className="crop-bar vision-bar" onPointerDown={(e) => e.stopPropagation()}>
-        <span className="vision-hint">{busy ? <><Loader2 size={13} className="spin" /> Finding the object…</> : !cut?.points.length ? 'Click the object to keep' : removing ? 'Click parts to take away' : 'Click to add more · ⌥-click to remove'}</span>
+        <span className="vision-hint">{busy ? <><Loader2 size={13} className="spin" /> Finding the object…</> : !cut?.points.length ? 'Click the object to keep' : removing ? 'Click parts to take away' : keys('Click to add more · ⌥-click to remove')}</span>
         <span className="tl-sep" />
         <div className="crop-ratios">
           <button className={!removing ? 'on' : ''} onClick={() => picking.set({ mode: 'add' })} title="Clicks add to the object"><Plus size={12} /> Keep</button>

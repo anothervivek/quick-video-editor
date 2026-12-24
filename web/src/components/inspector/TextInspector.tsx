@@ -14,6 +14,7 @@ import {
 import { Slider, Section, Switch, ColorField } from '../Controls';
 import { TextThumb, lookHint, lookOpts } from '../library/TextPanel';
 import './TextInspector.css';
+import { thisComputer } from '../../lib/platform';
 
 const pct = (v: number) => `${Math.round(v)}%`;
 
@@ -254,7 +255,7 @@ function SpeechBody({ clip }: { clip: Clip }) {
       <button className="btn primary full" disabled={busy || !voice || !clip.text?.content.trim()} onClick={generate}>
         {busy ? <><Loader2 size={14} className="spin" /> Generating…</> : <><AudioLines size={14} /> Generate speech</>}
       </button>
-      <p className="hint">Adds the voice-over on an audio track at this text's start. Voices run on this Mac.</p>
+      <p className="hint">Adds the voice-over on an audio track at this text's start. Voices run on {thisComputer}.</p>
     </div>
   );
 }

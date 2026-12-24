@@ -14,6 +14,7 @@ import {
 import { useMenu } from '../focus';
 import { WideToggle } from './WideToggle';
 import './TranscriptPanel.css';
+import { keys } from '../../lib/platform';
 
 const COLLAPSE = 14; // cut runs longer than this fold into a chip
 const PAUSE_OPTIONS = [0.3, 0.5, 0.75, 1, 1.5];
@@ -162,7 +163,7 @@ export function TranscriptPanel() {
     } else if (e.key === 'Escape' && sel) {
       e.preventDefault();
       setSel(null);
-    } else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && sel && !e.metaKey && !e.altKey) {
+    } else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && sel && !e.metaKey && !e.ctrlKey && !e.altKey) {
       e.preventDefault();
       const d = e.key === 'ArrowLeft' ? -1 : 1;
       const b = Math.max(0, Math.min(t.words.length - 1, sel.b + d));
@@ -205,7 +206,7 @@ export function TranscriptPanel() {
           <div className="tx-start">
             <div className="tx-start-icon"><FileText size={22} /></div>
             <b>Edit video by editing text</b>
-            <p className="hint">Transcribe the speech in your edit, then select words and press <kbd>⌫</kbd> to cut them. Fillers and long pauses go in one click. It all runs on this Mac.</p>
+            <p className="hint">Transcribe the speech in your edit, then select words and press <kbd>{keys('⌫')}</kbd> to cut them. Fillers and long pauses go in one click. It all runs on this Mac.</p>
             <label className="field">
               <span>Spoken language</span>
               <select className="select" value={language} onChange={(e) => transcriptStore.set({ language: e.target.value })}>
@@ -242,8 +243,8 @@ export function TranscriptPanel() {
                 {query && (
                   <>
                     <span className="tx-count">{matches.length ? `${Math.min(hit, matches.length - 1) + 1}/${matches.length}` : '0'}</span>
-                    <button className="icon-btn xs" title="Previous (⇧↩)" disabled={!matches.length} onClick={() => { const n = (hit + matches.length - 1) % matches.length; setHit(n); setSel({ a: matches[n][0], b: matches[n][1] }); seekToWord(matches[n][0]); }}><ChevronUp size={13} /></button>
-                    <button className="icon-btn xs" title="Next (↩)" disabled={!matches.length} onClick={() => { const n = (hit + 1) % matches.length; setHit(n); setSel({ a: matches[n][0], b: matches[n][1] }); seekToWord(matches[n][0]); }}><ChevronDown size={13} /></button>
+                    <button className="icon-btn xs" title={keys('Previous (⇧↩)')} disabled={!matches.length} onClick={() => { const n = (hit + matches.length - 1) % matches.length; setHit(n); setSel({ a: matches[n][0], b: matches[n][1] }); seekToWord(matches[n][0]); }}><ChevronUp size={13} /></button>
+                    <button className="icon-btn xs" title={keys('Next (↩)')} disabled={!matches.length} onClick={() => { const n = (hit + 1) % matches.length; setHit(n); setSel({ a: matches[n][0], b: matches[n][1] }); seekToWord(matches[n][0]); }}><ChevronDown size={13} /></button>
                     <button className="icon-btn xs" title="Clear" onClick={() => setQuery('')}><X size={12} /></button>
                   </>
                 )}
@@ -283,7 +284,7 @@ export function TranscriptPanel() {
                         if (run[0].removed && run.length > COLLAPSE && !expanded.has(gapId) && !run.some((w) => matchSet.has(w.i))) {
                           const on = range && run[0].i >= range[0] && run[run.length - 1].i <= range[1];
                           return (
-                            <span key={ri} className={'tx-fold' + (on ? ' sel' : '')} title="Cut words. Click to show them, or select and press ⌫ to put them back."
+                            <span key={ri} className={'tx-fold' + (on ? ' sel' : '')} title={keys('Cut words. Click to show them, or select and press ⌫ to put them back.')}
                               onMouseDown={(e) => { e.preventDefault(); body.current?.focus(); setSel({ a: run[0].i, b: run[run.length - 1].i }); }}>
                               <Scissors size={11} /> {run.length} cut words
                               <button className="tx-fold-btn" title="Show" onMouseDown={(e) => e.stopPropagation()} onClick={() => setExpanded((s) => new Set(s).add(gapId))}>show</button>
@@ -311,13 +312,13 @@ export function TranscriptPanel() {
                 <>
                   <span className="tx-bar-label"><b>{picked.length}</b> word{picked.length === 1 ? '' : 's'}</span>
                   <button className={'btn sm ' + (anyKept ? 'danger' : 'primary')} onClick={cutOrRestore}>
-                    {anyKept ? <><Scissors size={12} /> Cut <kbd>⌫</kbd></> : <><RotateCcw size={12} /> Restore <kbd>⌫</kbd></>}
+                    {anyKept ? <><Scissors size={12} /> Cut <kbd>{keys('⌫')}</kbd></> : <><RotateCcw size={12} /> Restore <kbd>{keys('⌫')}</kbd></>}
                   </button>
                   <button className="btn sm ghost" onClick={(e) => openSpeakerMenu(e, picked)}><UserRound size={12} /> Speaker</button>
                   <button className="icon-btn sm" title="Clear the selection (Esc)" onClick={() => setSel(null)}><X size={13} /></button>
                 </>
               ) : (
-                <span className="tx-bar-hint">{keptCount} words · click a word to jump there · drag to select · <kbd>⌫</kbd> cuts</span>
+                <span className="tx-bar-hint">{keptCount} words · click a word to jump there · drag to select · <kbd>{keys('⌫')}</kbd> cuts</span>
               )}
             </div>
           </>

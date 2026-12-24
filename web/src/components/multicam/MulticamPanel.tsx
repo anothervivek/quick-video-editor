@@ -14,6 +14,7 @@ import {
 } from '../../lib/multicam/multicam';
 import { WideToggle } from '../transcript/WideToggle';
 import './MulticamPanel.css';
+import { keys } from '../../lib/platform';
 
 // Keys 1-9 cut to a camera wherever the playhead is over a multicam (the panel need not be open).
 registerActions(Object.fromEntries(Array.from({ length: 9 }, (_, n) => [`camera${n + 1}`, () => {
@@ -98,7 +99,7 @@ export function MulticamPanel() {
 }
 
 function ClipList({ clips, sync }: { clips: Clip[]; sync: { clip: string; offset: number; confidence: number; ref: boolean }[] | null }) {
-  if (!clips.length) return <div className="mc-empty">No clips selected. ⌘-click clips on the timeline to pick them.</div>;
+  if (!clips.length) return <div className="mc-empty">No clips selected. {keys('⌘-click')} clips on the timeline to pick them.</div>;
   return (
     <ul className="mc-list">
       {clips.map((c) => {

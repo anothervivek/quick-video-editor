@@ -13,6 +13,7 @@ import { fontByLabel, renderTextCanvas, textLayout } from './layout';
 import { ShapeSpec, shapeId, shapeSvg } from './shapes';
 import { loadSticker } from './stickers';
 import { mainTrack } from './timeline-actions';
+import { keys } from './platform';
 
 type Align = 'l' | 'c' | 'r';
 /** Anchor x, anchor y (0..1 of the canvas), offset x, offset y (px at 1080), horizontal alignment of the element at that point. */
@@ -408,7 +409,7 @@ export function insertTemplate(id: string, at?: { track?: string | null; start: 
     return { ...p, clips: [...p.clips, ...clips] };
   });
   editor.set({ selection: ids, rightTab: 'clip' });
-  toast(ids.length > 1 ? `Added “${t.name}” as a group of ${ids.length} clips. ⌥-click a part to edit it on its own.` : `Added “${t.name}”. Edit the words in the inspector.`);
+  toast(ids.length > 1 ? `Added “${t.name}” as a group of ${ids.length} clips. ${keys('⌥-click')} a part to edit it on its own.` : `Added “${t.name}”. Edit the words in the inspector.`);
   return ids;
 }
 
