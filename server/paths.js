@@ -46,7 +46,6 @@ export const reservedName = (name) => /^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i.
  * Windows refuses, none of its reserved names (CON, NUL, COM1...), not too long.
  */
 export function fileBase(name, fallback = 'export') {
-  // eslint-disable-next-line no-control-regex
   let base = String(name).replace(/[/\\:*?"<>|\x00-\x1f]+/g, '-').trim();
   while (Buffer.byteLength(base) > 200) base = [...base].slice(0, -1).join('');
   base = base.replace(/^\.+/, '').replace(/[. ]+$/, '');

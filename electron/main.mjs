@@ -387,7 +387,7 @@ app.whenReady().then(async () => {
     try {
       ({ url: serverUrl } = await startServer({ port: Number(process.env.PORT) || 5318, dev, onNeedWindow }));
     } catch (err) {
-      if (err?.code !== 'EADDRINUSE') throw err;
+      if (err?.syscall !== 'listen') throw err; // taken, or (Windows) reserved by the system
       ({ url: serverUrl } = await startServer({ port: 0, dev, onNeedWindow }));
     }
   } catch (err) {

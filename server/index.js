@@ -274,7 +274,7 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1',
   }
 
   // Errors outside our handlers (a body that isn't JSON or is too big, a missing file).
-  app.use((err, req, res, next) => failed(err, res)); // eslint-disable-line no-unused-vars
+  app.use((err, req, res, next) => failed(err, res));
 
   await new Promise((resolve, reject) => {
     server.once('error', reject);
