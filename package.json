@@ -104,6 +104,7 @@
         }
       ],
       "files": [
+        "package.json",
         "!node_modules/onnxruntime-node/bin/napi-v*/win32/**"
       ],
       "category": "public.app-category.video",
@@ -132,6 +133,7 @@
         }
       ],
       "files": [
+        "package.json",
         "!node_modules/onnxruntime-node/bin/napi-v*/darwin/**",
         "!node_modules/onnxruntime-node/bin/napi-v*/win32/arm64/**",
         "!node_modules/onnxruntime-node/bin/napi-v*/win32/x64/{DirectML,dxcompiler,dxil}.dll"

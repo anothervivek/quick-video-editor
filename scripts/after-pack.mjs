@@ -1,10 +1,17 @@
-// electron-builder hook. The speech engine (onnxruntime) needs Microsoft's C++
+// electron-builder hook.
+//
+// First it checks what went into the app. A `files` list with only "!..." lines
+// makes electron-builder add the whole project folder, personal media and LUTs
+// included; a build like that must never leave this computer.
+//
+// Then, on Windows: the speech engine (onnxruntime) needs Microsoft's C++
 // runtime, which a fresh Windows doesn't have. Microsoft allows shipping these
 // files next to the program that needs them, so the installer needs no admin
 // rights and no second download.
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { getRawHeader } from '@electron/asar';
 
 const NEEDED = ['msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_atomic_wait.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'];
 
@@ -18,7 +25,16 @@ function sources() {
   return [...out, path.join(process.env.SystemRoot || 'C:\\Windows', 'System32')];
 }
 
-export default async function afterPack({ electronPlatformName, appOutDir }) {
+const ALLOWED = new Set(['electron', 'server', 'shared', 'assets', 'web', 'node_modules', 'package.json']);
+
+function checkContents(resources) {
+  const { files } = getRawHeader(path.join(resources, 'app.asar')).header;
+  const extra = [...Object.keys(files).filter((f) => !ALLOWED.has(f)), ...Object.keys(files.web?.files ?? {}).filter((f) => f !== 'dist').map((f) => `web/${f}`)];
+  if (extra.length) throw new Error(`These don't belong in the app: ${extra.join(', ')}. Check "files" in package.json.`);
+}
+
+export default async function afterPack({ electronPlatformName, appOutDir, packager }) {
+  checkContents(electronPlatformName === 'darwin' ? path.join(appOutDir, `${packager.appInfo.productFilename}.app`, 'Contents', 'Resources') : path.join(appOutDir, 'resources'));
   if (electronPlatformName !== 'win32') return;
   const bin = path.join(appOutDir, 'resources', 'app.asar.unpacked', 'node_modules', 'onnxruntime-node', 'bin');
   const [dir] = fs.globSync('napi-v*/win32/x64', { cwd: bin });
