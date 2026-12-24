@@ -8,7 +8,8 @@ import * as engine from '../../lib/engine';
 import { bakeGrade, finishUniforms } from '../../lib/grade';
 import { Renderer } from '../../lib/renderer';
 import { ComposeState, SourceProvider, composeFrame } from '../../lib/compose';
-import { Clip } from '../../lib/project';
+import { Clip, clipEnd } from '../../lib/project';
+import { exportSegmenter, needsMatte } from '../../lib/matte';
 import { stabUrl } from '../../lib/stabilize';
 import { revUrl } from '../../lib/reverse';
 import { fmtTime } from '../Controls';
@@ -78,6 +79,28 @@ export async function renderFrame(opts: { t?: number; maxSide?: number; type?: '
         const img = await loadImage(url); if (img) images.set(name, img); }),
     ]);
 
+    // AI mattes (remove background / cutout) from these exact frames, as the
+    // export does: the preview's matte may be for another moment or not ready yet.
+    const mattes = new Map<string, string>();
+    if (exportSegmenter) {
+      for (const { clip } of wantVideo.values()) {
+        const f = frames.get(clip.id);
+        if (!f || !needsMatte(clip)) continue;
+        const m = await exportSegmenter(f.data, f.w, f.h, clip, t - clip.start);
+        if (m) { r.uploadRaw('snapmatte:' + clip.id, m.mask, m.w, m.h); mattes.set(clip.id, 'snapmatte:' + clip.id); }
+      }
+      for (const c of p.clips) {
+        if (c.kind !== 'image' || !c.media || !needsMatte(c) || t < c.start || t >= clipEnd(c)) continue;
+        const img = images.get(c.media);
+        if (!img) continue;
+        const cv2 = new OffscreenCanvas(img.naturalWidth, img.naturalHeight);
+        const ctx = cv2.getContext('2d')!;
+        ctx.drawImage(img, 0, 0);
+        const m = await exportSegmenter(new Uint8Array(ctx.getImageData(0, 0, cv2.width, cv2.height).data.buffer), cv2.width, cv2.height, c, 0);
+        if (m) { r.uploadRaw('snapmatte:' + c.id, m.mask, m.w, m.h); mattes.set(c.id, 'snapmatte:' + c.id); }
+      }
+    }
+
     // Pass 2: draw.
     const matte = engine.getMatteProvider();
     const provider: SourceProvider = {
@@ -95,7 +118,7 @@ export async function renderFrame(opts: { t?: number; maxSide?: number; type?: '
         if (!rr.hasTexture(key)) rr.upload(key, img, img.naturalWidth, img.naturalHeight);
         return key;
       },
-      matte: matte ? (c, key, rr) => matte(c, key, rr) : undefined,
+      matte: (c, key, rr) => mattes.get(c.id) ?? (exportSegmenter || !matte ? null : matte(c, key, rr)),
     };
     r.draw(composeFrame(t, st, r, provider), false);
     const px = r.readPixels();
