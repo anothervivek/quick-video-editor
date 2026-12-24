@@ -131,8 +131,15 @@
 .looks-head h4 { margin: 0; font-size: 12px; font-weight: 600; }
 .looks-head .small { text-align: right; }
 .looks .lut-thumb { aspect-ratio: 16 / 10; }
-.looks .lut-card:disabled { opacity: 0.5; cursor: default; }
+.looks .lut-card { position: relative; cursor: pointer; }
+.looks .lut-card[aria-disabled='true'] { opacity: 0.5; cursor: default; }
+.looks.drop-over { outline: 1.5px dashed var(--accent); outline-offset: 4px; border-radius: 8px; }
+.look-del { position: absolute; top: 3px; right: 3px; width: 18px; height: 18px; border-radius: 50%; background: rgba(0, 0, 0, 0.6); color: #fff; font-size: 13px; line-height: 18px; display: none; }
+.lut-card:hover .look-del { display: block; }
+.looks-share .btn.on { color: var(--accent); }
 .looks-share { display: flex; gap: 6px; }
 .looks-share .btn { flex: 1; }
 .looks-paste { display: flex; gap: 6px; }
 .looks-paste input { flex: 1; min-width: 0; font: 11px var(--mono); }
+.looks button.link { color: var(--accent); padding: 0; font: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.looks-head .look-frame { margin-right: auto; width: 22px; height: 22px; }

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import express from 'express';
 import { fileURLToPath } from 'node:url';
-import { ROOT, DATA, DIRS, SESSION_FILE, ensureDirs, safeJoin, uniquePath } from './paths.js';
+import { ROOT, DATA, DIRS, SESSION_FILE, LOOKS_FILE, ensureDirs, safeJoin, uniquePath } from './paths.js';
 import { listLuts, watchLuts, LUT_EXT } from './luts.js';
 import { listMedia, thumbnail, filmstrip, ensurePreview, trashMedia, waveform, registerProxies, MEDIA_EXT, STRIP_FRAMES } from './media.js';
 import { startExport } from './export.js';
@@ -198,6 +198,17 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1',
   }));
   app.delete('/api/presets/:name', h((req, res) => {
     fs.rmSync(presetFile(req.params.name), { force: true });
+    res.json({ ok: true });
+  }));
+
+  // ---------- My looks (color looks saved by the user or installed from a pack) ----------
+  app.get('/api/looks', h((req, res) => {
+    try { const list = JSON.parse(fs.readFileSync(LOOKS_FILE, 'utf8')); res.json(Array.isArray(list) ? list : []); } catch { res.json([]); }
+  }));
+  app.put('/api/looks', express.json({ limit: '1mb' }), h((req, res) => {
+    if (!Array.isArray(req.body) || req.body.length > 500) return res.status(400).json({ error: 'Expected a list of at most 500 looks' });
+    fs.writeFileSync(LOOKS_FILE + '.tmp', JSON.stringify(req.body));
+    fs.renameSync(LOOKS_FILE + '.tmp', LOOKS_FILE);
     res.json({ ok: true });
   }));
 

@@ -14,6 +14,7 @@ import { adjustParams } from '../compose';
 import { bakeGrade, DEFAULT_PARAMS, HslBand, HslShift, HSL_BANDS, Wheel } from '../grade';
 import { sampleLut } from '../lut';
 import { IDENTITY_CURVE, Pt } from '../curves';
+import { createStore } from '../store';
 
 const SCALARS = ['exposure', 'brightness', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'temperature', 'tint', 'vibrance', 'saturation', 'hue', 'fade', 'vignette', 'sharpen'] as const;
 type Scalar = (typeof SCALARS)[number];
@@ -233,17 +234,8 @@ export function gradeAsLook(a: ClipAdjust): LookParams {
 
 const num = (x: unknown, lo: number, hi: number) => (typeof x === 'number' && Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : undefined);
 
-/** Read a look code. Only known settings with sane values get through. */
-export function parseLookCode(code: string): { name: string; p: LookParams } {
-  const raw = code.trim();
-  const i = raw.indexOf(CODE_PREFIX);
-  if (i < 0) throw new Error('That isn\'t a look code (they start with QVE-LOOK1:)');
-  let data: { n?: unknown; p?: Record<string, unknown> };
-  try {
-    const b64 = raw.slice(i + CODE_PREFIX.length).split(/\s/)[0].replace(/-/g, '+').replace(/_/g, '/');
-    data = JSON.parse(decodeURIComponent(escape(atob(b64))));
-  } catch { throw new Error('The look code is damaged. Copy it again, all of it'); }
-  const src = data.p ?? {};
+/** Only known settings with sane values get through (look codes and packs come from anywhere). */
+export function cleanLook(src: Record<string, unknown>): LookParams {
   const p: LookParams = {};
   for (const s of SCALARS) { const v = num(src[s], -100, 100); if (v) p[s] = v; }
   const wheels = src.wheels as Record<string, Partial<Wheel>> | undefined;
@@ -264,8 +256,84 @@ export function parseLookCode(code: string): { name: string; p: LookParams } {
     p.hsl = {};
     for (const b of HSL_BANDS) { const v = hsl[b.id]; if (v) p.hsl[b.id] = { h: num(v.h, -100, 100) ?? 0, s: num(v.s, -100, 100) ?? 0, l: num(v.l, -100, 100) ?? 0 }; }
   }
-  const name = typeof data.n === 'string' && data.n.trim() ? data.n.trim().slice(0, 40) : 'Shared look';
-  return { name, p };
+  return p;
+}
+
+const cleanName = (n: unknown, fallback = 'Shared look') => (typeof n === 'string' && n.trim() ? n.trim().slice(0, 40) : fallback);
+
+/** Read a look code (it may sit inside other text). */
+export function parseLookCode(code: string): { name: string; p: LookParams } {
+  const raw = code.trim();
+  const i = raw.indexOf(CODE_PREFIX);
+  if (i < 0) throw new Error('That isn\'t a look code (they start with QVE-LOOK1:)');
+  let data: { n?: unknown; p?: Record<string, unknown> };
+  try {
+    const b64 = raw.slice(i + CODE_PREFIX.length).split(/\s/)[0].replace(/-/g, '+').replace(/_/g, '/');
+    data = JSON.parse(decodeURIComponent(escape(atob(b64))));
+  } catch { throw new Error('The look code is damaged. Copy it again, all of it'); }
+  return { name: cleanName(data.n), p: cleanLook(data.p ?? {}) };
+}
+
+// ---------------------------------------------------------------- my looks and packs
+
+export interface MyLook { id: string; name: string; p: LookParams }
+export const myLooks = createStore<{ list: MyLook[]; loaded: boolean }>({ list: [], loaded: false });
+
+export async function loadMyLooks() {
+  const raw = await fetch('/api/looks').then((r) => r.json()).catch(() => []);
+  const list = (Array.isArray(raw) ? raw : []).filter((l) => l && typeof l === 'object').map((l) => ({ id: String(l.id || 'my-' + Math.random().toString(36).slice(2, 9)), name: cleanName(l.name, 'My look'), p: cleanLook(l.p ?? {}) }));
+  myLooks.set({ list, loaded: true });
+}
+
+async function storeMyLooks(list: MyLook[]) {
+  myLooks.set({ list, loaded: true });
+  const r = await fetch('/api/looks', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(list) });
+  if (!r.ok) throw new Error('Couldn\'t save your looks');
+}
+
+const newId = () => 'my-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+
+/** Save a look under a name (same name: replaced). */
+export async function saveMyLook(name: string, p: LookParams): Promise<MyLook> {
+  const n = cleanName(name, 'My look');
+  const list = myLooks.get().list;
+  const prev = list.find((l) => l.name.toLowerCase() === n.toLowerCase());
+  const look = { id: prev?.id ?? newId(), name: n, p };
+  await storeMyLooks(prev ? list.map((l) => (l === prev ? look : l)) : [look, ...list]);
+  return look;
+}
+
+export async function deleteMyLook(id: string) {
+  await storeMyLooks(myLooks.get().list.filter((l) => l.id !== id));
+}
+
+/**
+ * Install a pack: a .qvelooks file ({"qveLooks": 1, "looks": [{name, p}]}) or
+ * any text with look codes in it, one per line. Returns how many were added.
+ */
+export async function installPack(text: string): Promise<number> {
+  const found: { name: string; p: LookParams }[] = [];
+  let json: { looks?: unknown } | null = null;
+  try { json = JSON.parse(text); } catch { /* not JSON: look for codes */ }
+  if (json && Array.isArray(json.looks)) {
+    for (const l of json.looks.slice(0, 500)) if (l && typeof l === 'object') found.push({ name: cleanName((l as MyLook).name, 'Look'), p: cleanLook(((l as MyLook).p ?? {}) as Record<string, unknown>) });
+  } else {
+    for (const m of text.match(/QVE-LOOK1:[A-Za-z0-9_-]+/g) ?? []) { try { found.push(parseLookCode(m)); } catch { /* skip a damaged one */ } }
+  }
+  const good = found.filter((l) => Object.keys(l.p).length);
+  if (!good.length) throw new Error('No looks found in that file');
+  const list = [...myLooks.get().list];
+  for (const l of good) {
+    const i = list.findIndex((x) => x.name.toLowerCase() === l.name.toLowerCase());
+    if (i >= 0) list[i] = { ...list[i], p: l.p }; else list.push({ id: newId(), ...l });
+  }
+  await storeMyLooks(list.slice(0, 500));
+  return good.length;
+}
+
+/** All of my looks as a pack file anyone can install. */
+export function packText(list: MyLook[] = myLooks.get().list): string {
+  return JSON.stringify({ qveLooks: 1, looks: list.map(({ name, p }) => ({ name, p })) }, null, 1);
 }
 
 // ---------------------------------------------------------------- thumbnails

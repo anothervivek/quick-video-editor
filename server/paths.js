@@ -19,6 +19,8 @@ export const DIRS = {
 };
 
 export const SESSION_FILE = path.join(DATA, '.session.json');
+/** The user's own color looks (saved and installed packs), one small JSON array. */
+export const LOOKS_FILE = path.join(DATA, 'looks.json');
 
 export function ensureDirs() {
   const fresh = !fs.existsSync(DIRS.luts);
