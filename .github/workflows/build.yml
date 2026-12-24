@@ -4,7 +4,7 @@ name: Build and test
 
 on:
   push:
-    branches: [feedback-round, 'polish/**']
+    branches: [main]
   workflow_dispatch:
 
 permissions:
