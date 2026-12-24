@@ -14,6 +14,8 @@ test('timeline: mouse and keyboard', async (suite) => {
   try {
     await page.evaluate(() => window.__qveDebug.appState.app.set({ homeOpen: false, tourOpen: false }));
 
+    /** Two frames of the page later: everything asked for so far is on screen. */
+    const drawn = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     /** A known edit: text, overlay, main and audio tracks at 60 px a second. `spec`: [id, kind, track, start, length, more]. */
     const reset = async (spec, state = {}) => {
       await page.evaluate(({ spec, state, PPS }) => {
@@ -32,6 +34,7 @@ test('timeline: mouse and keyboard', async (suite) => {
         document.activeElement?.blur();
       }, { spec, state, PPS });
       await page.waitForTimeout(80);
+      await drawn();
     };
     const get = () => page.evaluate(() => {
       const s = window.__qveDebug.editor.get(), P = window.__qveDebug.project;
@@ -39,7 +42,13 @@ test('timeline: mouse and keyboard', async (suite) => {
       return { ...by, _: { n: s.project.clips.length, tracks: s.project.tracks.map((t) => t.id), past: s.past.length, future: s.future.length, sel: s.selection, time: s.time, pps: s.pps, markers: s.project.markers.map((m) => m.t) } };
     });
     await reset([]); // sets the timeline's height
-    const box = await page.locator('.tl-scroll').boundingBox();
+    let box;
+    for (let same = 0, was = ''; same < 5; ) { // a slow computer is still laying things out
+      await page.waitForTimeout(60);
+      box = await page.locator('.tl-scroll').boundingBox();
+      same = JSON.stringify(box) === was ? same + 1 : 0;
+      was = JSON.stringify(box);
+    }
     const scroll = () => page.evaluate(() => document.querySelector('.tl-scroll').scrollLeft);
     const ROWS = { T: 34, O: 58, M: 58, A: 46, new: 40 };
     /** Screen position of time t on a track. */
@@ -50,8 +59,8 @@ test('timeline: mouse and keyboard', async (suite) => {
       return [box.x + HEAD + t * PPS - (await scroll()), y - await page.evaluate(() => document.querySelector('.tl-scroll').scrollTop)];
     };
     const press = async (p) => { await mouse.move(...p); await mouse.down(); };
-    const to = async (p, steps = 8) => { await mouse.move(...p, { steps }); await page.waitForTimeout(40); };
-    const release = async () => { await mouse.up(); await page.waitForTimeout(50); };
+    const to = async (p, steps = 8) => { await mouse.move(...p, { steps }); await page.waitForTimeout(40); await drawn(); };
+    const release = async () => { await mouse.up(); await page.waitForTimeout(50); await drawn(); };
     const dragTo = async (p, q, steps) => { await press(p); await to(q, steps); await release(); };
     const step = (name, fn) => suite.test(name, fn);
     const EDIT = [['v1', 'video', 'M', 0, 3], ['v2', 'video', 'M', 3, 3], ['v3', 'video', 'M', 8, 2], ['p', 'image', 'O', 1, 2], ['x', 'text', 'T', 1, 2], ['s', 'audio', 'A', 0, 5]];

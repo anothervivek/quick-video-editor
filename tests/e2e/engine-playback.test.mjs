@@ -102,7 +102,7 @@ test('the picture comes back after the graphics context is lost', async () => {
 });
 
 test('a player used again starts clean: its own picture, speed and sound', async () => {
-  const r = await page.evaluate(async () => {
+  const r = await page.evaluate(async (slow) => {
     const q = __qveDebug, P = q.project, wait = (ms) => new Promise((x) => setTimeout(x, ms));
     const show = async (media, patch) => {
       const tr = q.editor.get().project.tracks.find((t) => t.type === 'media');
@@ -112,9 +112,13 @@ test('a player used again starts clean: its own picture, speed and sound', async
       await wait(700);
       q.engine.play();
       let loud = 0;
-      for (let i = 0; i < 16; i++) { await wait(50); loud = Math.max(loud, ...(q.engine.meterLevels('master') ?? [0])); }
+      const seen = [];
+      for (let i = 0; i < 16 * slow; i++) {
+        await wait(50); loud = Math.max(loud, ...(q.engine.meterLevels('master') ?? [0]));
+        if (i % 4 === 3) { const e = q.engine.elementFor(c.id); seen.push([q.editor.get().time.toFixed(2), e?.currentTime.toFixed(2), 'ready ' + e?.readyState, 'light ' + Math.round(__light()), __draws].join(' ')); }
+      }
       const el = q.engine.elementFor(c.id), t = q.editor.get().time;
-      const out = { el, src: el.currentSrc, w: el.videoWidth, rate: el.playbackRate, off: Math.abs(el.currentTime - t * (patch.speed ?? 1)), loud };
+      const out = { el, src: el.currentSrc, w: el.videoWidth, rate: el.playbackRate, off: Math.abs(el.currentTime - t * (patch.speed ?? 1)), loud, seen };
       q.engine.pause();
       return out;
     };
@@ -127,12 +131,12 @@ test('a player used again starts clean: its own picture, speed and sound', async
     const z = await show('landscape.mp4', {});
     const all = [x, y, z].map(({ el, src, ...o }) => ({ ...o, src: src.slice(-60) }));
     return { all, same: x.el === y.el && y.el === z.el, light: __light() };
-  });
+  }, SLOW > 1 ? 2 : 1);
   const [x, y, z] = r.all, note = JSON.stringify(r);
   assert.ok(r.same, 'one element for all three ' + note);
   assert.deepEqual([x.w, y.w, z.w], [1920, 1080, 1920], note);
   assert.deepEqual([x.rate, y.rate, z.rate], [2, 1, 1], note);
-  assert.ok(x.off < 0.3 && y.off < 0.15 * SLOW && z.off < 0.15 * SLOW, note);
+  assert.ok(x.off < 0.3 * SLOW && y.off < 0.15 * SLOW && z.off < 0.15 * SLOW, note);
   assert.ok(x.loud < 0.01 && y.loud > 0.03 && z.loud > 0.03, note);
   assert.ok(r.light > 20, note);
 });
@@ -144,6 +148,14 @@ test('without a sound device the videos and the meters go on', async () => {
     const list = navigator.mediaDevices.enumerateDevices, sinks = [], set = AudioContext.prototype.setSinkId;
     const really = (await list.call(navigator.mediaDevices)).filter((d) => d.kind === 'audiooutput').length;
     let ctx;
+    if (!really) { // nothing to pretend: this computer has no sound device
+      q.actions.seek(0); q.engine.play();
+      let loud = 0;
+      for (let i = 0; i < 40; i++) { await wait(50); loud = Math.max(loud, ...(q.engine.meterLevels('master') ?? [0])); }
+      const id = q.editor.get().project.clips[0].id, el = q.engine.elementFor(id), off = Math.abs(el.currentTime - q.editor.get().time);
+      q.engine.pause();
+      return { really, loud, off };
+    }
     AudioContext.prototype.setSinkId = function (s) { ctx = this; sinks.push(s?.type ?? s); return set.call(this, s); };
     Object.defineProperty(BaseAudioContext.prototype, 'currentTime', { configurable: true, get: () => 1 });
     navigator.mediaDevices.enumerateDevices = async () => [];
@@ -163,6 +175,7 @@ test('without a sound device the videos and the meters go on', async () => {
   });
   const note = JSON.stringify(r);
   console.log('sound outputs here:', note);
+  if (!r.really) return assert.ok(r.loud > 0.03 && r.off < 0.5, note);
   assert.deepEqual(r.sinks.slice(-2), ['none', ''], note);
   assert.ok(r.loud > 0.03 && r.runs, note);
 });

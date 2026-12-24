@@ -157,9 +157,9 @@ export function play() {
  * video waits for it. Then the sound plays into nothing until there is a device.
  */
 type SilentContext = AudioContext & { sinkId?: unknown; setSinkId?(id: string | { type: 'none' }): Promise<void> };
-const SILENT_MS = 700;
+const SILENT_MS = 250;
 async function checkOutput(ctx: SilentContext | null, was?: number) {
-  if (!ctx?.setSinkId || !clock.playing || ctx.currentTime !== was) return;
+  if (!ctx?.setSinkId || typeof ctx.sinkId === 'object' || !clock.playing || ctx.currentTime !== was) return;
   const devices = await navigator.mediaDevices?.enumerateDevices().catch(() => null);
   if (!devices || devices.some((d) => d.kind === 'audiooutput')) return;
   await ctx.setSinkId({ type: 'none' }).catch(() => {});

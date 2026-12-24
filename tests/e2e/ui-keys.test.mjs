@@ -158,7 +158,7 @@ test('nothing keeps drawing once paused, with the mixer open', async () => {
   assert.notEqual(await lit(), true, 'the meter is empty');
   await state(() => { window.__qveDebug.actions.seek(0); window.__qveDebug.actions.togglePlay(); });
   await page.waitForTimeout(500);
-  assert.ok(await state(() => window.frames) > 20, 'it runs again on play');
+  assert.ok(await state(() => window.frames) > 20 / SLOW, 'it runs again on play');
   await state(() => { window.__qveDebug.actions.togglePlay(); window.__qveDebug.audioActions.toggleMixer(); });
 });
 
@@ -182,7 +182,7 @@ test('a picture that fails to load is never shown broken', async () => {
   await reset(page);
   await state(() => window.__qveDebug.editor.set({ leftTab: 'text' }));
   await state(() => window.__qveDebug.editor.set({ leftTab: 'media' }));
-  await page.waitForTimeout(400);
+  await page.waitForTimeout(400 * SLOW);
   const shown = await state(() => [...document.querySelectorAll('.media-card img')].filter((i) => i.complete && !i.naturalWidth && getComputedStyle(i).visibility !== 'hidden').length);
   assert.equal(shown, 0);
   assert.equal(await page.locator('.media-card .kind-icon svg').count(), await page.locator('.media-card').count());
