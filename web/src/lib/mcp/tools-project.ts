@@ -2,7 +2,11 @@
 // (and the assistant) can keep editing while they render.
 
 import { editor, rootProject } from '../editor';
-import { aspectOf, projectDuration } from '../project';
+import { Project, aspectOf, projectDuration } from '../project';
+import { flattenProject } from '../compound';
+import { ensureReverse, pendingReverse } from '../reverse';
+import { ensureStab, pendingStab, stabKey } from '../stabilize';
+import { pendingSmooth } from '../ai/smooth';
 import { ALPHA_FORMATS, OutputOptions, VideoFormat, exportRange, outputLayout } from '../exporter';
 import { cancelExport, enqueueExport, enqueueStems, queue, QueueItem } from '../exportQueue';
 import { chaptersFrom, chaptersText } from '../chapters';
@@ -12,6 +16,23 @@ import { ToolCtx, bool, defineTools, fail, num, obj, reply, str, text } from './
 import { describeTimeline, r3, stamp } from './describe';
 
 const P = () => editor.get().project;
+
+/**
+ * Reversed, steadied and smooth slow motion clips play a copy that is made in the
+ * background; the export needs it finished (the export window waits the same way).
+ */
+async function copiesReady(p: Project, ctx: ToolCtx) {
+  const clips = flattenProject(p).clips.filter((c) => !c.disabled);
+  const waiting = () => { const s = editor.get(); return [...pendingReverse(clips, s.rev), ...pendingStab(clips, s.stab), ...pendingSmooth(clips)]; };
+  for (const c of clips) { ensureReverse(c); ensureStab(c); }
+  for (const t0 = performance.now(); waiting().length; await new Promise((r) => setTimeout(r, 300))) {
+    const s = editor.get();
+    const broken = waiting().map((c) => (c.reverse ? s.rev[c.media!] : s.stab[stabKey(c.media!, c.stabilize)])).find((x) => x?.state === 'error');
+    if (broken) fail(`A clip could not be prepared: ${broken.error || 'its reversed or steadied copy failed'}`);
+    if (ctx.signal.aborted || performance.now() - t0 > 45_000) fail(`Still preparing ${waiting().length} reversed, steadied or smoothed clip(s). Call export again in a moment.`);
+    ctx.progress(0, 'Preparing clips');
+  }
+}
 
 function exportState(it: QueueItem, ctx: ToolCtx) {
   const file = it.fileName ? `${ctx.dirs.exports.replace(/\/$/, '')}/${it.fileName}` : null;
@@ -101,6 +122,7 @@ defineTools([
       const range = a.from !== undefined || a.to !== undefined ? { from: a.from ?? 0, to: a.to ?? projectDuration(p) } : undefined;
       const span = exportRange(p, range);
       if (span.dur < 0.05) fail('The export range is empty');
+      await copiesReady(p, ctx);
       const name = String(a.name ?? p.name ?? 'Quick Video Editor export');
       let opts: OutputOptions;
       let detail: string;

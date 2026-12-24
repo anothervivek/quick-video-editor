@@ -295,9 +295,15 @@ defineTools([
     input: obj({ clip_ids: ids(), properties: PROPS }, ['clip_ids', 'properties']),
     description: 'Change settings of clips: transform, opacity, blend, crop, mask, green screen, color adjust, text style, volume, fades, speed or speed ramp, reverse, freeze, stabilize, background removal. Only the fields you pass change; values are set (not added) and replace keyframes (use set_keyframes to animate).',
     run: (a) => {
-      const clips = findClips(a.clip_ids);
+      let clips = findClips(a.clip_ids);
       const pr = a.properties as Args;
       if (!Object.keys(pr).length) fail('properties is empty');
+      // A still has no speed: unfreeze first when both come in one call.
+      if (pr.freeze === false && clips.some((c) => c.freeze)) {
+        const set = new Set(clips.map((c) => c.id));
+        setProject((p) => ({ ...p, clips: p.clips.map((c) => (set.has(c.id) ? { ...c, freeze: false } : c)) }));
+        clips = findClips(a.clip_ids);
+      }
       if (pr.speed !== undefined) {
         const timed = clips.filter((c) => (c.kind === 'video' || c.kind === 'audio') && !c.freeze);
         if (!timed.length) fail('speed only applies to video and audio clips');
