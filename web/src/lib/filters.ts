@@ -12,7 +12,7 @@ import { DropAt, EFFECT_DURATION, removeClips } from './timeline-actions';
 
 export type FilterRef = { look: { id: string; name: string; p: LookParams } } | { lut: string };
 
-const adjustFor = (f: FilterRef): ClipAdjust => ('look' in f ? withLook(DEFAULT_ADJUST, f.look, 100) : { ...DEFAULT_ADJUST, lut: { id: f.lut, intensity: 100 } });
+const adjustFor = (f: FilterRef, amount = 100): ClipAdjust => ('look' in f ? withLook(DEFAULT_ADJUST, f.look, amount) : { ...DEFAULT_ADJUST, lut: { id: f.lut, intensity: amount } });
 
 /** What a filter covers when it lands at time t: the shot there (on `track` if it has one), or 3 s where there is none. */
 export function filterSpan(p: Project, t: number, track?: string | null): { start: number; dur: number } {
@@ -71,6 +71,25 @@ export function tapFilter(f: FilterRef, stack = false) {
   setProject((p) => ({ ...p, clips: p.clips.map((c) => (c.id === cur.id ? { ...c, adjust } : c)) }));
   select([cur.id], true);
   return cur.id;
+}
+
+/**
+ * Lay a filter over stretches of the edit (the assistant's apply_look; null takes
+ * filters off). Filter layers inside a stretch are replaced; one that reaches
+ * past it belongs to more than was asked for and stays. Returns the new layers.
+ */
+export function filterSpans(f: FilterRef | null, spans: { start: number; end: number }[], amount = 100): string[] {
+  const made: string[] = [];
+  const inside = (c: Clip) => spans.some((s) => c.start > s.start - 0.05 && clipEnd(c) < s.end + 0.05);
+  const locked = new Set(editor.get().project.tracks.filter((t) => t.locked).map((t) => t.id));
+  setProject((p0) => spans.reduce((q, s) => {
+    if (!f) return q;
+    const { p, track } = filterTrack(q, s.start, s.end - s.start);
+    const clip = newClip('effect', track, s.start, s.end - s.start, { effect: { id: FILTER, params: {} }, adjust: adjustFor(f, amount), graded: false });
+    made.push(clip.id);
+    return { ...p, clips: [...p.clips, clip] };
+  }, { ...p0, clips: p0.clips.filter((c) => !(isFilter(c) && !locked.has(c.track) && inside(c))) }));
+  return made;
 }
 
 /** "None": take the filter layer off; with none there, the filter older edits kept on their clips or the whole edit. */

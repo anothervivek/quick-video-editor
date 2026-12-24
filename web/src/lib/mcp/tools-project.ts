@@ -153,6 +153,12 @@ defineTools([
     name: 'cancel_export', title: 'Cancel an export', readOnly: true,
     input: obj({ job_id: str('Export job id') }, ['job_id']),
     description: 'Stop a queued or running export.',
-    run: (a) => { cancelExport(a.job_id); return text(`Canceling export ${a.job_id}`); },
+    run: (a) => {
+      const it = queue.get().items.find((x) => x.id === a.job_id);
+      if (!it) fail(`No export ${a.job_id}`);
+      if (it!.status !== 'queued' && it!.status !== 'running') return text(`Export ${a.job_id} already ended (${it!.status})`);
+      cancelExport(a.job_id);
+      return text(`Canceling export ${a.job_id}`);
+    },
   },
 ]);

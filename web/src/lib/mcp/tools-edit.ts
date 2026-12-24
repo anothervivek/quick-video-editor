@@ -10,7 +10,7 @@ import * as actions from '../actions';
 import { addMedia, seek, select, TEXT_PRESETS, TEXT_DURATION } from '../actions';
 import { splitClip, getPath } from '../anim';
 import {
-  ASPECT_PRESETS, Clip, DEFAULT_TEXT, Keyframe, Project, TextStyle, canvasFor, clipDur, clipEnd, collides, freeStart,
+  ASPECT_PRESETS, Clip, DEFAULT_ADJUST, DEFAULT_CHROMA, DEFAULT_MASK, DEFAULT_TEXT, Keyframe, Project, TextStyle, canvasFor, clipDur, clipEnd, collides, freeStart,
   insertTrack, newClip, newTrack, projectDuration, trackAccepts, uid, aspectOf,
 } from '../project';
 import {
@@ -28,8 +28,8 @@ import { DEFAULT_LAYOUT_OPTIONS, applyLayout, layoutById, layoutTargets } from '
 import { stickerById } from '../stickers';
 import { ensureStab } from '../stabilize';
 import * as engine from '../engine';
-import { Args, arr, bool, defineTools, fail, ids, int, num, obj, reply, str, text } from './registry';
-import { clipSummary, findClip, findClips, r3, stamp } from './describe';
+import { Args, arr, bool, color, defineTools, fail, ids, int, like, must, num, obj, reply, str, text } from './registry';
+import { clipSummary, findClip, findClips, r3, stamp, unlocked } from './describe';
 
 const P = () => editor.get().project;
 const EASES = ['linear', 'in', 'out', 'inout', 'hold'] as const;
@@ -55,6 +55,17 @@ function patchClips(idList: string[], fn: (c: Clip) => Clip) {
   setProject((p) => ({ ...p, clips: p.clips.map((c) => (set.has(c.id) ? fn(c) : c)) }));
 }
 
+/** Clips given a length of their own may now reach into the next clip on their track: those move to a new track just above. */
+function ownRoom(idList: string[]) {
+  setProject((p0) => idList.reduce((p, id) => {
+    const c = p.clips.find((x) => x.id === id)!;
+    if (!collides(p, c.track, c.start, clipEnd(c), new Set([id]))) return p;
+    const i = p.tracks.findIndex((t) => t.id === c.track);
+    const track = newTrack(p.tracks[i].type, p);
+    return { ...p, tracks: [...p.tracks.slice(0, i), track, ...p.tracks.slice(i)], clips: p.clips.map((x) => (x.id === id ? { ...x, track: track.id } : x)) };
+  }, p0));
+}
+
 const summaries = (idList: string[]) => idList.map((id) => P().clips.find((c) => c.id === id)).filter(Boolean).map((c) => clipSummary(c as Clip));
 
 // ---------------------------------------------------------------- property schemas
@@ -62,9 +73,39 @@ const summaries = (idList: string[]) => idList.map((id) => P().clips.find((c) =>
 const TEXT_FIELDS = 'content, font (CSS font family), size (px on a 1080p canvas), bold, italic, align (left|center|right), color (#rrggbb), stroke (outline px), strokeColor, background (bool), bgColor, bgOpacity (0..100), bgRadius, bgPad, shadow (bool), shadowColor, shadowBlur, shadowDist, glow (0..100), glowColor, spacing, lineHeight, caps (none|upper|lower), curve (-100..100)';
 const ADJUST_FIELDS = 'brightness, contrast, saturation, exposure, temperature, tint, highlights, shadows, whites, blacks, vibrance, hue, sharpen, fade, vignette (each about -100..100, 0 = unchanged); wheels {shadows|midtones|highlights: {x, y in the unit disk = color push, l -100..100 = level}}; curves {rgb|r|g|b: [[in, out], ...] points 0..1, [[0,0],[1,1]] = unchanged}; hsl {red|orange|yellow|green|aqua|blue|purple|magenta: {h, s, l each -100..100}}';
 
+/** Off-canvas is fine (things slide in), pixels are not: x 960 would put a title 1000 screens away. */
+const POS = { min: -10, max: 10 };
+const CROP = num('0..1', { min: 0, max: 0.95 });
+const PCT = num('', { min: 0, max: 100 }), PM = num('', { min: -100, max: 100 });
+
+// What the open objects above really take (checked, not sent: the descriptions already say it).
+const MASK_IN = like(DEFAULT_MASK, { shape: str('', ['none', 'linear', 'mirror', 'circle', 'rect', 'heart', 'star']), cx: num('', POS), cy: num('', POS), w: num('', { min: 0, max: 10 }), h: num('', { min: 0, max: 10 }), feather: PCT, round: PCT });
+const CHROMA_IN = like(DEFAULT_CHROMA, { strength: PCT, shadow: PCT });
+const wheel = obj({ x: num('', { min: -1, max: 1 }), y: num('', { min: -1, max: 1 }), l: PM });
+const curve = arr(arr(num('', { min: 0, max: 1 }), '', { min: 2, max: 2 }), '', { min: 2, max: 32 });
+const band = obj({ h: PM, s: PM, l: PM });
+const fields = (keys: string[], s: Args) => obj(Object.fromEntries(keys.map((k) => [k, s])));
+const ADJUST_IN = obj({
+  ...Object.fromEntries(Object.entries(DEFAULT_ADJUST).filter(([, v]) => typeof v === 'number').map(([k]) => [k, PM])),
+  hue: num('', { min: -180, max: 180 }),
+  lut: obj({ id: str('LUT file id'), intensity: PCT }),
+  wheels: fields(['shadows', 'midtones', 'highlights'], wheel),
+  curves: fields(['rgb', 'r', 'g', 'b'], curve),
+  hsl: fields(['red', 'orange', 'yellow', 'green', 'aqua', 'blue', 'purple', 'magenta'], band),
+});
+const TEXT_IN = like(DEFAULT_TEXT, {
+  size: num('', { min: 1, max: 2000 }), align: str('', ['left', 'center', 'right']), caps: str('', ['none', 'upper', 'lower']), curve: PM,
+  bgOpacity: PCT, opacity: PCT, glow: PCT, stroke: num('', { min: 0, max: 200 }), lineHeight: num('', { min: 10, max: 1000 }), spacing: num('', { min: -100, max: 1000 }),
+  // The panel keeps a see-through shadow as #rrggbbaa.
+  shadowColor: { type: 'string', pattern: '^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$' },
+});
+
+/** What set_keyframes may animate: how a clip looks and sounds, never where it sits or which part of its source plays. */
+const KEYED = /^(x|y|scale|rotation|opacity|volume|audio\.pan|(adjust|mask|crop|chroma|text)\.[\w.]+)$/;
+
 const PROPS = obj({
-  x: num('Center x, 0..1 of the canvas (0.5 = middle)'),
-  y: num('Center y, 0..1 of the canvas (0.5 = middle, 0 = top)'),
+  x: num('Center x, 0..1 of the canvas (0.5 = middle)', POS),
+  y: num('Center y, 0..1 of the canvas (0.5 = middle, 0 = top)', POS),
   scale: num('Size in % (100 = fitted to the canvas)', { min: 1, max: 2000 }),
   rotation: num('Degrees clockwise'),
   opacity: num('0..100', { min: 0, max: 100 }),
@@ -72,7 +113,7 @@ const PROPS = obj({
   flipH: bool('Mirror horizontally'),
   flipV: bool('Flip vertically'),
   blend: str('Blend mode', ['normal', 'multiply', 'screen', 'overlay', 'darken', 'lighten', 'colordodge', 'colorburn', 'hardlight', 'softlight', 'difference', 'exclusion', 'add', 'subtract', 'linearburn']),
-  crop: obj({ l: num('0..1'), t: num('0..1'), r: num('0..1'), b: num('0..1') }, [], 'Fraction of the source cut from each side'),
+  crop: obj({ l: CROP, t: CROP, r: CROP, b: CROP }, [], 'Fraction of the source cut from each side'),
   mask: obj({}, [], 'Mask fields: shape (none|linear|mirror|circle|rect|heart|star), cx, cy, w, h (0..1 of the layer), rot, feather (0..100), round, invert', true),
   chroma: obj({}, [], 'Green screen: on (bool), color (#rrggbb), strength 0..100, shadow 0..100', true),
   adjust: obj({}, [], `Color adjustments of this clip: ${ADJUST_FIELDS}`, true),
@@ -95,8 +136,15 @@ const SIMPLE_KEYS = ['x', 'y', 'scale', 'rotation', 'opacity', 'fit', 'flipH', '
 
 function applyProps(c: Clip, a: Args): Clip {
   const n: Clip = { ...c };
+  if (a.mask) must(a.mask, MASK_IN, 'mask');
+  if (a.chroma) must(a.chroma, CHROMA_IN, 'chroma');
+  if (a.adjust) must(a.adjust, ADJUST_IN, 'adjust');
+  if (a.text) must(a.text, TEXT_IN, 'text');
   for (const k of SIMPLE_KEYS) if (a[k] !== undefined) (n as unknown as Args)[k] = a[k];
-  if (a.crop) n.crop = { ...c.crop, ...a.crop };
+  if (a.crop) {
+    n.crop = { ...c.crop, ...a.crop };
+    if (n.crop.l + n.crop.r >= 0.99 || n.crop.t + n.crop.b >= 0.99) fail('That crop leaves nothing of the picture');
+  }
   if (a.mask) n.mask = { ...c.mask, ...a.mask };
   if (a.chroma) n.chroma = { ...c.chroma, ...a.chroma };
   if (a.adjust) {
@@ -146,6 +194,7 @@ defineTools([
           if (a.duration !== undefined) n = x.kind === 'image' ? { ...n, out: n.in + a.duration } : { ...n, out: Math.min(n.out, n.in + a.duration * (n.speed || 1)) };
           return n;
         });
+        ownRoom([c!.id]);
       }
       return reply(`Added ${item.name} as ${c!.id}`, summaries([c!.id])[0]);
     },
@@ -157,7 +206,7 @@ defineTools([
     run: (a) => {
       const t = a.time;
       const under = (c: Clip) => t > c.start + 0.01 && t < clipEnd(c) - 0.01;
-      const targets = a.clip_ids ? findClips(a.clip_ids).filter(under) : P().clips.filter(under);
+      const targets = a.clip_ids ? findClips(a.clip_ids).filter(under) : unlocked(P().clips).filter(under);
       if (!targets.length) fail(`No clip${a.clip_ids ? ' of those' : ''} spans ${t} s (a cut must be inside a clip)`);
       const ids2 = new Set(targets.map((c) => c.id));
       const made: { left: string; right: string }[] = [];
@@ -288,11 +337,13 @@ defineTools([
     description: 'Animate a clip property over time with keyframes (times are relative to the clip start). E.g. a slow zoom: property "scale", keyframes [{time:0,value:100},{time:5,value:115}]. mode "clear" removes the animation.',
     run: (a) => {
       const c = findClip(a.clip_id);
+      if (!KEYED.test(a.property)) fail(`"${a.property}" can't be animated. Use x, y, scale, rotation, opacity, volume, audio.pan or a field of adjust, mask, crop, chroma or text`);
       if (typeof getPath(c, a.property) !== 'number') fail(`"${a.property}" is not a numeric property of this ${c.kind} clip`);
       const dur = clipDur(c);
       const mode = a.mode ?? 'replace';
       if (mode !== 'clear' && !a.keyframes?.length) fail('Give keyframes (or mode "clear")');
-      const keys: Keyframe[] = (a.keyframes ?? []).map((k: Args) => ({ t: r3(Math.max(0, Math.min(dur, k.time))), v: k.value, ease: k.ease ?? 'inout' }));
+      // One keyframe per moment: of two at the same time (or both past the end) the later one counts.
+      const keys: Keyframe[] = [...new Map((a.keyframes ?? []).map((k: Args) => [r3(Math.min(dur, k.time)), { t: r3(Math.min(dur, k.time)), v: k.value, ease: k.ease ?? 'inout' }])).values()] as Keyframe[];
       patchClips([c.id], (x) => {
         const kf = { ...x.kf };
         if (mode === 'clear') delete kf[a.property];
@@ -309,18 +360,19 @@ defineTools([
     name: 'apply_effect', title: 'Apply a video effect', label: (a) => `Adding ${effectById(a.effect_id)?.name ?? 'an effect'}`,
     input: obj({
       effect_id: str('Effect id from list_effects'),
-      clip_ids: ids('Clips to add it to. Leave out to add an adjustment layer that affects everything below it instead.'),
+      clip_ids: ids('Clips to add it to. Leave out (the usual way) to add a layer on the timeline that affects everything below it.'),
       style: str('Named style of the effect (see list_effects), e.g. "Red filter" for bw; params go on top of it'),
       params: obj({}, [], 'Effect params by key (see list_effects); others keep their defaults', true),
       start: num('Adjustment layer: start time (default: the playhead)', { min: 0 }),
       duration: num('Adjustment layer: length in seconds (default 3)', { min: 0.1 }),
     }, ['effect_id']),
-    description: 'Add a video effect (glow, blur, VHS, glitch, shake, film grain...) to clips, or as an adjustment layer over a time range that changes everything below it.',
+    description: 'Add a video effect (glow, blur, VHS, glitch, shake, film grain...) as a layer on the timeline that changes everything below it over a time range, like the Effects tab. With clip_ids it goes into those clips\' own effect stack instead.',
     run: (a) => {
       const def = effectById(a.effect_id);
       if (!def) fail(`No effect "${a.effect_id}" (list_effects)`);
       const style = a.style ? def!.styles?.find((s) => s.name.toLowerCase() === String(a.style).toLowerCase()) : undefined;
       if (a.style && !style) fail(def!.styles ? `${def!.name} has no style "${a.style}". Styles: ${def!.styles.map((s) => s.name).join(', ')}` : `${def!.name} has no styles`);
+      if (a.params) must(a.params, obj(Object.fromEntries(def!.params.map((p) => [p.key, num('', { min: p.min, max: p.max })]))), 'params');
       const params = { ...(style ? styleParams(def!, style.p) : defaultParams(def!)), ...(a.params ?? {}) };
       if (a.clip_ids) {
         const clips = findClips(a.clip_ids).filter((c) => c.kind !== 'audio');
@@ -331,6 +383,7 @@ defineTools([
       const id = addEffectClip(def!.id, { start: a.start ?? editor.get().time });
       if (!id) fail('Could not add the effect layer');
       patchClips([id!], (c) => ({ ...c, out: c.in + (a.duration ?? c.out - c.in), effect: { id: def!.id, params } }));
+      ownRoom([id!]);
       return reply(`Added a ${def!.name} adjustment layer`, summaries([id!])[0]);
     },
   },
@@ -412,10 +465,10 @@ defineTools([
       style: str('Look, preset or title id from list_text_styles (default "title")'),
       start: num('Timeline time (default: the playhead)', { min: 0 }),
       duration: num(`Seconds (default ${TEXT_DURATION})`, { min: 0.1 }),
-      x: num('Center x 0..1 (default from the style, usually 0.5)'),
-      y: num('Center y 0..1 (0 = top; e.g. 0.15 top title, 0.5 middle, 0.82 lower third)'),
+      x: num('Center x 0..1 (default from the style, usually 0.5)', POS),
+      y: num('Center y 0..1 (0 = top; e.g. 0.15 top title, 0.5 middle, 0.82 lower third)', POS),
       size: num('Font size in px on a 1080p canvas', { min: 6, max: 600 }),
-      color: str('Text color #rrggbb'),
+      color: color('Text color #rrggbb'),
       font: str('CSS font family, e.g. "Avenir Next" or "Georgia, serif"'),
       bold: bool('Bold'),
       align: str('Alignment', ['left', 'center', 'right']),
@@ -435,12 +488,14 @@ defineTools([
       const dur = a.duration ?? TEXT_DURATION;
       const single = specs!.length === 1;
       const start = Math.max(0, a.start ?? editor.get().time);
+      if (a.style_overrides) must(a.style_overrides, TEXT_IN, 'style_overrides');
       const ov: Partial<TextStyle> = { ...(a.style_overrides ?? {}) };
       if (a.size !== undefined) ov.size = a.size;
       if (a.color) ov.color = a.color;
       if (a.font) ov.font = a.font;
       if (a.bold !== undefined) ov.bold = a.bold;
       if (a.align) ov.align = a.align;
+      if (a.background && a.background !== 'none') must(a.background, color(''), 'background');
       if (a.background) Object.assign(ov, a.background === 'none' ? { background: false } : { background: true, bgColor: a.background });
       for (const k of [a.animation_in, a.animation_out]) if (k && !ANIMATIONS.some((x) => x.id === k)) fail(`No animation "${k}" (list_animations)`);
       const made: string[] = [];
@@ -478,6 +533,7 @@ defineTools([
         const set = new Set(made);
         const t0 = Math.min(...P().clips.filter((c) => set.has(c.id)).map((c) => c.start));
         patchClips(made, (c) => ({ ...c, out: c.in + Math.max(0.2, t0 + a.duration - c.start) }));
+        ownRoom(made);
       }
       return reply(`Inserted ${templateById(a.template_id)!.name} (${made.length} clips)`, summaries(made));
     },
@@ -491,7 +547,7 @@ defineTools([
       radius: num('Corner radius px (default 0)', { min: 0, max: 400 }),
       fit: str('fill = crop to fill each cell (default), fit = whole picture inside', ['fill', 'fit']),
       pip_size: num('Inset size, % of the short side (pip layouts, default 34)', { min: 10, max: 80 }),
-      color: str('Background color behind gaps, #rrggbb'),
+      color: color('Background color behind gaps, #rrggbb'),
     }, ['layout_id']),
     description: 'Arrange overlapping clips as a split screen, grid or picture-in-picture (moves, scales and crops each clip; still editable afterwards).',
     run: (a) => {
@@ -511,7 +567,7 @@ defineTools([
       sticker_id: str('Sticker id from list_stickers'),
       start: num('Timeline time (default: the playhead)', { min: 0 }),
       duration: num('Seconds (default 3)', { min: 0.1 }),
-      x: num('Center x 0..1'), y: num('Center y 0..1'), scale: num('Size % (default 100)', { min: 1, max: 1000 }),
+      x: num('Center x 0..1', POS), y: num('Center y 0..1', POS), scale: num('Size % (default 100)', { min: 1, max: 1000 }),
     }, ['sticker_id']),
     description: 'Add a built-in sticker (emoji, arrow, shape) as an overlay.',
     run: (a) => {
@@ -519,6 +575,7 @@ defineTools([
       const id = addSticker(a.sticker_id, { start: a.start ?? editor.get().time });
       if (!id) fail('Could not add the sticker');
       patchClips([id!], (c) => ({ ...c, ...(a.duration ? { out: c.in + a.duration } : {}), ...(a.x !== undefined ? { x: a.x } : {}), ...(a.y !== undefined ? { y: a.y } : {}), ...(a.scale ? { scale: a.scale } : {}) }));
+      ownRoom([id!]);
       return reply('Added the sticker', summaries([id!])[0]);
     },
   },
@@ -530,7 +587,7 @@ defineTools([
       width: int('Exact width (with height, instead of aspect)', { min: 16, max: 8192 }),
       height: int('Exact height', { min: 16, max: 8192 }),
       fps: num('Frame rate', { min: 1, max: 120 }),
-      background: str('Background color #rrggbb (shows behind letterboxed clips)'),
+      background: color('Background color #rrggbb (shows behind letterboxed clips)'),
       background_mode: str('color, blur (a blurred copy of the picture fills the bars), image, or transparent (nothing: kept as alpha by prores4444 / webm / png exports)', ['color', 'blur', 'image', 'transparent']),
       background_blur: num('0..100 for blur mode', { min: 0, max: 100 }),
     }),
@@ -555,7 +612,7 @@ defineTools([
   },
   {
     name: 'add_marker', title: 'Add a marker', label: () => 'Adding a marker',
-    input: obj({ time: num('Timeline time (s)', { min: 0 }), note: str('Label (markers with notes become YouTube chapters in the export)'), color: str('#rrggbb') }, ['time']),
+    input: obj({ time: num('Timeline time (s)', { min: 0 }), note: str('Label (markers with notes become YouTube chapters in the export)'), color: color('#rrggbb') }, ['time']),
     description: 'Add a timeline marker with an optional note. Markers with notes are written as YouTube chapters next to exported videos.',
     run: (a) => {
       const id = addMarker(a.time, a.color ?? MARKER_COLORS[0]);
@@ -587,6 +644,7 @@ defineTools([
     run: (a) => {
       const t = P().tracks.find((x) => x.id === a.track_id);
       if (!t) fail(`No track ${a.track_id}. describe_timeline lists the track ids.`);
+      if (a.name !== undefined && !a.name.trim()) fail('The track name is empty');
       const patch: Args = {};
       for (const k of ['name', 'hidden', 'muted', 'solo', 'volume', 'pan']) if (a[k] !== undefined) patch[k] = a[k];
       if (Object.keys(patch).length) setProject((p) => ({ ...p, tracks: p.tracks.map((x) => (x.id === a.track_id ? { ...x, ...patch } : x)) }));

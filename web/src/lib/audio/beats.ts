@@ -62,7 +62,8 @@ export async function cutToBeats(every: 1 | 2 | 4): Promise<string> {
     const main = mainTrack(p0);
     clips = p0.clips.filter((c) => c.track === main?.id && c.start < clipEnd(music) && clipEnd(c) > music.start);
   }
-  clips = clips.filter((c) => !c.curve).sort((a, b) => a.start - b.start);
+  const locked = new Set(p0.tracks.filter((t) => t.locked).map((t) => t.id));
+  clips = clips.filter((c) => !c.curve && !locked.has(c.track)).sort((a, b) => a.start - b.start);
   if (!clips.length) throw new Error('Select the video clips to cut to the beat');
   const { bpm, times } = await beatsOf(music);
   if (times.length < 2) throw new Error('No clear beat found in the music');
