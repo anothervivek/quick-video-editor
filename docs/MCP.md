@@ -63,13 +63,22 @@ Long tasks report progress (`notifications/progress`) when the client sends a pr
 
 ## Tools
 
+### Save tokens (lean mode, on by default)
+
+Listing all 124 tools costs a client about 24k tokens of context before it does anything. With **Settings → AI assistants → Save tokens** on, the server lists only the ~22 core tools (timeline, clips, text, effects, captions, silences, frames, export, undo) plus two helpers, about 6.7k tokens:
+
+- `find_tools`: search the rest by keyword (`query: "color grade"`) or get full schemas by name (`names: ["auto_color"]`). With no arguments it lists every tool as a one-line signature.
+- `run_tool`: run any tool by name with its arguments. Undo, history labels, validation and the activity log work exactly as for a listed tool.
+
+The server instructions tell the assistant about this. Turning the switch off sends `tools/list_changed` and every tool is listed again. The Settings status shows both costs.
+
 **Inspect**: `describe_timeline`, `get_project`, `get_clip`, `list_media`, `get_transcript`, `get_job_status`, `cancel_job`, `list_effects`, `list_transitions`, `list_animations`, `list_text_styles`, `list_templates`, `list_layouts`, `list_stickers`, `list_audio_effects`, `list_sound_effects`, `list_export_presets`
 
 **See**: `render_frame` (a frame as an image, exactly as it will export), `render_contact_sheet` (a labeled grid of frames)
 
 **Media**: `import_media` (copy files from disk into the media library, optionally onto the timeline)
 
-**Edit**: `add_to_timeline`, `split_clip`, `trim_clip`, `move_clip`, `delete_clips`, `duplicate_clips`, `set_clip_properties`, `set_keyframes`, `apply_effect`, `remove_effects`, `apply_transition`, `apply_animation`, `add_text`, `apply_template`, `apply_layout`, `add_sticker`, `set_canvas`, `add_marker`, `delete_markers`, `set_track`, `select_clips`, `seek`, `play`, `pause`, `undo`, `redo`
+**Edit**: `add_to_timeline`, `split_clip`, `trim_clip`, `move_clip`, `delete_clips`, `duplicate_clips`, `set_clip_properties` (including `speed_curve`: one of the 16 built-in speed ramps such as `velocity`, `bullet`, `whoosh`, or `none`), `set_keyframes`, `apply_effect`, `remove_effects`, `apply_transition`, `apply_animation`, `add_text`, `apply_template`, `apply_layout`, `add_sticker`, `set_canvas`, `add_marker`, `delete_markers`, `set_track`, `select_clips`, `seek`, `play`, `pause`, `undo`, `redo`
 
 **Pro editing**: `group_clips`, `ungroup_clips`, `make_compound`, `break_compound`, `rename_compound`, `open_compound`, `close_compound`, `enable_clips`, `label_clips`, `ripple_trim`, `roll_edit`, `slip_clip`, `slide_clip`, `list_history`, `jump_history`. `set_track` also locks, renames, reorders and sizes tracks; clips on locked tracks can't be edited until the track is unlocked.
 

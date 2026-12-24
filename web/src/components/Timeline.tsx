@@ -18,6 +18,7 @@ import { ClipBlock, ClipHandlers } from './timeline/ClipBlock';
 import { TrackHead } from './timeline/TrackHead';
 import { Toolbar } from './timeline/Toolbar';
 import { CutLayer, TransitionPicker } from './timeline/Transitions';
+import { timelineBeats, useTimelineBeats } from '../lib/audio/beatgrid';
 import { MarkerEditor, MarkerFlags, MarkerLines } from './timeline/Markers';
 import { ContextMenu, MenuState } from './timeline/ContextMenu';
 import { Anchor } from './timeline/Popover';
@@ -88,6 +89,7 @@ function snapPoints(p: Project, ignore: Set<string>, playhead: number) {
   const pts = [0, playhead];
   for (const m of p.markers) pts.push(m.t);
   for (const c of p.clips) if (!ignore.has(c.id)) pts.push(c.start, clipEnd(c));
+  for (const b of timelineBeats(p)) pts.push(b); // music beats (ticks on music clips)
   return pts;
 }
 
@@ -127,6 +129,7 @@ function useHoverPreview(): [boolean, (v: boolean) => void] {
 
 export function Timeline() {
   const project = useEditor((s) => s.project);
+  const beats = useTimelineBeats(project);
   const selection = useEditor((s) => s.selection);
   const selectedTransition = useEditor((s) => s.selectedTransition);
   const ppsSetting = useEditor((s) => s.pps);
@@ -841,7 +844,7 @@ export function Timeline() {
                   <div key={g.id} className={'tlx-groupband' + (g.top === track.id ? ' tag' : '')} style={{ left: g.start * pps - 2, width: (g.end - g.start) * pps + 4 }} />
                 ))}
                 {track.type === 'media' && (
-                  <CutLayer project={project} track={track.id} pps={pps} selectedTransition={selectedTransition} dropCut={dropCut} onOpen={openPicker} />
+                  <CutLayer project={project} track={track.id} pps={pps} selectedTransition={selectedTransition} dropCut={dropCut} onOpen={openPicker} beats={beats} />
                 )}
                 {ghost?.track === track.id && (
                   <div className={'tl-ghost' + (ghost.ok ? '' : ' bad')} style={{ left: ghost.start * pps, width: ghost.dur * pps }} />

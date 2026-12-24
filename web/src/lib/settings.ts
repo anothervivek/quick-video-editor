@@ -16,6 +16,8 @@ export interface Settings {
   keymap: Record<string, string[]>; // only the changed actions
   updateUrl: string;
   tourDone: boolean;
+  /** AI assistants see a short core tool list plus find_tools / run_tool. */
+  mcpLean: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -28,6 +30,7 @@ export const DEFAULT_SETTINGS: Settings = {
   keymap: {},
   updateUrl: '',
   tourDone: false,
+  mcpLean: true,
 };
 
 /** Theme accents: [accent, ink on accent, hover]. */

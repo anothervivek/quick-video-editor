@@ -123,3 +123,4 @@
 
 .extract { display: flex; flex-direction: column; gap: 8px; }
 .extract select { width: 100%; }
+.lib-section.drop-over { outline: 1.5px dashed var(--accent); outline-offset: 2px; border-radius: 8px; }

@@ -2,6 +2,8 @@
 // effects, transitions, animations, text, templates, layouts, canvas, markers,
 // tracks, undo and the transport. Each call is one undo step.
 
+import { SPEED_CURVES } from '../speed-curves';
+import { retime } from '../../components/inspector/retime';
 import { editor, setProject, undo, redo, refreshMedia } from '../editor';
 import { MediaItem } from '../api';
 import * as actions from '../actions';
@@ -79,6 +81,7 @@ const PROPS = obj({
   fadeIn: num('Fade in seconds (picture and sound)', { min: 0 }),
   fadeOut: num('Fade out seconds', { min: 0 }),
   speed: num('Constant speed 0.1..100 (changes the clip length; later clips move)', { min: 0.1, max: 100 }),
+  speed_curve: str('Speed ramp preset, or "none" (changes the clip length; later clips move)', ['none', ...SPEED_CURVES.map((c) => c.id)]),
   reverse: bool('Play backwards (video/audio)'),
   preservePitch: bool('Keep the voice pitch when the speed changes'),
   freeze: bool('Show a still of the first frame'),
@@ -241,7 +244,7 @@ defineTools([
   {
     name: 'set_clip_properties', title: 'Set clip properties', label: () => 'Adjusting clips',
     input: obj({ clip_ids: ids(), properties: PROPS }, ['clip_ids', 'properties']),
-    description: `Change settings of one or more clips: position (x, y), scale, rotation, opacity, fit, flip, blend mode, crop, mask, green screen (chroma), color adjust (${ADJUST_FIELDS}), text style (text clips), volume, fades, speed, reverse, freeze, stabilize, background removal. Values are set (not added); keyframed properties get overwritten everywhere, use set_keyframes to animate.`,
+    description: 'Change settings of clips: transform, opacity, blend, crop, mask, green screen, color adjust, text style, volume, fades, speed or speed ramp, reverse, freeze, stabilize, background removal. Only the fields you pass change; values are set (not added) and replace keyframes (use set_keyframes to animate).',
     run: (a) => {
       const clips = findClips(a.clip_ids);
       const pr = a.properties as Args;
@@ -251,8 +254,15 @@ defineTools([
         if (!timed.length) fail('speed only applies to video and audio clips');
         setSpeed(pr.speed, timed.map((c) => c.id));
       }
+      if (pr.speed_curve !== undefined) {
+        const def = SPEED_CURVES.find((c) => c.id === pr.speed_curve);
+        const timed = clips.filter((c) => (c.kind === 'video' || c.kind === 'audio') && !c.freeze);
+        if (!timed.length) fail('speed_curve only applies to video and audio clips');
+        for (const c of timed) retime(c.id, { curve: def ? def.pts.map((q) => ({ ...q })) : null }, true);
+      }
       const rest = { ...pr };
       delete rest.speed;
+      delete rest.speed_curve;
       if (Object.keys(rest).length) {
         // Overwrite keyframed numeric props so the value sticks.
         patchClips(a.clip_ids, (c) => {

@@ -29,7 +29,7 @@ export function mergeRanges(ranges: { t0: number; t1: number }[], join = 0.005):
  * clips inside are dropped, clips across an edge are trimmed, clips spanning
  * the whole range are split around it, later clips and markers move left.
  */
-export function removeTimeRange(p: Project, t0: number, t1: number): Project {
+export function removeTimeRange(p: Project, t0: number, t1: number, keepWhole?: (c: Clip) => boolean): Project {
   const d = t1 - t0;
   if (d <= EPS) return p;
   const locked = lockedTracks(p);
@@ -37,6 +37,8 @@ export function removeTimeRange(p: Project, t0: number, t1: number): Project {
   for (const c of p.clips) {
     if (locked.has(c.track)) { clips.push(c); continue; }
     const s = c.start, e = clipEnd(c);
+    // A music bed across the cut keeps playing; only its end comes in.
+    if (s < t0 && e > t1 && keepWhole?.(c)) { clips.push(trimClip(c, 'r', e - d)); continue; }
     if (e <= t0 + EPS) { clips.push(c); continue; }
     if (s >= t1 - EPS) { clips.push({ ...c, start: s - d }); continue; }
     if (s >= t0 - EPS && e <= t1 + EPS) continue; // inside: gone
@@ -62,12 +64,12 @@ export function removeTimeRange(p: Project, t0: number, t1: number): Project {
 }
 
 /** Remove several timeline ranges (merged first, removed from the last to the first). Returns the project and seconds removed. */
-export function removeTimeRanges(p: Project, ranges: { t0: number; t1: number }[]): { project: Project; removed: number } {
+export function removeTimeRanges(p: Project, ranges: { t0: number; t1: number }[], keepWhole?: (c: Clip) => boolean): { project: Project; removed: number } {
   const merged = mergeRanges(ranges);
   let out = p;
   let removed = 0;
   for (let i = merged.length - 1; i >= 0; i--) {
-    out = removeTimeRange(out, merged[i].t0, merged[i].t1);
+    out = removeTimeRange(out, merged[i].t0, merged[i].t1, keepWhole);
     removed += merged[i].t1 - merged[i].t0;
   }
   return { project: out, removed };

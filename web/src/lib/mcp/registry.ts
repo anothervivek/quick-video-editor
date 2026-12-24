@@ -53,7 +53,8 @@ export function manifest() {
     title: t.title,
     description: t.description,
     inputSchema: t.input,
-    annotations: { title: t.title, readOnlyHint: !!t.readOnly, destructiveHint: !!t.destructive, openWorldHint: false },
+    // Only what differs from the MCP defaults (readOnly false, destructive true, openWorld true).
+    annotations: t.readOnly ? { readOnlyHint: true, openWorldHint: false } : { destructiveHint: !!t.destructive, openWorldHint: false },
   }));
 }
 
@@ -68,7 +69,7 @@ export const arr = (items: JsonSchema, description: string, o: { min?: number; m
   ({ type: 'array', items, description, ...(o.min !== undefined ? { minItems: o.min } : {}), ...(o.max !== undefined ? { maxItems: o.max } : {}) });
 export const obj = (properties: Record<string, JsonSchema>, required: string[] = [], description?: string, extra = false): JsonSchema =>
   ({ type: 'object', properties, ...(required.length ? { required } : {}), ...(description ? { description } : {}), additionalProperties: extra });
-export const ids = (description = 'Clip ids (from get_project / describe_timeline)') => arr({ type: 'string' }, description, { min: 1 });
+export const ids = (description = 'Clip ids (describe_timeline)') => arr({ type: 'string' }, description, { min: 1 });
 
 // ---------------------------------------------------------------- validation
 

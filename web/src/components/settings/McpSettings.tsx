@@ -4,6 +4,8 @@
 import { useEffect, useState } from 'react';
 import { Check, Copy, KeyRound, RefreshCw, Sparkles } from 'lucide-react';
 import { toast } from '../../lib/editor';
+import { flushSettings, updateSettings } from '../../lib/settings';
+import { Switch } from '../Controls';
 import './McpSettings.css';
 
 interface Status {
@@ -12,6 +14,8 @@ interface Status {
   token: string;
   pageConnected: boolean;
   tools: number;
+  lean: boolean;
+  tokens: { full: number; lean: number };
   clients: { name: string; connectedAt: number; lastSeen: number; calls: number }[];
   recent: { at: number; ms: number; client: string; tool: string; ok: boolean; summary: string }[];
   claudeDesktop: string;
@@ -22,6 +26,8 @@ interface Status {
   url: string;
   discoveryFile: string;
 }
+
+const k = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n));
 
 const ago = (t: number) => {
   const s = Math.max(0, Math.round((Date.now() - t) / 1000));
@@ -95,6 +101,14 @@ export function McpSettings() {
         <span className="dim">· {st.tools} tools · local only, port {st.port}</span>
         <span className="mcp-spacer" />
         <span className="dim">{live.length ? live.map((c) => `${c.name} (${c.calls} call${c.calls === 1 ? '' : 's'}, ${ago(c.lastSeen)})`).join(' · ') : 'No assistant connected yet'}</span>
+      </div>
+
+      <div className="mcp-lean">
+        <div>
+          <b>Save tokens</b>
+          <p className="dim">Assistants see {st.lean ? 'the' : ''} core tools and look up the rest when they need them: about {k(st.tokens.lean)} tokens to connect instead of {k(st.tokens.full)}. Turn off to list all {st.tools} tools.</p>
+        </div>
+        <Switch checked={st.lean} onChange={async (on) => { updateSettings({ mcpLean: on }); await flushSettings(); load(); }} label="Save tokens" />
       </div>
 
       <h4 className="mcp-sub">Claude Desktop</h4>

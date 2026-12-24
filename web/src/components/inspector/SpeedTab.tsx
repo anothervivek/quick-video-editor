@@ -7,21 +7,13 @@ import { SmoothSlowMoSection } from './SmoothSlowMo';
 import { Clip, SpeedPoint, avgSpeed, clipDur } from '../../lib/project';
 import { Section, Segmented, Slider, Switch } from '../Controls';
 import { retime } from './retime';
+import { SPEED_CURVES, smoothCurve } from '../../lib/speed-curves';
 
 const RIPPLE_KEY = 'qve.speed.ripple';
 const fmtX = (s: number) => (s >= 10 ? s.toFixed(0) : s >= 1 ? s.toFixed(s % 1 ? 2 : 1).replace(/0$/, '') : s.toFixed(2)) + '×';
 const fmtS = (s: number) => `${s.toFixed(s < 10 ? 2 : 1)} s`;
 
-/** Our own speed curve presets (y = speed multiplier at x = position through the source). */
-export const SPEED_CURVES: { id: string; name: string; pts: SpeedPoint[] }[] = [
-  { id: 'speed-up', name: 'Speed up', pts: [{ x: 0, y: 0.4 }, { x: 0.5, y: 1 }, { x: 1, y: 3 }] },
-  { id: 'slow-down', name: 'Slow down', pts: [{ x: 0, y: 3 }, { x: 0.5, y: 1 }, { x: 1, y: 0.4 }] },
-  { id: 'pulse', name: 'Pulse', pts: [{ x: 0, y: 1 }, { x: 0.25, y: 3 }, { x: 0.5, y: 0.6 }, { x: 0.75, y: 3 }, { x: 1, y: 1 }] },
-  { id: 'hero', name: 'Hero', pts: [{ x: 0, y: 2.5 }, { x: 0.38, y: 2.5 }, { x: 0.46, y: 0.3 }, { x: 0.58, y: 0.3 }, { x: 0.66, y: 2.5 }, { x: 1, y: 2.5 }] },
-  { id: 'burst-in', name: 'Burst in', pts: [{ x: 0, y: 6 }, { x: 0.25, y: 1 }, { x: 1, y: 1 }] },
-  { id: 'burst-out', name: 'Burst out', pts: [{ x: 0, y: 1 }, { x: 0.75, y: 1 }, { x: 1, y: 6 }] },
-  { id: 'drift', name: 'Drift', pts: [{ x: 0, y: 0.5 }, { x: 0.5, y: 1.6 }, { x: 1, y: 0.5 }] },
-];
+export { SPEED_CURVES, smoothCurve } from '../../lib/speed-curves';
 
 const sameCurve = (a: SpeedPoint[] | null, b: SpeedPoint[]) => !!a && a.length === b.length && a.every((p, i) => Math.abs(p.x - b[i].x) < 1e-4 && Math.abs(p.y - b[i].y) < 1e-4);
 
@@ -148,7 +140,10 @@ function CurveSection({ clip, apply }: { clip: Clip; apply: (p: Partial<Clip>, k
         )}
       </div>
       <SpeedCurveEditor clip={clip} onChange={(curve) => apply({ curve }, `curve:${clip.id}`)} />
-      <span className="hint inline">Drag a point to change the speed there · double-click the line to add a point · double-click a point to remove it</span>
+      <div className="row space speed-graph-foot">
+        <span className="hint inline">Drag points · double-click the line to add one, a point to remove it</span>
+        {clip.curve && clip.curve.length >= 3 && <button className="btn sm ghost" title="Round off the corners between points" onClick={() => apply({ curve: smoothCurve(clip.curve!) })}>Smooth</button>}
+      </div>
     </Section>
   );
 }
@@ -185,23 +180,26 @@ function SpeedCurveEditor({ clip, onChange }: { clip: Clip; onChange: (pts: Spee
   };
   const round = (y: number) => Math.round(y * 100) / 100;
 
+  const [live, setLive] = useState<{ i: number; y: number } | null>(null);
   const drag = (i: number, start: SpeedPoint[]) => {
     const end = i === 0 || i === start.length - 1;
+    setLive({ i, y: start[i].y });
     const move = (ev: PointerEvent) => {
       const q = toPt(ev);
       const lo = i > 0 ? start[i - 1].x + 0.02 : 0;
       const hi = i < start.length - 1 ? start[i + 1].x - 0.02 : 1;
       const next = start.map((p) => ({ ...p }));
       next[i] = { x: end ? next[i].x : Math.min(hi, Math.max(lo, q.x)), y: round(q.y) };
+      setLive({ i, y: next[i].y });
       onChange(next);
     };
-    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+    const up = () => { setLive(null); window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
   };
 
   const add = (e: React.MouseEvent) => {
-    if ((e.target as Element).tagName === 'circle' || pts.length >= 12) return;
+    if ((e.target as Element).tagName === 'circle' || pts.length >= 16) return;
     const q = toPt(e);
     let i = 1;
     while (i < pts.length - 1 && pts[i].x < q.x) i++;
@@ -234,6 +232,7 @@ function SpeedCurveEditor({ clip, onChange }: { clip: Clip; onChange: (pts: Spee
             onDoubleClick={(e) => { e.stopPropagation(); if (i > 0 && i < pts.length - 1) onChange(pts.filter((_, j) => j !== i)); }}
           />
         ))}
+        {live && pts[live.i] && <span className="speed-drag-val" style={{ left: `${pts[live.i].x * 100}%`, top: `${(yPix(pts[live.i].y) / H) * 100}%` }}>{fmtX(live.y)}</span>}
       </div>
       </div>
     </div>

@@ -12,6 +12,7 @@ import { stabOf } from '../../lib/stabilize';
 import { SmoothBadge } from '../inspector/SmoothSlowMo';
 import { fmtTime } from '../Controls';
 import { Stabilize } from '../Icons';
+import { useClipBeats } from '../../lib/audio/beatgrid';
 import { Waveform } from './Waveform';
 import { useAudioView } from '../../lib/audio/actions';
 import { audioOf, fxDef } from '../../lib/audio/fx';
@@ -83,6 +84,7 @@ export const ClipBlock = memo(function ClipBlock({ clip, pps, selected, focus, i
       {clip.kind === 'video' && item && <Filmstrip clip={clip} item={item} pps={pps} width={w} h={inner} />}
       {clip.kind === 'image' && item && <div className="tl-image" style={{ backgroundImage: `url(${api.thumbUrl(item.name)})` }} />}
       {clip.kind === 'audio' && item && <Waveform clip={clip} pps={pps} width={w} />}
+      {clip.kind === 'audio' && item && <BeatTicks clip={clip} pps={pps} duration={item.duration} />}
       {clip.kind === 'video' && item?.hasAudio && !clip.freeze && <Waveform clip={clip} pps={pps} width={w} band={tall ? 30 : 15} />}
       {clip.kind === 'sticker' && clip.sticker && <StickerStrip id={clip.sticker} width={w} h={inner} />}
       {clip.kind === 'compound' && seq && <NestView clip={clip} seq={seq} pps={pps} h={inner} />}
@@ -209,6 +211,20 @@ function StickerStrip({ id, width, h }: { id: string; width: number; h: number }
   return (
     <div className="tlx-stk">
       {Array.from({ length: n }, (_, i) => <img key={i} src={url} alt="" style={{ left: 8 + i * step, width: size, height: size }} />)}
+    </div>
+  );
+}
+
+/** The music's beat as ticks (taller on every 4th beat). Thins out when zoomed far out. */
+function BeatTicks({ clip, pps, duration }: { clip: Clip; pps: number; duration: number }) {
+  const { times, bpm } = useClipBeats(clip, duration);
+  if (!times.length) return null;
+  const gap = (60 / Math.max(1, bpm)) * pps; // px between beats
+  const step = gap >= 5 ? 1 : gap * 4 >= 5 ? 4 : 0;
+  if (!step) return null;
+  return (
+    <div className="tl-beats" title={`${Math.round(bpm)} BPM`}>
+      {times.map((t, i) => (i % step ? null : <i key={i} className={i % 4 === 0 ? 'bar' : undefined} style={{ left: (t - clip.start) * pps }} />))}
     </div>
   );
 }

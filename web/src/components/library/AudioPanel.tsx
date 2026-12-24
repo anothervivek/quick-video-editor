@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Mic, Music, Pause, Play, Plus, Search, Square, Upload, AudioLines } from 'lucide-react';
 import { editor, toast, useEditor } from '../../lib/editor';
-import { importFiles } from '../../lib/actions';
 import * as engine from '../../lib/engine';
 import { MediaItem } from '../../lib/api';
-import { addAudioAt, extractClipAudio, listSfx, saveVoiceover, SfxEntry, sfxUrl, useSfx } from '../../lib/library-actions';
+import { addAudioAt, extractClipAudio, importAudioFiles, listSfx, saveVoiceover, SfxEntry, sfxUrl, useSfx } from '../../lib/library-actions';
 import { dnd } from '../Timeline';
 import { fmtTime } from '../Controls';
 import { PanelHead } from './PanelHead';
@@ -95,16 +94,22 @@ function YourMusic() {
   const input = useRef<HTMLInputElement>(null);
   const audio = useMemo(() => media.filter((m) => m.kind === 'audio' && !m.error && !/\(SFX( \d+)?\)\.m4a$/.test(m.name)), [media]);
   const shown = audio.filter((m) => !query || m.name.toLowerCase().includes(query.toLowerCase()));
+  const [over, setOver] = useState(false);
   const pick = async (files: File[]) => {
-    await importFiles(files, 'media');
+    await importAudioFiles(files);
     editor.set({ leftTab: 'audio' });
   };
   return (
-    <section className="lib-section">
+    <section
+      className={'lib-section' + (over ? ' drop-over' : '')}
+      onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); e.stopPropagation(); setOver(true); } }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => { if (!e.dataTransfer.files.length) return; e.preventDefault(); e.stopPropagation(); setOver(false); pick([...e.dataTransfer.files]); }}
+    >
       <header>
         <h3>Your music</h3>
-        <button className="btn sm" onClick={() => input.current?.click()}><Upload size={12} /> Import</button>
-        <input ref={input} type="file" multiple accept="audio/*,.mp3,.wav,.m4a,.aac,.flac,.ogg,.aiff,.aif,.opus" hidden onChange={(e) => { pick([...(e.target.files ?? [])]); e.target.value = ''; }} />
+        <button className="btn sm" onClick={() => input.current?.click()} title="Music or voice files, or a video to use its sound"><Upload size={12} /> Import</button>
+        <input ref={input} type="file" multiple accept="audio/*,video/*,.mp3,.wav,.m4a,.aac,.flac,.ogg,.aiff,.aif,.opus,.mov,.mkv" hidden onChange={(e) => { pick([...(e.target.files ?? [])]); e.target.value = ''; }} />
       </header>
       {audio.length > 6 && (
         <div className="search">
@@ -115,8 +120,8 @@ function YourMusic() {
       {audio.length === 0 ? (
         <button className="drop-card" onClick={() => input.current?.click()} style={{ padding: '16px 12px' }}>
           <Music size={18} />
-          <b>Import music or voice files</b>
-          <span>MP3, WAV, M4A, AAC, FLAC…</span>
+          <b>Import music, or drop files here</b>
+          <span>MP3, WAV, M4A, FLAC… or a video to use just its sound</span>
         </button>
       ) : (
         <div className="snd-list">

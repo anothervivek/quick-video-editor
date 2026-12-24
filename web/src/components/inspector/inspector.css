@@ -100,7 +100,7 @@
 .warn-hint { color: #ffb340; }
 .speed-chips { flex-wrap: wrap; }
 .speed-chips button { font-family: var(--mono); font-size: 10.5px; }
-.curve-presets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.curve-presets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; max-height: 196px; overflow-y: auto; }
 .curve-presets button {
   display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 5px; border-radius: 7px;
   border: 1px solid var(--line-2); color: var(--muted); font-size: 9.5px; text-align: center; min-width: 0;
@@ -111,7 +111,7 @@
 .curve-thumb { width: 100%; height: 26px; display: block; background: #0c0c0e; border-radius: 4px; }
 .speed-graph { display: grid; grid-template-columns: auto 1fr; gap: 6px; }
 .speed-axis { display: flex; flex-direction: column; justify-content: space-between; font: 9.5px var(--mono); color: var(--dim); padding: 0 0 0; }
-.speed-plot { position: relative; height: 140px; }
+.speed-plot { position: relative; height: 180px; }
 .speed-curve { width: 100%; height: 100%; display: block; background: #0a0a0c; border: 1px solid var(--line-2); border-radius: 6px; cursor: copy; }
 .speed-points { position: absolute; inset: 0; pointer-events: none; }
 .speed-pt {
@@ -220,3 +220,6 @@ body.eyedropper, body.eyedropper * { cursor: crosshair !important; }
 .panel.right .btn svg { flex: none; }
 .crop-row { justify-content: space-between; gap: 10px; }
 .crop-row .crop-preview { align-self: auto; }
+
+.speed-graph-foot { gap: 8px; align-items: center; }
+.speed-drag-val { position: absolute; transform: translate(-50%, -150%); padding: 2px 6px; border-radius: 4px; background: var(--accent); color: #031314; font: 600 10.5px var(--mono); pointer-events: none; white-space: nowrap; }

@@ -1,6 +1,7 @@
-import { memo } from 'react';
+import { Fragment, memo } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { useEditor } from '../../lib/editor';
+import { cutOnBeat } from '../../lib/audio/beatgrid';
 import { Clip, Project } from '../../lib/project';
 import { TRANSITIONS, TRANSITION_CATEGORIES, TransitionDef, transitionById } from '../../lib/transitions';
 import { cutsOn, maxTransitionDur, removeTransition, setTransition, setTransitionDur } from '../../lib/timeline-actions';
@@ -9,8 +10,8 @@ import { Anchor, Popover, anchorOf } from './Popover';
 import './Timeline.css';
 
 /** Cut handles and transition markers on one lane. */
-export const CutLayer = memo(function CutLayer({ project, track, pps, selectedTransition, dropCut, onOpen }: {
-  project: Project; track: string; pps: number; selectedTransition: string | null; dropCut: string | null;
+export const CutLayer = memo(function CutLayer({ project, track, pps, selectedTransition, dropCut, onOpen, beats }: {
+  project: Project; track: string; pps: number; selectedTransition: string | null; dropCut: string | null; beats: number[];
   onOpen: (clipId: string, anchor: Anchor) => void;
 }) {
   const cuts = cutsOn(project, track);
@@ -19,12 +20,14 @@ export const CutLayer = memo(function CutLayer({ project, track, pps, selectedTr
       {cuts.map(({ t, to }) => {
         const tr = to.transition;
         const hot = dropCut === to.id;
+        const beat = cutOnBeat(t, project, beats);
+        const dot = beat && <i className={'tlx-beat ' + beat} style={{ left: t * pps }} title={beat === 'on' ? 'This cut is on the beat' : 'This cut is off the beat (snap it to a beat tick on the music)'} />;
         if (tr) {
           const def = transitionById(tr.id);
           const w = Math.max(16, tr.dur * pps);
           return (
+            <Fragment key={to.id}>{dot}
             <button
-              key={to.id}
               className={'tlx-trans' + (selectedTransition === to.id ? ' on' : '') + (hot ? ' hot' : '')}
               style={{ left: t * pps - w / 2, width: w }}
               title={`${def?.name ?? 'Transition'} · ${tr.dur.toFixed(2)} s · click to change`}
@@ -33,17 +36,19 @@ export const CutLayer = memo(function CutLayer({ project, track, pps, selectedTr
             >
               <svg viewBox="0 0 20 12" preserveAspectRatio="none"><path d="M1 1L10 6L1 11ZM19 1L10 6L19 11Z" /></svg>
             </button>
+            </Fragment>
           );
         }
         return (
+          <Fragment key={to.id}>{dot}
           <button
-            key={to.id}
             className={'tlx-cut' + (hot ? ' hot' : '')}
             style={{ left: t * pps }}
             title="Add a transition"
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => onOpen(to.id, anchorOf(e.currentTarget))}
           ><Plus size={11} strokeWidth={2.6} /></button>
+          </Fragment>
         );
       })}
     </>

@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import express from 'express';
+import { EventEmitter } from 'node:events';
 import { DATA, DIRS, ROOT, safeJoin } from './paths.js';
 import { run } from './media.js';
 
@@ -33,7 +34,11 @@ export const DEFAULT_SETTINGS = {
   keymap: {}, // action id -> combos (only the ones changed from the defaults)
   updateUrl: '', // version file to compare with; '' = Check for Updates opens the releases page
   tourDone: false,
+  mcpLean: true, // AI assistants see a short core tool list plus find_tools / run_tool (far fewer tokens)
 };
+
+/** Fires 'change' (next, previous) after the settings are saved. */
+export const settingsEvents = new EventEmitter();
 
 export function readSettings() {
   try {
@@ -89,7 +94,8 @@ export function registerSettings(app, h) {
 
   app.put('/api/settings', express.json({ limit: '1mb' }), h((req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const next = { ...readSettings() };
+    const prev = readSettings();
+    const next = { ...prev };
     for (const k of Object.keys(DEFAULT_SETTINGS)) if (k in body) next[k] = body[k];
     if (next.exportFolder && !(path.isAbsolute(String(next.exportFolder)) && fs.existsSync(String(next.exportFolder)))) {
       return res.status(400).json({ error: 'That export folder does not exist' });
@@ -97,6 +103,7 @@ export function registerSettings(app, h) {
     fs.writeFileSync(SETTINGS_FILE + '.tmp', JSON.stringify(next, null, 2));
     fs.renameSync(SETTINGS_FILE + '.tmp', SETTINGS_FILE);
     applyExportFolder(next);
+    settingsEvents.emit('change', next, prev);
     res.json(next);
   }));
 

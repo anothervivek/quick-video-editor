@@ -23,6 +23,7 @@ import { MEDIA_EXT } from '../media.js';
 import { createBridge } from './bridge.js';
 import { promptList, getPrompt } from './prompts.js';
 import { discoveryFile, writeDiscovery, clearDiscovery } from './discovery.mjs';
+import { readSettings, settingsEvents } from '../settings.js';
 
 export const SERVER_NAME = 'quick-video-editor';
 const TOKEN_FILE = path.join(DATA, '.mcp-token');
@@ -35,6 +36,53 @@ const INSTRUCTIONS = `Quick Video Editor is a desktop video editor that is open 
 - Library ids (effects, transitions, text looks, templates, layouts, audio effects, export presets) come from the list_* tools; don't guess them.
 - Long jobs (captions, filler-word cuts, auto reframe, stabilize, export) report progress; if a job is still running when the tool returns, poll get_job_status / get_export_status with the job id.
 - Local files are brought in with import_media (absolute paths); they are copied into the editor's media folder.`;
+
+const LEAN_NOTE = `
+- Only the core tools are listed. Many more exist (color, audio mixing, keyframes, transcript editing, multicam, templates, versions, review, projects): find_tools searches them, run_tool runs one.`;
+
+/** Tools always listed in lean mode: enough for most edits. */
+const CORE = [
+  'describe_timeline', 'get_clip', 'list_media', 'import_media', 'add_to_timeline', 'split_clip', 'trim_clip', 'move_clip',
+  'delete_clips', 'set_clip_properties', 'add_text', 'apply_effect', 'apply_transition', 'generate_captions', 'remove_silences',
+  'shorten_pauses', 'render_frame', 'export', 'get_export_status', 'get_job_status', 'seek', 'undo',
+];
+
+/** One compact line per tool: name(arg*, arg?) - first sentence. */
+function signature(t) {
+  const props = t.inputSchema?.properties ?? {};
+  const req = new Set(t.inputSchema?.required ?? []);
+  const type = (s) => (s?.enum ? s.enum.slice(0, 6).join('|') + (s.enum.length > 6 ? '|…' : '') : s?.type === 'array' ? `${s.items?.type ?? 'any'}[]` : s?.type ?? 'any');
+  const args = Object.entries(props).map(([k, v]) => `${k}${req.has(k) ? '' : '?'}:${type(v)}`).join(', ');
+  const first = String(t.description || '').split(/(?<=\.)\s/)[0].slice(0, 160);
+  return `${t.name}(${args}) - ${first}`;
+}
+
+const META = [
+  {
+    name: 'find_tools',
+    title: 'Find more tools',
+    description: 'Search the editor\'s other tools by what you want to do ("color", "keyframe", "music", "transcript", "template", "version") and get one line each: name(args, ?=optional) - what it does. Pass names to get their full input schemas. Then call them with run_tool.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Words to match against tool names and descriptions (empty: list every tool name)' },
+        names: { type: 'array', items: { type: 'string' }, description: 'Exact tool names to get full schemas for' },
+      },
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: 'run_tool',
+    title: 'Run a tool',
+    description: 'Run any editor tool by name (from find_tools) with its arguments. Same result as calling it directly.',
+    inputSchema: {
+      type: 'object',
+      properties: { name: { type: 'string', description: 'Tool name' }, arguments: { type: 'object', description: 'Its arguments' } },
+      required: ['name'],
+    },
+    annotations: { destructiveHint: true, openWorldHint: false },
+  },
+];
 
 const SAMPLE_RESOURCES = [
   { uri: 'qve://project', name: 'project', title: 'Open project (JSON)', description: 'The open edit: canvas, tracks, clips, markers', mimeType: 'application/json' },
@@ -139,10 +187,9 @@ export function registerMcp(app, { onNeedWindow } = {}) {
   const sessions = new Map(); // id -> { transport, server, client, connectedAt, lastSeen, calls }
   const recent = []; // last tool calls, newest first
 
-  const bridge = createBridge({
-    onNeedWindow,
-    onManifest: () => { for (const s of sessions.values()) s.server.sendToolListChanged().catch(() => {}); },
-  });
+  const toolsChanged = () => { for (const s of sessions.values()) s.server.sendToolListChanged().catch(() => {}); };
+  const bridge = createBridge({ onNeedWindow, onManifest: toolsChanged });
+  settingsEvents.on('change', (next, prev) => { if ((next.mcpLean !== false) !== (prev.mcpLean !== false)) toolsChanged(); });
 
   // ---- request checks
   const hostOk = (req) => {
@@ -207,10 +254,30 @@ export function registerMcp(app, { onNeedWindow } = {}) {
     },
   }];
 
-  async function listTools() {
+  async function allToolDefs() {
     const m = (await bridge.freshManifest()) ?? await bridge.waitManifest();
     const page = (m?.tools ?? []).filter((t) => !NATIVE.some((n) => n.name === t.name));
     return [...NATIVE.map(({ run, ...t }) => t), ...page];
+  }
+  const lean = () => readSettings().mcpLean !== false;
+  async function listTools() {
+    const all = await allToolDefs();
+    if (!lean()) return all;
+    return [...all.filter((t) => CORE.includes(t.name)), ...META];
+  }
+
+  async function findTools(args) {
+    const all = await allToolDefs();
+    if (Array.isArray(args.names) && args.names.length) {
+      const hit = all.filter((t) => args.names.includes(t.name)).map(({ name, description, inputSchema }) => ({ name, description, inputSchema }));
+      const miss = args.names.filter((n) => !hit.some((t) => t.name === n));
+      return { content: [{ type: 'text', text: JSON.stringify(hit) + (miss.length ? `\nUnknown: ${miss.join(', ')}` : '') }] };
+    }
+    const words = String(args.query || '').toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return { content: [{ type: 'text', text: `${all.length} tools: ${all.map((t) => t.name).join(', ')}` }] };
+    const score = (t) => { const hay = `${t.name} ${t.title} ${t.description}`.toLowerCase(); return words.reduce((n, w) => n + (t.name.includes(w) ? 3 : 0) + (hay.includes(w) ? 1 : 0), 0); };
+    const hits = all.map((t) => [t, score(t)]).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([t]) => signature(t));
+    return { content: [{ type: 'text', text: hits.length ? hits.join('\n') : 'No match. Try other words, or an empty query for every tool name.' }] };
   }
 
   function remember(entry) {
@@ -221,7 +288,7 @@ export function registerMcp(app, { onNeedWindow } = {}) {
   function makeServer(session) {
     const server = new Server(
       { name: SERVER_NAME, title: 'Quick Video Editor', version: VERSION },
-      { capabilities: { tools: { listChanged: true }, resources: {}, prompts: {} }, instructions: INSTRUCTIONS },
+      { capabilities: { tools: { listChanged: true }, resources: {}, prompts: {} }, instructions: INSTRUCTIONS + (lean() ? LEAN_NOTE : '') },
     );
     server.oninitialized = () => { session.client = clientLabel(server.getClientVersion()); };
 
@@ -239,14 +306,19 @@ export function registerMcp(app, { onNeedWindow } = {}) {
       session.calls++;
       let result;
       try {
-        const native = NATIVE.find((t) => t.name === name);
-        result = native ? await native.run(args, ctx) : await bridge.call('tool', name, args, ctx);
+        let tool = name, input = args;
+        if (name === 'find_tools') result = await findTools(args);
+        else {
+          if (name === 'run_tool') { tool = String(args.name || ''); input = args.arguments && typeof args.arguments === 'object' ? args.arguments : {}; if (!tool || tool === 'run_tool' || tool === 'find_tools') throw new Error('run_tool needs the name of another tool (see find_tools)'); }
+          const native = NATIVE.find((t) => t.name === tool);
+          result = native ? await native.run(input, ctx) : await bridge.call('tool', tool, input, ctx);
+        }
         if (!result || !Array.isArray(result.content)) result = { content: [{ type: 'text', text: JSON.stringify(result ?? null) }] };
       } catch (err) {
         result = { isError: true, content: [{ type: 'text', text: err.message }] };
       }
       const first = result.content.find((c) => c.type === 'text')?.text ?? (result.content[0]?.type === 'image' ? 'image' : '');
-      remember({ at: t0, ms: Date.now() - t0, client: ctx.client, tool: name, ok: !result.isError, summary: first.split('\n')[0].slice(0, 160) });
+      remember({ at: t0, ms: Date.now() - t0, client: ctx.client, tool: name === 'run_tool' ? String(args.name || name) : name, ok: !result.isError, summary: first.split('\n')[0].slice(0, 160) });
       return result;
     });
 
@@ -311,6 +383,12 @@ export function registerMcp(app, { onNeedWindow } = {}) {
       discoveryFile: discoveryFile(),
       pageConnected: bridge.connected,
       tools: (bridge.manifest?.tools?.length ?? 0) + NATIVE.length,
+      lean: lean(),
+      tokens: (() => {
+        const all = [...NATIVE.map(({ run, ...t }) => t), ...(bridge.manifest?.tools ?? []).filter((t) => !NATIVE.some((n) => n.name === t.name))];
+        const est = (list) => Math.round(JSON.stringify(list).length / 3.6);
+        return { full: est(all), lean: est([...all.filter((t) => CORE.includes(t.name)), ...META]) };
+      })(),
       clients: [...sessions.values()]
         .filter((s) => now - s.lastSeen < 30 * 60_000)
         .map((s) => ({ name: s.client, connectedAt: s.connectedAt, lastSeen: s.lastSeen, calls: s.calls })),

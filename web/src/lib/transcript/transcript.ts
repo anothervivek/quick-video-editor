@@ -16,6 +16,7 @@ import { Clip, Project, SpeakerTag, TranscriptMeta, clipDur, clipEnd } from '../
 import { Word, transcribe } from '../ai/api';
 import { isFiller, toPhrases } from '../ai/captions';
 import { mainTrack } from '../timeline-actions';
+import { roleOf } from '../audio/fx';
 import { mergeRanges, removeTimeRanges, restoreSource, timebase } from './ripple';
 
 function pruneSelection() {
@@ -433,13 +434,36 @@ export function shortenPauses(max: number): { count: number; removed: number } {
   const ranges = pauses.map((g) => ({ t0: g.t0 + max / 2, t1: g.t1 - max / 2 })).filter((r) => r.t1 - r.t0 > 0.02);
   let removed = 0;
   labelNext(`Shorten ${ranges.length} pause${ranges.length === 1 ? '' : 's'} to ${max} s`);
+  // Short pauses come out of the speech, not the song: music beds play on and
+  // captions/titles across a pause stay one piece (they just end a bit sooner).
+  const spoken = new Set(Object.keys(transcriptStore.get().byMedia));
   setProject((p) => {
-    const r = removeTimeRanges(p, ranges);
+    const talk = transcriptTrack(p);
+    const r = removeTimeRanges(p, ranges, (c) => c.kind === 'text' || c.kind === 'audio' && c.track !== talk && !spoken.has(c.media ?? '') && roleOf(c) === 'music');
     removed = r.removed;
     return r.project;
   });
   pruneSelection();
   return { count: ranges.length, removed };
+}
+
+/** How tight "Tighten speech" makes the gaps between words (seconds kept). */
+export const TIGHTEN_LEVELS = [
+  { value: 0.3, label: 'Natural' },
+  { value: 0.15, label: 'Tight' },
+  { value: 0.05, label: 'Jump cut' },
+] as const;
+
+/**
+ * Trim the silent gaps between words across the edit's talking track:
+ * transcribes what isn't yet (cached files are instant), then shortens every
+ * gap longer than `gap` seconds to `gap`. One undo step.
+ */
+export async function tightenSpeech(gap = 0.15, onProgress?: (p: number, label: string) => void): Promise<string> {
+  const off = onProgress ? transcriptStore.subscribe(() => { const j = transcriptStore.get().job; if (j) onProgress(j.progress, j.label); }) : null;
+  try { await transcribeEdit(); } finally { off?.(); }
+  const r = shortenPauses(gap);
+  return r.count ? `Tightened ${r.count} gap${r.count === 1 ? '' : 's'} between words, ${r.removed.toFixed(1)} s shorter` : 'The speech is already tight';
 }
 
 // ---------------------------------------------------------------- search

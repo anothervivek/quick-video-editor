@@ -10,6 +10,7 @@ import {
 } from '../../lib/ai/captions';
 import { BEAT_NOTE, DEFAULT_SILENCE, clearBeatMarkers, cutFillerWords, markBeats, removeSilences, splitScenes, toggleRemoveBg } from '../../lib/ai/smart';
 import { aiApi, ModelStatus } from '../../lib/ai/api';
+import { TIGHTEN_LEVELS, tightenSpeech } from '../../lib/transcript/transcript';
 import './CaptionsPanel.css';
 
 const OPTS_KEY = 'qve.captions';
@@ -212,6 +213,8 @@ function Tool({ icon, title, hint, children, open, onToggle }: { icon: ReactNode
 function SmartTools({ busy, run, language }: { busy: Busy | null; run: Run; language: string }) {
   const [open, setOpen] = useState<string | null>(null);
   const [noise, setNoise] = useState(DEFAULT_SILENCE.noise);
+  const [silenceMode, setSilenceMode] = useState<'words' | 'pauses'>('words');
+  const [tighten, setTighten] = useState<number>(0.15);
   const [minLen, setMinLen] = useState(DEFAULT_SILENCE.min);
   const [softFillers, setSoftFillers] = useState(false);
   const [sensitivity, setSensitivity] = useState(70);
@@ -237,11 +240,24 @@ function SmartTools({ busy, run, language }: { busy: Busy | null; run: Run; lang
         {needSel}
       </Tool>
 
-      <Tool icon={<Scissors size={16} />} title="Remove silences" hint="Cut the pauses out of a talking clip" open={open === 'silence'} onToggle={() => toggle('silence')}>
-        <Slider label="Quieter than" value={noise} min={-60} max={-20} defaultValue={DEFAULT_SILENCE.noise} format={(v) => `${Math.round(v)} dB`} onChange={setNoise} />
-        <Slider label="Pauses longer than" value={minLen} min={0.2} max={3} step={0.1} defaultValue={DEFAULT_SILENCE.min} format={(v) => `${v.toFixed(1)} s`} onChange={setMinLen} />
-        {btn('silence', 'Remove silences', () => removeSilences({ noise, min: minLen, pad: DEFAULT_SILENCE.pad }))}
-        {needSel}
+      <Tool icon={<Scissors size={16} />} title="Remove silences" hint="Cut long pauses, or tighten the gaps between words" open={open === 'silence'} onToggle={() => toggle('silence')}>
+        <Segmented value={silenceMode} onChange={setSilenceMode} options={[{ value: 'words', label: 'Between words' }, { value: 'pauses', label: 'Long pauses' }]} />
+        {silenceMode === 'words' ? (
+          <>
+            <Segmented value={tighten} onChange={setTighten} options={TIGHTEN_LEVELS.map((l) => ({ value: l.value, label: l.label }))} />
+            <p className="hint">Listens to the talking track and trims every gap between words down to {tighten} s. The whole edit follows (ripple), as one undo step.</p>
+            <button className="btn primary full" disabled={!!busy} onClick={() => run('tighten', (progress) => tightenSpeech(tighten, progress))}>
+              {working('tighten') ? (busy!.progress !== null ? `${busy!.label} ${Math.round(busy!.progress * 100)}%` : 'Working…') : 'Tighten speech'}
+            </button>
+          </>
+        ) : (
+          <>
+            <Slider label="Quieter than" value={noise} min={-60} max={-20} defaultValue={DEFAULT_SILENCE.noise} format={(v) => `${Math.round(v)} dB`} onChange={setNoise} />
+            <Slider label="Pauses longer than" value={minLen} min={0.2} max={3} step={0.1} defaultValue={DEFAULT_SILENCE.min} format={(v) => `${v.toFixed(1)} s`} onChange={setMinLen} />
+            {btn('silence', 'Remove silences', () => removeSilences({ noise, min: minLen, pad: DEFAULT_SILENCE.pad }))}
+            {needSel}
+          </>
+        )}
       </Tool>
 
       <Tool icon={<Eraser size={16} />} title="Cut filler words" hint="Remove um and uh from the clip itself" open={open === 'filler'} onToggle={() => toggle('filler')}>

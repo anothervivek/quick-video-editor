@@ -1,7 +1,7 @@
 // Edits started from the left library panels: transitions at cuts, effects on
 // a clip, sound effects, voiceover and extracted audio.
 
-import { MediaItem, uploadFile } from './api';
+import { MediaItem, api, uploadFile } from './api';
 import { editor, refreshMedia, setProject, toast } from './editor';
 import { addMedia, select } from './actions';
 import { Clip, Project, clipDur, clipEnd, collides, insertTrack, newClip, newTrack, prevAdjacent } from './project';
@@ -147,6 +147,43 @@ export async function useSfx(s: SfxEntry, start = editor.get().time) {
 }
 
 /** Save a recording as a media file and add it at `start`. */
+const VIDEO_FILE = /\.(mp4|mov|m4v|mkv|webm|avi|mts|mxf)$/i;
+
+/**
+ * Bring music in straight from files: audio files as they are, and video files
+ * as just their sound (the video copy is not kept). The first one lands on the
+ * timeline at the playhead. Returns the new audio items.
+ */
+export async function importAudioFiles(files: File[]): Promise<MediaItem[]> {
+  const out: MediaItem[] = [];
+  for (const f of files) {
+    const isVideo = VIDEO_FILE.test(f.name) || f.type.startsWith('video/');
+    if (!isVideo && !(f.type.startsWith('audio/') || /\.(mp3|wav|m4a|aac|ogg|flac|aiff?|opus)$/i.test(f.name))) continue;
+    const entry = { name: f.name, progress: 0 };
+    editor.set((s) => ({ uploads: [...s.uploads, entry] }));
+    try {
+      const up = (await uploadFile(`/api/media/upload?name=${encodeURIComponent(f.name)}`, f, (p) => { entry.progress = p; editor.set((s) => ({ uploads: [...s.uploads] })); })) as { name: string };
+      if (isVideo) {
+        const item = await postJson<MediaItem>(`/api/media/${encodeURIComponent(up.name)}/extract-audio`);
+        await api.trashMedia(up.name).catch(() => {});
+        out.push(item);
+      } else {
+        out.push({ name: up.name } as MediaItem);
+      }
+    } catch (e) {
+      toast(`${f.name}: ${(e as Error).message}`);
+    } finally {
+      editor.set((s) => ({ uploads: s.uploads.filter((u) => u !== entry) }));
+    }
+  }
+  if (!out.length) return out;
+  const items = await refreshMedia();
+  const full = out.map((o) => items.find((i) => i.name === o.name)).filter((i): i is MediaItem => !!i && !i.error);
+  if (full[0]) addAudioAt(full[0]);
+  if (full.length) toast(full.length === 1 ? `Added ${full[0].name}` : `Added ${full[0].name}; ${full.length - 1} more in Your music`);
+  return full;
+}
+
 export async function saveVoiceover(blob: Blob, start: number) {
   const n = editor.get().media.filter((m) => /^Voiceover/.test(m.name)).length + 1;
   const item = await postJson<MediaItem>(`/api/voiceover?name=${encodeURIComponent(`Voiceover ${n}`)}`, blob, blob.type || 'application/octet-stream');
