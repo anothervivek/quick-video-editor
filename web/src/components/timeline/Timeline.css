@@ -94,8 +94,9 @@
 .tlx-trans.hot { box-shadow: inset 0 0 0 2px var(--accent); }
 
 /* ---------- markers ---------- */
-.tlx-marker {
-  position: absolute; top: 0; height: 100%; width: 12px; margin-left: -6px; z-index: 2; cursor: pointer;
+/* .tl-ruler: outranks the ruler's own labels, which are spans too and don't take clicks. */
+.tl-ruler .tlx-marker {
+  position: absolute; top: 0; height: 100%; width: 12px; margin-left: -6px; padding: 0; border: 0; z-index: 3; cursor: pointer; pointer-events: auto;
   display: flex; align-items: flex-start; justify-content: center;
 }
 .tlx-marker svg { width: 10px; height: 14px; margin-top: 1px; }

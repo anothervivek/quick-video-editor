@@ -150,7 +150,7 @@ export const ClipBlock = memo(function ClipBlock({ clip, pps, selected, focus, i
         ><Diamond size={9} strokeWidth={2.4} /></button>
       ))}
       {focus && !locked && w > 50 && inner >= 28 && (clip.kind === 'audio' || (clip.kind === 'video' && item?.hasAudio && !clip.freeze)) && !audioOf(clip).mute && (
-        <VolumeLine clip={clip} pps={pps} height={inner} from={from} to={to} />
+        <VolumeLine clip={clip} pps={pps} height={inner} from={from} to={to} onMove={(e) => h.current.move(e, clip)} />
       )}
       {focus && clip.kind !== 'effect' && w > 40 && (
         <>

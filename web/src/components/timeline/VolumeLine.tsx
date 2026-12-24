@@ -22,7 +22,7 @@ const withKeys = (c: Clip, keys: Keyframe[] | null): Partial<Clip> => {
 };
 
 /** `from`..`to`: the part of the clip in view, in px. */
-export function VolumeLine({ clip, pps, height, from, to }: { clip: Clip; pps: number; height: number; from: number; to: number }) {
+export function VolumeLine({ clip, pps, height, from, to, onMove }: { clip: Clip; pps: number; height: number; from: number; to: number; onMove: (e: React.PointerEvent) => void }) {
   const ref = useRef<SVGSVGElement>(null);
   const [live, setLive] = useState<{ x: number; y: number; v: number } | null>(null);
   const dur = clipDur(clip);
@@ -48,18 +48,21 @@ export function VolumeLine({ clip, pps, height, from, to }: { clip: Clip; pps: n
   }
 
   const local = (e: { clientX: number; clientY: number }) => {
-    const r = ref.current!.getBoundingClientRect();
+    const r = ref.current?.getBoundingClientRect() ?? { left: 0, top: 0 };
     return { t: Math.max(0, Math.min(dur, (e.clientX - r.left + from) / pps)), py: e.clientY - r.top, px: e.clientX - r.left + from };
   };
 
-  const drag = (e: React.PointerEvent, label: string, onMove: (dx: number, dy: number, ev: PointerEvent) => { v: number; f: (c: Clip) => Partial<Clip> }) => {
+  const drag = (e: React.PointerEvent, label: string, change: (dx: number, dy: number, ev: PointerEvent) => { v: number; f: (c: Clip) => Partial<Clip> }, sideways?: () => void) => {
     e.stopPropagation();
     e.preventDefault();
     const x0 = e.clientX, y0 = e.clientY;
+    let first = true;
     dragEdit(e, {
-      label, threshold: 2,
+      label, threshold: 3,
       edit: ({ x, y: py, ev }: DragPoint, p0) => {
-        const { v, f } = onMove(x - x0, py - y0, ev);
+        if (first && sideways && Math.abs(x - x0) > Math.abs(py - y0)) { sideways(); return null; }
+        first = false;
+        const { v, f } = change(x - x0, py - y0, ev);
         setLive({ x: local({ clientX: x, clientY: py }).px, y: y(v), v });
         return write(p0, clip.id, f);
       },
@@ -77,13 +80,14 @@ export function VolumeLine({ clip, pps, height, from, to }: { clip: Clip; pps: n
 
   const onLine = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
+    if (e.shiftKey || e.metaKey) return; // adds to the selection, like anywhere on the clip
     if (e.altKey) { addPoint(e); e.preventDefault(); return; }
     const v0 = clip.volume, k0 = keys;
     drag(e, 'Volume', (_dx, dy) => {
       const dv = (-dy / H) * MAX;
       if (!k0.length) { const v = Math.round(clampV(v0 + dv)); return { v, f: () => ({ volume: v }) }; }
       return { v: clampV(k0[0].v + dv), f: (c) => withKeys(c, k0.map((k) => ({ ...k, v: Math.round(clampV(k.v + dv)) }))) };
-    });
+    }, () => onMove(e)); // the line crosses the middle of the clip: dragging sideways there moves the clip
   };
 
   const onPoint = (e: React.PointerEvent, i: number) => {
