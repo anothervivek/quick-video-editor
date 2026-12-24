@@ -30,7 +30,7 @@ export interface QueueItem {
 export const queue = createStore<{ items: QueueItem[] }>({ items: [] });
 export const useQueue = <U>(sel: (s: { items: QueueItem[] }) => U) => useStore(queue, sel);
 
-let current: { id: string; run: ExportRun | null; canceled: boolean } | null = null;
+let current: { id: string; run: ExportRun | null; stop: AbortController } | null = null;
 
 function patch(id: string, p: Partial<QueueItem>) {
   queue.set((s) => ({ items: s.items.map((it) => (it.id === id ? { ...it, ...p } : it)) }));
@@ -71,7 +71,7 @@ async function pump() {
   if (current) return;
   const next = queue.get().items.find((it) => it.status === 'queued');
   if (!next) return;
-  current = { id: next.id, run: null, canceled: false };
+  current = { id: next.id, run: null, stop: new AbortController() };
   patch(next.id, { status: 'running', label: 'Starting', progress: 0 });
   try {
     let last = 0;
@@ -80,10 +80,9 @@ async function pump() {
       if (now - last < 150 && p < 1) return; // keep store updates light while editing
       last = now;
       patch(next.id, { progress: p, label });
-    }, next.snap);
+    }, next.snap, current.stop.signal);
     current.run = run;
     patch(next.id, { fileName: run.job.fileName });
-    if (current.canceled) run.cancel();
     const job = await run.done;
     if (job.status === 'done') {
       let chaptersFile: string | undefined;
@@ -99,7 +98,7 @@ async function pump() {
       if (job.status === 'error') toast(`Export failed: ${job.error ?? 'unknown error'}`);
     }
   } catch (err) {
-    const canceled = current?.canceled;
+    const canceled = current?.stop.signal.aborted;
     patch(next.id, { status: canceled ? 'canceled' : 'error', error: canceled ? undefined : (err as Error).message, label: canceled ? 'Canceled' : 'Failed' });
     if (!canceled) toast(`Export failed: ${(err as Error).message}`);
   } finally {
@@ -115,11 +114,15 @@ export function cancelExport(id: string) {
   if (!it) return;
   if (it.status === 'queued') { patch(id, { status: 'canceled', label: 'Canceled' }); return; }
   if (it.status === 'running' && current?.id === id) {
-    current.canceled = true;
-    current.run?.cancel();
+    current.stop.abort();
     patch(id, { label: 'Canceling' });
   }
 }
+
+// Closing or reloading the page stops the export it was drawing (and removes the half-written file).
+window.addEventListener('pagehide', () => {
+  if (current?.run) navigator.sendBeacon(`/api/export/${current.run.job.id}/cancel`);
+});
 
 export function clearFinished() {
   queue.set((s) => ({ items: s.items.filter((it) => it.status === 'queued' || it.status === 'running') }));

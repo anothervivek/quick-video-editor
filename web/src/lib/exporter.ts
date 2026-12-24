@@ -4,16 +4,16 @@
 // Video frames come decoded by ffmpeg from GET /api/frames, so the source is
 // frame-exact (no <video> seeking).
 
-import { exportAudioClips } from './audio/mix';
+import { exportAudioClips, trackAudible } from './audio/mix';
 import { api, ExportJob, MediaItem } from './api';
 import { editor, ensureLuts, getLut, rootProject } from './editor';
 import { GradeParams, bakeGrade, finishUniforms } from './grade';
 import {
-  Clip, Project, clipDur, clipEnd, hasSource, projectDuration, transitionPads, visibleAt,
+  Clip, Project, clipDur, hasSource, projectDuration, visibleAt,
 } from './project';
 import { sourceTimeAt } from './anim';
-import { SourceProvider, composeFrame } from './compose';
-import { Renderer } from './renderer';
+import { SourceProvider, Timed, composeFrame, timing } from './compose';
+import { ReadLayout, Renderer, YuvFrame } from './renderer';
 import { loadSticker } from './stickers';
 import { exportSegmenter, needsMatte } from './matte';
 import { smoothSource } from './ai/smooth';
@@ -92,67 +92,97 @@ export const audioClips = (snap: ExportSnapshot = snapshotEdit(), range?: { from
 
 // ---------------------------------------------------------------- source frames
 
-/** Reads raw RGBA frames for one clip from GET /api/frames, forward only. */
+const AHEAD_BYTES = 64 << 20; // decoded frames kept ready per clip
+
+/**
+ * Reads raw frames for one clip from GET /api/frames, forward only, and keeps
+ * a few decoded ahead (bounded by AHEAD_BYTES), so decoding, drawing and
+ * encoding overlap instead of waiting for each other.
+ */
 class FrameStream {
   private reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
-  private pending: Uint8Array[] = [];
-  private pendingBytes = 0;
+  private readonly abort = new AbortController();
+  private free: Uint8Array[] = [];
+  private ready: Uint8Array[] = [];
+  private made = 0;
   private index = -1;
   private ended = false;
-  readonly frame: Uint8Array;
-  readonly abort = new AbortController();
+  private error: Error | null = null;
+  private wake: (() => void) | null = null; // the side that waits: `at` for a frame, or the reader for a free buffer
+  /** The frame `at` stopped on, and its format (null = RGBA). */
+  frame: Uint8Array | null = null;
+  yuv: YuvFrame | null = null;
 
   constructor(readonly url: string, readonly from: number, readonly fps: number, readonly w: number, readonly h: number) {
-    this.frame = new Uint8Array(w * h * 4);
+    this.run().catch((err) => { this.error = err as Error; }).finally(() => { this.ended = true; this.poke(); });
   }
 
-  private async open() {
+  private poke() {
+    this.wake?.();
+    this.wake = null;
+  }
+
+  private async run() {
     const res = await fetch(this.url, { signal: this.abort.signal });
     if (!res.ok || !res.body) {
       const body = await res.json().catch(() => ({}));
       throw new Error(body.error || `Couldn't read video frames (${res.status})`);
     }
+    const format = res.headers.get('X-Pixel-Format') ?? 'rgba';
+    const [matrix, range] = (res.headers.get('X-Color') ?? '').split(' ');
+    if (format !== 'rgba') this.yuv = { format: format as YuvFrame['format'], matrix, full: range === 'pc' };
+    const bytes = Number(res.headers.get('X-Frame-Bytes')) || this.w * this.h * 4;
+    const most = 1 + Math.max(1, Math.min(8, Math.floor(AHEAD_BYTES / bytes))); // the one in use, and the ones ahead
     this.reader = res.body.getReader();
+    let buf: Uint8Array | null = null, filled = 0;
+    for (;;) {
+      const { value, done } = await this.reader.read();
+      if (done) return;
+      for (let o = 0; o < value.length;) {
+        if (!buf) {
+          while (!this.free.length && this.made >= most) {
+            await new Promise<void>((r) => { this.wake = r; });
+            if (this.abort.signal.aborted) return;
+          }
+          buf = this.free.pop() ?? (this.made++, new Uint8Array(bytes));
+          filled = 0;
+        }
+        const take = Math.min(value.length - o, bytes - filled);
+        buf.set(take === value.length ? value : value.subarray(o, o + take), filled);
+        o += take;
+        filled += take;
+        if (filled === bytes) { this.ready.push(buf); buf = null; this.poke(); }
+      }
+    }
   }
 
-  /** Read the next whole frame into this.frame. False at the end of the stream. */
-  private async next(): Promise<boolean> {
-    if (!this.reader) await this.open();
-    const need = this.frame.length;
-    while (this.pendingBytes < need && !this.ended) {
-      const { value, done } = await this.reader!.read();
-      if (done) { this.ended = true; break; }
-      if (value?.length) { this.pending.push(value); this.pendingBytes += value.length; }
-    }
-    if (this.pendingBytes < need) return false;
-    let o = 0;
-    while (o < need) {
-      const chunk = this.pending[0];
-      const take = Math.min(chunk.length, need - o);
-      this.frame.set(chunk.subarray(0, take), o);
-      o += take;
-      if (take === chunk.length) this.pending.shift();
-      else this.pending[0] = chunk.subarray(take);
-    }
-    this.pendingBytes -= need;
-    this.index++;
-    return true;
-  }
-
-  /** The frame at stream time t (seconds since `from`'s source position); holds the last frame past the end. */
-  async at(t: number): Promise<boolean> {
+  /**
+   * Move to the frame at stream time t (seconds since `from`'s source position);
+   * past the end the last frame holds. Says whether `frame` is a new one, the
+   * same as before, or missing (an empty stream).
+   */
+  async at(t: number): Promise<'new' | 'same' | 'none'> {
     const want = Math.max(0, Math.round((t - this.from) * this.fps));
-    let got = this.index >= 0;
+    const was = this.index;
     while (this.index < want) {
-      if (!(await this.next())) break;
-      got = true;
+      const next = this.ready.shift();
+      if (next) {
+        if (this.frame) this.free.push(this.frame);
+        this.frame = next;
+        this.index++;
+        this.poke();
+      } else if (this.ended) {
+        if (this.error) throw this.error;
+        break;
+      } else await new Promise<void>((r) => { this.wake = r; });
     }
-    return got;
+    return !this.frame ? 'none' : this.index !== was ? 'new' : 'same';
   }
 
   close() {
     this.abort.abort();
     this.reader?.cancel().catch(() => {});
+    this.poke();
   }
 }
 
@@ -175,6 +205,8 @@ function streamFor(c: Clip, item: MediaItem, outW: number, outH: number, pads: {
   const k = Math.min(1, reach);
   const w = even(sw * k), h = even(sh * k);
   const q: Record<string, string | number> = { media: c.media!, from: from.toFixed(4), dur: Math.max(1 / fps, to - from).toFixed(4), fps, w, h };
+  // The AI matte needs the pixels themselves; everything else is converted on the GPU.
+  if (!needsMatte(c)) q.yuv = 1;
   if (reversed) q.reverse = 1;
   else if (smooth) { q.smooth = smooth.frames; if (smooth.stab) q.stab = smooth.stab; }
   else if (c.kind === 'video' && c.stabilize !== 'off') q.stab = c.stabilize;
@@ -195,31 +227,87 @@ export interface ExportRun {
   done: Promise<ExportJob>;
 }
 
+/** Outputs that are 8-bit 4:2:0 in the end: their frames are converted on the GPU and sent as NV12. */
+const NV12_FORMATS: ReadonlySet<string> = new Set(['h264', 'hevc', 'webm']);
+/** Frames on their way back from the GPU at once. */
+const READS = 3;
+
+/** Let everything else on the page run (not a timer: those are slowed down in a hidden window). */
+const channel = new MessageChannel();
+const turns: (() => void)[] = [];
+channel.port1.onmessage = () => turns.shift()?.();
+const turn = () => new Promise<void>((r) => { turns.push(r); channel.port2.postMessage(0); });
+
+/** `work`, or a 'canceled' error as soon as `signal` fires. */
+function unlessCanceled<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return work;
+  return new Promise((resolve, reject) => {
+    const stop = () => reject(new Error('canceled'));
+    if (signal.aborted) stop();
+    signal.addEventListener('abort', stop, { once: true });
+    work.then(resolve, reject);
+  });
+}
+
+/** Files the export needs that aren't there any more: say so before starting, not with a black picture. */
+function checkMedia(s: ExportSnapshot, flat: Project, from: number, to: number, opts: OutputOptions) {
+  const T = timing(flat);
+  const seen = new Set(isAudioFormat(opts.format) ? [] : T.shown);
+  const gone = new Set<string>();
+  for (const x of T.all) {
+    const c = x.clip;
+    if (!c.media || x.to <= from || x.from >= to) continue;
+    const heard = !opts.mute && hasSource(c) && trackAudible(flat, flat.tracks.find((t) => t.id === c.track));
+    if (!seen.has(x) && !heard) continue;
+    const item = s.media.find((m) => m.name === c.media);
+    if (!item || item.error) gone.add(c.media);
+  }
+  if (gone.size) throw new Error(`${[...gone].slice(0, 3).map((n) => `“${n}”`).join(', ')}${gone.size > 3 ? ` and ${gone.size - 3} more` : ''} can’t be read. Import ${gone.size > 1 ? 'them' : 'it'} again or delete the clip, then export.`);
+}
+
 /**
  * Start an export. Progress is reported through `onProgress(0..1, label)`;
- * the returned promise resolves with the finished job.
+ * the returned promise resolves with the finished job. `signal` cancels it at
+ * any point, also before the job exists (while sound is being prepared).
+ *
+ * Each frame goes: decoded ahead by ffmpeg (FrameStream) -> drawn -> read back
+ * asynchronously -> collected in a batch -> sent while the next batch is drawn.
  */
-export async function runExport(opts: OutputOptions, onProgress: (p: number, label: string) => void, snap: ExportSnapshot = snapshotEdit()): Promise<ExportRun> {
+export async function runExport(opts: OutputOptions, onProgress: (p: number, label: string) => void, snap: ExportSnapshot = snapshotEdit(), signal?: AbortSignal): Promise<ExportRun> {
   const s = snap;
   const p = s.project;
-  const { from, dur: duration } = exportRange(p, opts.range);
+  const { from, to, dur: duration } = exportRange(p, opts.range);
+  if (!(duration > 0)) throw new Error(opts.range ? 'The range to export is empty' : 'The timeline is empty');
   const ranged = !!opts.range;
   const fps = opts.fps || p.canvas.fps || 30;
   const audioOnly = isAudioFormat(opts.format);
   const L = outputLayout(p.canvas, opts);
   const { W, H } = L;
+  // Clips inside compound clips at timeline time; disabled clips left out.
+  const flat = flattenProject(p);
+  checkMedia(s, flat, from, to, opts);
 
   const alpha = ALPHA_FORMATS.has(opts.format) && p.canvas.bgMode === 'transparent';
+  const nv12 = NV12_FORMATS.has(opts.format) && !alpha;
 
+  const audio = opts.mute ? [] : await unlessCanceled(audioClips(snap, ranged ? { from, to } : undefined), signal);
   const job = await api.renderExport({
-    canvas: { w: W, h: H, fps },
+    canvas: { w: W, h: H, fps, pix: nv12 ? 'nv12' : 'rgba' },
     duration,
-    audio: opts.mute ? [] : await audioClips(snap, ranged ? exportRange(p, opts.range) : undefined),
+    audio,
     output: { name: opts.name, format: opts.format, quality: opts.quality, bitrate: opts.bitrate, mute: opts.mute, alpha },
   });
 
   let canceled = false;
-  const cancel = () => { canceled = true; api.cancel(job.id).catch(() => {}); };
+  const sources = new Map<string, ClipSource>();
+  const cancel = () => {
+    if (canceled) return;
+    canceled = true;
+    for (const src of sources.values()) src.stream.close();
+    api.cancel(job.id).catch(() => {});
+  };
+  if (signal?.aborted) cancel();
+  signal?.addEventListener('abort', cancel, { once: true });
 
   const poll = async (): Promise<ExportJob> => {
     for (;;) {
@@ -234,12 +322,16 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
   if (audioOnly) return { job, cancel, done: poll() };
 
   const done = (async () => {
-    await ensureLuts(p, s.params);
-    // Letterboxed: the picture is rendered at its own size and placed in a black frame.
-    const canvas = new OffscreenCanvas(L.iw, L.ih);
-    const r = new Renderer(canvas);
-    const sources = new Map<string, ClipSource>();
+    let r: Renderer | null = null;
+    const check = () => {
+      if (canceled) throw new Error('canceled');
+      if (r?.lost) throw new Error('The graphics card was reset during the export. Try again.');
+    };
     try {
+      await ensureLuts(p, s.params);
+      check();
+      // Letterboxed: the picture is rendered at its own size and placed in a black frame (startRead).
+      r = new Renderer(new OffscreenCanvas(L.iw, L.ih));
       r.setOutput(p.canvas.w, p.canvas.h, L.iw, L.ih, p.canvas.background);
       // Transparent canvas: kept as alpha by ProRes 4444 / WebM / PNG, over black otherwise.
       r.setTransparent(p.canvas.bgMode === 'transparent', alpha);
@@ -250,16 +342,18 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
       // Everything that isn't video is loaded up front.
       onProgress(0, 'Preparing');
       const images = new Set<string>();
-      // Clips inside compound clips at timeline time; disabled clips left out.
-      const flat = flattenProject(p);
       for (const c of flat.clips) if (c.kind === 'image' && c.media) images.add(c.media);
       if (p.canvas.bgMode === 'image' && p.canvas.bgImage) images.add(p.canvas.bgImage);
       for (const name of images) {
-        const url = (await api.prepare(name)).url;
+        check();
         const img = new Image();
         img.crossOrigin = 'anonymous';
-        img.src = url;
-        await img.decode();
+        try {
+          img.src = (await api.prepare(name)).url;
+          await img.decode();
+        } catch {
+          throw new Error(`“${name}” can’t be read`);
+        }
         r.upload('img:' + name, img, img.naturalWidth, img.naturalHeight);
         // Photos with an AI matte: segment once.
         for (const c of flat.clips) {
@@ -277,79 +371,88 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
         if (cv) r.upload('stk:' + c.sticker, cv, cv.width, cv.height);
       }
 
+      const R = r;
       const provider: SourceProvider = {
-        video: (c) => (r.hasTexture(c.id) ? c.id : null),
-        image: (name) => (r.hasTexture('img:' + name) ? 'img:' + name : null),
-        matte: (c) => (r.hasTexture('matte:' + c.id) ? 'matte:' + c.id : null),
+        video: (c) => (R.hasTexture(c.id) ? c.id : null),
+        image: (name) => (R.hasTexture('img:' + name) ? 'img:' + name : null),
+        matte: (c) => (R.hasTexture('matte:' + c.id) ? 'matte:' + c.id : null),
       };
       const st = { project: p, media: s.media, getLut };
       const total = Math.max(1, Math.round(duration * fps));
-      const frameBytes = W * H * 4;
+      const layout: ReadLayout = { w: W, h: H, x: L.ox, y: L.oy, nv12, bar: [0, 0, 0, alpha ? 0 : 1] }; // letterbox bars: black, or clear with alpha
+      const frameBytes = nv12 ? (W * H * 3) / 2 : W * H * 4;
       const batchFrames = Math.max(1, Math.min(8, Math.floor((24 << 20) / frameBytes)));
-      const black = L.letterbox ? new Uint8Array(frameBytes) : null;
-      if (black && !alpha) for (let i = 3; i < black.length; i += 4) black[i] = 255; // letterbox bars: black, or clear with alpha
-      const inner = L.letterbox ? new Uint8Array(L.iw * L.ih * 4) : null;
-      const newBatch = () => {
-        const b = new Uint8Array(frameBytes * batchFrames);
-        if (black) for (let i = 0; i < batchFrames; i++) b.set(black, i * frameBytes);
-        return b;
-      };
-      let batch = newBatch();
+      const batch = new Uint8Array(frameBytes * batchFrames);
       let inBatch = 0;
+      let failed: Error | null = null;
       let inflight: Promise<unknown> = Promise.resolve();
-      const anyTransitions = flat.clips.some((c) => c.transition);
 
       const flush = async () => {
         if (!inBatch) return;
-        const data = inBatch === batchFrames ? batch : batch.subarray(0, inBatch * frameBytes);
         await inflight; // one request in flight at a time: the server answers once ffmpeg took the frames
-        inflight = api.exportFrames(job.id, data);
-        batch = newBatch();
+        if (failed) throw failed;
+        // The request copies the bytes right away, so the batch can be filled again meanwhile.
+        inflight = api.exportFrames(job.id, batch.subarray(0, inBatch * frameBytes)).catch((err) => { failed = err as Error; });
         inBatch = 0;
+      };
+      /** Move the oldest finished read-back into the batch. */
+      const collect = async () => {
+        while (!R.takeRead(batch.subarray(inBatch * frameBytes, (inBatch + 1) * frameBytes))) { check(); await turn(); }
+        if (++inBatch === batchFrames) await flush();
+      };
+
+      const videos = timing(flat).shown.filter((x) => x.clip.kind === 'video' && hasSource(x.clip));
+      const open = (x: Timed, t: number): ClipSource => {
+        const c = x.clip;
+        let src = sources.get(c.id);
+        if (!src) {
+          const item = s.media.find((m) => m.name === c.media)!;
+          const pads = { before: c.start - x.from, after: x.to - x.end };
+          src = streamFor(c, item, L.iw, L.ih, pads, ranged ? Math.max(t, x.from) - c.start - 1 / fps : -Infinity);
+          sources.set(c.id, src);
+        }
+        return src;
       };
 
       const started = performance.now();
       for (let f = 0; f < total; f++) {
-        if (canceled) throw new Error('canceled');
+        await turn();
+        check();
         const t = from + f / fps;
 
         // Pull the source frame for every video showing now.
-        const showing = visibleAt(flat, t).filter((c) => c.kind === 'video' && hasSource(c));
-        const live = new Set(showing.map((c) => c.id));
-        for (const c of showing) {
-          let src = sources.get(c.id);
-          if (!src) {
-            const item = s.media.find((m) => m.name === c.media);
-            if (!item) continue;
-            src = streamFor(c, item, L.iw, L.ih, anyTransitions ? transitionPads(flat, c) : { before: 0, after: 0 }, ranged ? t - c.start - 1 / fps : -Infinity);
-            sources.set(c.id, src);
+        let soon = 0;
+        for (const x of videos) {
+          const c = x.clip;
+          if (t >= x.to) {
+            // Close streams of clips that are over.
+            const src = sources.get(c.id);
+            if (src) { src.stream.close(); sources.delete(c.id); r.dropTexture(c.id); r.dropTexture('matte:' + c.id); }
+            continue;
           }
+          if (t < x.from) {
+            // Start decoding the next clips a little early, so a cut doesn't wait for ffmpeg.
+            if (x.from - t < 1 && x.from < to && soon < 2 && !sources.has(c.id)) open(x, t);
+            if (x.from - t < 1) soon++;
+            continue;
+          }
+          const src = open(x, t);
           const orig = sourceTimeAt(c, t - c.start);
-          const streamT = src.reversed ? src.mediaDur - orig : orig;
-          if (await src.stream.at(streamT)) {
-            r.uploadRaw(c.id, src.stream.frame, src.stream.w, src.stream.h);
-            if (needsMatte(c) && exportSegmenter) {
-              const m = await exportSegmenter(src.stream.frame, src.stream.w, src.stream.h, c, t - c.start);
-              if (m) r.uploadRaw('matte:' + c.id, m.mask, m.w, m.h);
-            }
+          const got = await src.stream.at(src.reversed ? src.mediaDur - orig : orig).catch((err) => {
+            throw canceled ? err : new Error(`“${c.media}”: ${(err as Error).message}`);
+          });
+          const { frame, yuv, w, h } = src.stream;
+          if (got === 'none' || !frame) continue;
+          if (got === 'new') { if (yuv) r.uploadYuv(c.id, frame, w, h, yuv); else r.uploadRaw(c.id, frame, w, h); }
+          if (!yuv && needsMatte(c) && exportSegmenter) {
+            const m = await exportSegmenter(frame, w, h, c, t - c.start);
+            if (m) r.uploadRaw('matte:' + c.id, m.mask, m.w, m.h);
           }
-        }
-        // Close streams of clips that are over.
-        for (const [id, src] of sources) {
-          const c = flat.clips.find((x) => x.id === id);
-          if (!live.has(id) && (!c || clipEnd(c) + 1 < t)) { src.stream.close(); sources.delete(id); r.dropTexture(id); }
         }
 
+        while (r.readsPending >= READS) await collect();
         r.draw(composeFrame(t, st, r, provider), false);
-        if (inner) {
-          r.readPixels(inner);
-          const rowIn = L.iw * 4, rowOut = W * 4, base = inBatch * frameBytes + L.oy * rowOut + L.ox * 4;
-          for (let y = 0; y < L.ih; y++) batch.set(inner.subarray(y * rowIn, (y + 1) * rowIn), base + y * rowOut);
-        } else {
-          r.readPixels(batch.subarray(inBatch * frameBytes, (inBatch + 1) * frameBytes));
-        }
-        inBatch++;
-        if (inBatch === batchFrames) await flush();
+        r.startRead(layout);
 
         if (f % 5 === 0) {
           const el = (performance.now() - started) / 1000;
@@ -358,17 +461,21 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
           onProgress((f + 1) / total * 0.97, `Rendering ${f + 1} / ${total} · ${rate.toFixed(0)} fps · ${Math.ceil(left)} s left`);
         }
       }
+      while (r.readsPending) await collect();
       await flush();
       await inflight;
+      if (failed) throw failed;
+      check();
       await api.finishExport(job.id);
       return await poll();
     } catch (err) {
-      if (!canceled) cancel();
-      if ((err as Error).message === 'canceled') return { ...job, status: 'canceled' as const };
+      if (canceled) return { ...job, status: 'canceled' as const };
+      cancel();
       throw err;
     } finally {
+      signal?.removeEventListener('abort', cancel);
       for (const src of sources.values()) src.stream.close();
-      r.dispose();
+      r?.dispose();
     }
   })();
 
