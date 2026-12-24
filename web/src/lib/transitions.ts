@@ -198,6 +198,145 @@ export const TRANSITIONS: TransitionDef[] = [
         s += p < 0.5 ? from(fract(q)) : to(fract(q)); }
       return s / 24.0; }`),
   },
+  // ---- More (round 4)
+  {
+    id: 'push-down', name: 'Push down', category: 'Slide',
+    glsl: t(`vec4 transition(vec2 uv) { float p = uProgress; return pushAt(uv, vec2(0.0, -1.0), easeIO(p), 6.0 * p * (1.0 - p)); }`),
+  },
+  {
+    id: 'whip-up', thumbP: 0.38, name: 'Whip up', category: 'Slide',
+    glsl: t(`vec4 transition(vec2 uv) { float p = uProgress; float k = pow(bell(p), 1.5); vec4 s = vec4(0.0);
+      float shift = (easeIO(p) - (p < 0.5 ? 0.0 : 1.0));
+      for (int i = 0; i < 24; i++) { vec2 q = uv + vec2(0.0, shift + ((float(i) + 0.5 + jit()) / 24.0 - 0.5) * 0.45 * k);
+        s += p < 0.5 ? from(fract(q)) : to(fract(q)); }
+      return s / 24.0; }`),
+  },
+  {
+    id: 'split', name: 'Split open', category: 'Slide',
+    glsl: t(`vec4 transition(vec2 uv) { float p = easeIO(uProgress);
+      // The old shot splits down the middle and both halves slide out to the sides.
+      float o = p * 0.5; vec2 q = uv.x < 0.5 ? uv + vec2(o, 0.0) : uv - vec2(o, 0.0);
+      bool gone = uv.x < 0.5 ? q.x > 0.5 : q.x < 0.5;
+      vec4 b = to(0.5 + (uv - 0.5) / (1.08 - 0.08 * p));
+      return gone ? b : over(from(q), b); }`),
+  },
+  {
+    id: 'stretch', thumbP: 0.4, name: 'Stretch', category: 'Slide',
+    glsl: t(`vec4 transition(vec2 uv) { float p = uProgress; float k = bell(p);
+      // Smear sideways: the picture stretches out of frame and the new one snaps back in.
+      float sx = 1.0 + 6.0 * k * k; float c = p < 0.5 ? mix(0.5, 1.0, easeIO(p * 2.0)) : mix(0.0, 0.5, easeIO(p * 2.0 - 1.0));
+      vec2 q = vec2(c + (uv.x - c) / sx, uv.y);
+      return p < 0.5 ? from(q) : to(q); }`),
+  },
+  {
+    id: 'wipe-up', name: 'Wipe up', category: 'Wipe',
+    glsl: t(`vec4 transition(vec2 uv) { float e = 0.03; float p = easeIO(uProgress); float m = smoothstep(p * (1.0 + e) - e, p * (1.0 + e), 1.0 - uv.y); return mix(from(uv), to(uv), m); }`),
+  },
+  {
+    id: 'clock', name: 'Clock wipe', category: 'Wipe',
+    glsl: t(`vec4 transition(vec2 uv) { vec2 d = (uv - 0.5) * vec2(uRes.x / uRes.y, 1.0);
+      float a = fract(atan(d.x, -d.y) / 6.2831853 + 1.0); float p = easeIO(uProgress); float e = 0.004;
+      return mix(from(uv), to(uv), 1.0 - smoothstep(p - e, p + e, a)); }`),
+  },
+  {
+    id: 'band', name: 'Soft band', category: 'Wipe',
+    glsl: t(`vec4 transition(vec2 uv) { float p = uProgress; float d = (uv.x * 0.8 + uv.y * 0.2);
+      // A wide soft edge sweeps across with a little light on it.
+      float m = smoothstep(p * 1.6 - 0.3, p * 1.6 - 0.05, d);
+      vec4 c = mix(to(uv), from(uv), m); float g = (1.0 - abs(m - 0.5) * 2.0) * 0.25 * bell(p);
+      return vec4(min(c.rgb + g * c.a, vec3(c.a)), c.a); }`),
+  },
+  {
+    id: 'shutter', thumbP: 0.25, name: 'Shutter', category: 'Wipe',
+    glsl: t(`vec4 transition(vec2 uv) { float p = uProgress;
+      // Bars close from top and bottom, then open on the new shot.
+      float h = p < 0.5 ? easeIO(p * 2.0) : 1.0 - easeIO(p * 2.0 - 1.0); float d = abs(uv.y - 0.5) * 2.0; float e = 0.01;
+      vec4 c = p < 0.5 ? from(uv) : to(uv);
+      return mix(c, solid(vec3(0.0), uv), smoothstep(1.0 - h - e, 1.0 - h + e, d)); }`),
+  },
+  {
+    id: 'diamond', name: 'Diamond', category: 'Shape',
+    glsl: t(`vec4 transition(vec2 uv) { vec2 d = abs(uv - 0.5) * vec2(uRes.x / uRes.y, 1.0); float r = (d.x + d.y);
+      float R = easeIO(uProgress) * (uRes.x / uRes.y * 0.5 + 0.52); float e = 0.008;
+      return mix(to(uv), from(uv), smoothstep(R - e, R + e, r)); }`),
+  },
+  {
+    id: 'squares', name: 'Squares', category: 'Shape',
+    glsl: t(`vec4 transition(vec2 uv) { vec2 n = vec2(floor(12.0 * uRes.x / uRes.y), 12.0); vec2 cell = floor(uv * n);
+      // Tiles flip over in a random order, each one growing from its middle.
+      float start = trHash(cell) * 0.6; float q = clamp((uProgress - start) / 0.4, 0.0, 1.0);
+      vec2 f = abs(fract(uv * n) - 0.5) * 2.0; float s = easeIO(q) * 1.02;
+      return max(f.x, f.y) < s ? to(uv) : from(uv); }`),
+  },
+  {
+    id: 'ripple', thumbP: 0.4, name: 'Ripple', category: 'Shape',
+    glsl: t(`vec4 transition(vec2 uv) { float p = uProgress; float k = bell(p);
+      vec2 d = (uv - 0.5) * vec2(uRes.x / uRes.y, 1.0); float r = length(d);
+      vec2 q = uv + normalize(d + 1e-5) * sin(r * 40.0 - p * 18.0) * 0.02 * k / vec2(uRes.x / uRes.y, 1.0);
+      return mix(from(q), to(q), smoothstep(0.35, 0.65, p)); }`),
+  },
+  {
+    id: 'luma', name: 'Luma fade', category: 'Basic',
+    glsl: t(`vec4 transition(vec2 uv) { vec4 a = from(uv), b = to(uv);
+      // Bright parts of the old shot go first, the shadows last.
+      float l = dot(a.rgb, vec3(0.2126, 0.7152, 0.0722)) / max(a.a, 1e-4); float p = uProgress * 1.3;
+      return mix(a, b, smoothstep(1.0 - p, 1.3 - p, l)); }`),
+  },
+  {
+    id: 'film-burn', thumbP: 0.45, name: 'Film burn', category: 'Light',
+    glsl: t(`vec4 transition(vec2 uv) { float p = uProgress; float k = bell(p);
+      // A warm burn blooms from one side and washes over the cut.
+      vec2 c = vec2(1.1 - 1.2 * p, 0.6); float d = length((uv - c) * vec2(uRes.x / uRes.y, 1.0));
+      float n = 0.08 * sin(uv.y * 23.0 + p * 9.0) * sin(uv.x * 17.0 - p * 5.0) + 0.05 * sin(uv.y * 61.0 - p * 13.0);
+      float burn = clamp((1.2 * k - d + n) * 2.0, 0.0, 1.0);
+      vec4 base = mix(from(uv), to(uv), smoothstep(0.4, 0.6, p));
+      vec3 fire = mix(vec3(0.9, 0.25, 0.05), vec3(1.0, 0.85, 0.5), burn);
+      vec3 o = 1.0 - (1.0 - base.rgb) * (1.0 - fire * burn * base.a);
+      return vec4(o, base.a); }`),
+  },
+  {
+    id: 'glare', thumbP: 0.5, name: 'Glare', category: 'Light',
+    glsl: t(`vec4 transition(vec2 uv) { float p = uProgress;
+      // A bright diagonal bar sweeps across and hides the cut.
+      float x = uv.x + (uv.y - 0.5) * 0.4; float c = -0.3 + 1.6 * easeIO(p);
+      float g = 0.9 * exp(-pow((x - c) * 10.0, 2.0)) + 0.5 * exp(-pow((x - c + 0.15) * 22.0, 2.0));
+      vec4 base = mix(from(uv), to(uv), smoothstep(0.45, 0.55, p));
+      return vec4(min(base.rgb + g * base.a, vec3(base.a)), base.a); }`),
+  },
+  {
+    id: 'cross-zoom', thumbP: 0.45, name: 'Cross zoom', category: 'Zoom',
+    glsl: t(`vec4 transition(vec2 uv) { float p = uProgress; float k = bell(p); vec4 s = vec4(0.0);
+      // Radial zoom blur that peaks at the cut.
+      for (int i = 0; i < 20; i++) { float f = ((float(i) + jit() + 0.5) / 20.0) * 0.4 * k;
+        vec2 q = 0.5 + (uv - 0.5) * (1.0 - f);
+        s += mix(from(q), to(q), smoothstep(0.4, 0.6, p)); }
+      return s / 20.0; }`),
+  },
+  {
+    id: 'swirl', thumbP: 0.4, name: 'Swirl', category: 'Zoom',
+    glsl: t(`vec4 transition(vec2 uv) { float p = uProgress; float k = bell(p);
+      vec2 A = vec2(uRes.x / uRes.y, 1.0); vec2 d = (uv - 0.5) * A; float r = length(d);
+      float a = k * 4.0 * max(0.0, 1.0 - r / 0.75); float c = cos(a), sn = sin(a);
+      vec2 q = mat2(c, -sn, sn, c) * d / A + 0.5;
+      return mix(from(q), to(q), smoothstep(0.4, 0.6, p)); }`),
+  },
+  {
+    id: 'rgb-split', thumbP: 0.42, name: 'RGB split', category: 'Glitch',
+    glsl: t(`vec4 transition(vec2 uv) { float p = uProgress; float k = bell(p); float o = 0.04 * k * k;
+      float m = smoothstep(0.45, 0.55, p);
+      vec4 r = mix(from(uv + vec2(o, 0.0)), to(uv + vec2(o, 0.0)), m);
+      vec4 g = mix(from(uv), to(uv), m);
+      vec4 b = mix(from(uv - vec2(o, 0.0)), to(uv - vec2(o, 0.0)), m);
+      return vec4(r.r, g.g, b.b, max(g.a, max(r.a, b.a))); }`),
+  },
+  {
+    id: 'static', thumbP: 0.5, name: 'TV static', category: 'Glitch',
+    glsl: t(`vec4 transition(vec2 uv) { float p = uProgress; float k = pow(bell(p), 2.0);
+      float n = trHash(floor(uv * uRes / 2.0) + floor(p * 60.0) * 17.0);
+      vec4 base = p < 0.5 ? from(uv) : to(uv);
+      vec4 st = solid(vec3(n), uv);
+      return mix(base, st, smoothstep(0.2, 0.8, k)); }`),
+  },
 ];
 
 export const transitionById = (id: string) => TRANSITIONS.find((t) => t.id === id);
