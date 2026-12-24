@@ -1,0 +1,106 @@
+// Long edits keep few media elements, a paused editor rests, and a graphics reset heals.
+
+import test, { after, before } from 'node:test';
+import assert from 'node:assert/strict';
+import { launch, build, settled } from './app.mjs';
+
+let a, page;
+before(async () => {
+  a = await launch({ media: ['landscape.mp4', 'vertical.mp4', 'photo.jpg'] });
+  page = a.page;
+  await build(page, ['landscape.mp4']);
+  await settled(page, 1500);
+  // Average brightness of the player's picture.
+  await page.evaluate(() => {
+    window.__light = () => {
+      const c = document.createElement('canvas'); c.width = 32; c.height = 18;
+      const x = c.getContext('2d'); x.drawImage(document.querySelector('.viewer canvas, .stage canvas, canvas'), 0, 0, 32, 18);
+      const d = x.getImageData(0, 0, 32, 18).data; let s = 0;
+      for (let i = 0; i < d.length; i += 4) s += d[i] + d[i + 1] + d[i + 2];
+      return s / (d.length / 4) / 3;
+    };
+    const R = __qveDebug.renderer.Renderer.prototype, draw = R.draw;
+    window.__draws = 0;
+    R.draw = function (...x) { window.__draws++; return draw.apply(this, x); };
+  });
+});
+after(() => a?.close());
+
+test('a paused editor draws nothing, and wakes up for a change', async () => {
+  await page.evaluate(() => { __qveDebug.actions.seek(2); });
+  await page.waitForTimeout(1200);
+  const idle = await page.evaluate(async () => { window.__draws = 0; await new Promise((r) => setTimeout(r, 1000)); return window.__draws; });
+  assert.equal(idle, 0);
+  const after = await page.evaluate(async () => {
+    const id = __qveDebug.editor.get().project.clips[0].id;
+    __qveDebug.actions.updateClip(id, { scale: 90 });
+    await new Promise((r) => setTimeout(r, 200));
+    return window.__draws;
+  });
+  assert.ok(after > 0);
+});
+
+test('200 cuts: few players, a picture at every stop, going back works', async () => {
+  const r = await page.evaluate(async () => {
+    const q = __qveDebug, P = q.project, tr = q.editor.get().project.tracks.find((t) => t.type === 'media');
+    const names = ['landscape.mp4', 'vertical.mp4'];
+    const clips = Array.from({ length: 200 }, (_, i) => P.newClip('video', tr.id, i, 1, { media: names[i % 2], in: i % 5, out: (i % 5) + 1 }));
+    q.setProject((p) => ({ ...p, clips }));
+    let most = 0, dark = 0;
+    const stop = async (i) => {
+      q.actions.seek(i + 0.5);
+      for (let k = 0; k < 60; k++) {
+        await new Promise((x) => setTimeout(x, 25));
+        const el = q.engine.elementFor(clips[i].id);
+        if (el?.readyState >= 2 && !el.seeking) break;
+      }
+      await new Promise((x) => requestAnimationFrame(() => requestAnimationFrame(x)));
+      if (__light() < 20) dark++;
+      most = Math.max(most, document.querySelectorAll('.media-host video').length);
+    };
+    for (let i = 0; i < 200; i += 5) await stop(i);
+    for (let i = 195; i > 150; i -= 5) await stop(i);
+    return { most, dark };
+  });
+  assert.ok(r.most <= 8, `${r.most} players`);
+  assert.equal(r.dark, 0);
+});
+
+test('playing across cuts keeps a picture up and the next clip ready', async () => {
+  const r = await page.evaluate(async () => {
+    const q = __qveDebug;
+    q.actions.seek(10.2);
+    await new Promise((x) => setTimeout(x, 800));
+    q.engine.play();
+    let dark = 0, most = 0;
+    const t0 = performance.now();
+    while (performance.now() - t0 < 4000) {
+      await new Promise((x) => setTimeout(x, 30));
+      if (__light() < 20) dark++;
+      most = Math.max(most, document.querySelectorAll('.media-host video').length);
+    }
+    q.engine.pause();
+    return { dark, most, t: q.editor.get().time };
+  });
+  assert.equal(r.dark, 0);
+  assert.ok(r.most <= 11, `${r.most} players`);
+  assert.ok(Math.abs(r.t - 14.2) < 0.4, `at ${r.t}`);
+});
+
+test('the picture comes back after the graphics context is lost', async () => {
+  const r = await page.evaluate(async () => {
+    const wait = (ms) => new Promise((x) => setTimeout(x, ms));
+    const cv = document.querySelector('.viewer canvas, .stage canvas, canvas'), was = __light();
+    const ext = cv.getContext('webgl2').getExtension('WEBGL_lose_context');
+    ext.loseContext(); await wait(300);
+    __qveDebug.actions.seek(20.5); await wait(300); // editing goes on meanwhile
+    ext.restoreContext(); await wait(1200);
+    return { was, now: __light(), lost: cv.getContext('webgl2').isContextLost() };
+  });
+  assert.equal(r.lost, false);
+  assert.ok(r.now > 20, `brightness ${r.now}, was ${r.was}`);
+});
+
+test('no errors along the way', () => {
+  assert.deepEqual(a.errors.filter((e) => !/photo\.jpg\/thumb|status of 500|CONTEXT_LOST|context lost/i.test(e)), []);
+});
