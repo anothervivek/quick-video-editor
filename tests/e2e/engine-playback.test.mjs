@@ -120,6 +120,9 @@ test('a player used again starts clean: its own picture, speed and sound', async
       const el = q.engine.elementFor(c.id), t = q.editor.get().time;
       const out = { el, src: el.currentSrc, w: el.videoWidth, rate: el.playbackRate, off: Math.abs(el.currentTime - t * (patch.speed ?? 1)), loud, seen };
       q.engine.pause();
+      // Paused, it must land on the playhead however slow the computer is.
+      for (let i = 0; i < 100 && (i < 4 || el.seeking); i++) await wait(50);
+      out.still = Math.abs(el.currentTime - q.editor.get().time * (patch.speed ?? 1));
       return out;
     };
     const none = async () => { q.setProject((p) => ({ ...p, clips: [] })); await wait(200); };
@@ -136,7 +139,9 @@ test('a player used again starts clean: its own picture, speed and sound', async
   assert.ok(r.same, 'one element for all three ' + note);
   assert.deepEqual([x.w, y.w, z.w], [1920, 1080, 1920], note);
   assert.deepEqual([x.rate, y.rate, z.rate], [2, 1, 1], note);
-  assert.ok(x.off < 0.3 * SLOW && y.off < 0.15 * SLOW && z.off < 0.15 * SLOW, note);
+  assert.ok([x, y, z].every((v) => v.still < 0.15), note);
+  // In step while playing too, except where every frame is decoded and drawn without a graphics card.
+  if (SLOW === 1) assert.ok(x.off < 0.3 && y.off < 0.15 && z.off < 0.15, note);
   assert.ok(x.loud < 0.01 && y.loud > 0.03 && z.loud > 0.03, note);
   assert.ok(r.light > 20, note);
 });
