@@ -46,7 +46,7 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
   if (!menu.clip || !sel.length) {
     return (
       <Popover anchor={anchor} onClose={onClose} className="tlx-menu" placement="point">
-        <Item icon={<ClipboardPaste size={14} />} label="Paste here" keys="⌘V" onClick={run(() => pasteClips(menu.t))} disabled={!canPaste()} />
+        <Item icon={<ClipboardPaste size={14} />} label="Paste here" keys={shortcutLabel('paste')} onClick={run(() => pasteClips(menu.t))} disabled={!canPaste()} />
         <Item icon={<Flag size={14} />} label="Add a marker here" onClick={run(() => addMarker(menu.t))} />
       </Popover>
     );
@@ -54,10 +54,10 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
   const speed = timed.length && !(timed[0].curve && timed[0].curve.length >= 2) ? timed[0].speed : null;
   return (
     <Popover anchor={anchor} onClose={onClose} className="tlx-menu" placement="point">
-      <Item icon={<Scissors size={14} />} label="Split at the playhead" keys="⌘B" onClick={run(splitAtPlayhead)} />
-      <Item icon={<Copy size={14} />} label="Copy" keys="⌘C" onClick={run(() => copyClips())} />
-      <Item icon={<ClipboardPaste size={14} />} label="Paste at the playhead" keys="⌘V" onClick={run(() => pasteClips())} disabled={!canPaste()} />
-      <Item icon={<CopyPlus size={14} />} label="Duplicate" keys="⌘D" onClick={run(() => duplicateClips())} />
+      <Item icon={<Scissors size={14} />} label="Split at the playhead" keys={shortcutLabel('split')} onClick={run(splitAtPlayhead)} />
+      <Item icon={<Copy size={14} />} label="Copy" keys={shortcutLabel('copy')} onClick={run(() => copyClips())} />
+      <Item icon={<ClipboardPaste size={14} />} label="Paste at the playhead" keys={shortcutLabel('paste')} onClick={run(() => pasteClips())} disabled={!canPaste()} />
+      <Item icon={<CopyPlus size={14} />} label="Duplicate" keys={shortcutLabel('duplicate')} onClick={run(() => duplicateClips())} />
       <hr />
       {sel.length > 1 && !(sel.every((c) => c.group && c.group === sel[0].group)) && <Item icon={<Group size={14} />} label="Group" keys={shortcutLabel('group')} onClick={run(() => groupClips())} />}
       {sel.some((c) => c.group) && <Item icon={<Ungroup size={14} />} label="Ungroup" keys={shortcutLabel('ungroup')} onClick={run(() => ungroupClips())} />}
@@ -100,7 +100,7 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
       <Item icon={<Crop size={14} />} label="Crop…" onClick={run(() => openCrop(visual[0]?.id))} disabled={visual.length !== 1 || visual[0].kind === 'text'} />
       <hr />
       <Item icon={<Trash2 size={14} />} label="Delete" keys="⌫" onClick={run(() => removeClips())} danger />
-      <Item icon={<BetweenHorizontalStart size={14} />} label="Delete and close the gap" keys="⌘⇧D" onClick={run(() => removeClips(undefined, true))} danger />
+      <Item icon={<BetweenHorizontalStart size={14} />} label="Delete and close the gap" keys={shortcutLabel('rippleDelete')} onClick={run(() => removeClips(undefined, true))} danger />
     </Popover>
   );
 }

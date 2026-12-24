@@ -26,7 +26,7 @@ import { Playhead } from './timeline/Playhead';
 import { ZoomBar } from './timeline/ZoomBar';
 import { MixerPanel } from './audio/Mixer';
 import { useAudioView } from '../lib/audio/actions';
-import { registerActions } from '../lib/keymap';
+import { modHeld, registerActions } from '../lib/keymap';
 import { clickSelection, groupClips, groupSpans, trimTargets, ungroupClips, wholeGroupSelected, withGroups } from '../lib/groups';
 import { TRACK_MAX_H, TRACK_MIN_H, isLocked, moveTrackTo, setClipsEnabled, setTrackHeight } from '../lib/track-tools';
 import {
@@ -292,7 +292,7 @@ export function Timeline() {
     hideHover();
     const s = editor.get();
     const t0 = timeAt(e.clientX), y0 = gridY(e.clientY);
-    const base = e.shiftKey || e.metaKey ? s.selection : [];
+    const base = e.shiftKey || modHeld(e) ? s.selection : [];
     drag(e, {
       threshold: 4,
       scroll: edges(true),
@@ -332,7 +332,7 @@ export function Timeline() {
     if (s.selectedTransition) editor.set({ selectedTransition: null });
     // ⌥ picks one clip of a group; otherwise a click takes the whole group.
     const pick = clickSelection(s.project, clip, e.altKey);
-    if (e.shiftKey || e.metaKey) {
+    if (e.shiftKey || modHeld(e)) {
       select(s.selection.includes(clip.id) ? s.selection.filter((id) => !pick.includes(id)) : [...new Set([...s.selection, ...pick])]);
       return;
     }

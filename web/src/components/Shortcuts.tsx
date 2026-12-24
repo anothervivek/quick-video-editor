@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { editor } from '../lib/editor';
-import { ACTIONS, ActionGroup, comboLabel, keysFor } from '../lib/keymap';
+import { ACTIONS, ActionGroup, MOD_KEY, SHIFT_KEY, comboLabel, keysFor } from '../lib/keymap';
 import { useSettings } from '../lib/settings';
 import { openSettings } from '../lib/appState';
 import { Close } from './Icons';
@@ -10,7 +10,7 @@ const GROUPS: { title: string; groups: ActionGroup[]; extra?: [string, string][]
   { title: 'Playback', groups: ['Playback'] },
   {
     title: 'Editing', groups: ['Editing'],
-    extra: [['⇧-click / drag', 'Add to the selection / select an area'], ['Hold ⌘ while dragging', 'Move without snapping']],
+    extra: [[`${SHIFT_KEY}-click / drag`, 'Add to the selection / select an area'], [`Hold ${MOD_KEY} while dragging`, 'Move without snapping']],
   },
   { title: 'Timeline, view and file', groups: ['Timeline', 'View', 'File'] },
 ];

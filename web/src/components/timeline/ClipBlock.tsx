@@ -4,6 +4,7 @@ import { useEditor } from '../../lib/editor';
 import { seek } from '../../lib/actions';
 import { api, MediaItem } from '../../lib/api';
 import { Clip, Sequence, clipDur, clipEnd } from '../../lib/project';
+import { ALT_KEY } from '../../lib/keymap';
 import { colorById } from '../../lib/track-tools';
 import { keyframeTimes, sourceTimeAt } from '../../lib/anim';
 import { loadSticker, stickerById, stickerCanvas } from '../../lib/stickers';
@@ -80,7 +81,7 @@ export const ClipBlock = memo(function ClipBlock({ clip, pps, selected, focus, i
   const timed = (clip.kind === 'video' || clip.kind === 'audio') && !clip.freeze;
   const speedBadge = timed && (clip.curve && clip.curve.length >= 2 ? 'curve' : Math.abs((clip.speed || 1) - 1) > 1e-3 ? fmtSpeed(clip.speed) : null);
   const tip = [label, fmtTime(dur), speedBadge === 'curve' ? 'speed curve' : speedBadge, clip.reverse && 'reversed', clip.freeze && 'freeze frame',
-    clip.disabled && 'disabled', clip.group && 'grouped (⌥-click to pick one part)', clip.kind === 'compound' && 'double-click to open', locked && 'track locked'].filter(Boolean).join(' · ');
+    clip.disabled && 'disabled', clip.group && `grouped (${ALT_KEY}-click to pick one part)`, clip.kind === 'compound' && 'double-click to open', locked && 'track locked'].filter(Boolean).join(' · ');
 
   return (
     <div

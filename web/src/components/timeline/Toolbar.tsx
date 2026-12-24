@@ -66,9 +66,9 @@ export function Toolbar({ pps, fitted, onZoom, onFit, hoverScrub, setHoverScrub,
     <div className="timeline-head tlx-bar">
       <div className="tlx-group-row">
         <div className="tlx-group">
-          <Tool icon={<Scissors size={15} />} label="Split at the playhead" keys="⌘B · S" onClick={splitAtPlayhead} disabled={!project.clips.length} />
-          <Tool icon={<Trash2 size={15} />} label={ripple ? 'Delete and close the gap' : 'Delete'} keys="⌫" onClick={() => removeClips()} disabled={!hasSel} />
-          <Tool icon={<Copy size={15} />} label="Duplicate" keys="⌘D" onClick={() => duplicateClips()} disabled={!hasSel} />
+          <Tool icon={<Scissors size={15} />} label="Split at the playhead" keys={shortcutLabel('split')} onClick={splitAtPlayhead} disabled={!project.clips.length} />
+          <Tool icon={<Trash2 size={15} />} label={ripple ? 'Delete and close the gap' : 'Delete'} keys={shortcutLabel('delete')} onClick={() => removeClips()} disabled={!hasSel} />
+          <Tool icon={<Copy size={15} />} label="Duplicate" keys={shortcutLabel('duplicate')} onClick={() => duplicateClips()} disabled={!hasSel} />
         </div>
         <span className="tl-sep" />
         <div className="tlx-group">
@@ -91,9 +91,9 @@ export function Toolbar({ pps, fitted, onZoom, onFit, hoverScrub, setHoverScrub,
         </div>
         <span className="tl-sep" />
         <div className="tlx-group">
-          <Tool icon={<ScissorsLineDashed size={15} />} label="Split all tracks at the playhead" keys="⌘⇧B" onClick={splitAll} disabled={!project.clips.length} />
-          <Tool icon={<BetweenHorizontalStart size={15} />} label="Delete and close the gap" keys="⌘⇧D" onClick={() => removeClips(undefined, true)} disabled={!hasSel} />
-          <Tool icon={<Flag size={15} />} label="Add a marker" keys="M" onClick={() => addMarker()} />
+          <Tool icon={<ScissorsLineDashed size={15} />} label="Split all tracks at the playhead" keys={shortcutLabel('splitAll')} onClick={splitAll} disabled={!project.clips.length} />
+          <Tool icon={<BetweenHorizontalStart size={15} />} label="Delete and close the gap" keys={shortcutLabel('rippleDelete')} onClick={() => removeClips(undefined, true)} disabled={!hasSel} />
+          <Tool icon={<Flag size={15} />} label="Add a marker" keys={shortcutLabel('marker')} onClick={() => addMarker()} />
         </div>
         <span className="tl-sep" />
         <div className="tlx-group">
@@ -117,7 +117,7 @@ export function Toolbar({ pps, fitted, onZoom, onFit, hoverScrub, setHoverScrub,
         <span className="tl-sep" />
         <div className="tlx-group">
           <Tool icon={<MousePointerClick size={15} />} label="Hover preview: show the frame under the pointer" on={hoverScrub} onClick={() => setHoverScrub(!hoverScrub)} />
-          <Tool icon={<Magnet size={15} />} label="Snapping" keys="N" on={snapping} onClick={() => editor.set({ snapping: !snapping })} />
+          <Tool icon={<Magnet size={15} />} label="Snapping" keys={shortcutLabel('snapping')} on={snapping} onClick={() => editor.set({ snapping: !snapping })} />
           <Tool
             icon={<MainMagnet />}
             label={ripple ? 'Main track magnet on: clips stay together' : 'Main track magnet off: gaps are kept'}
@@ -137,7 +137,7 @@ export function Toolbar({ pps, fitted, onZoom, onFit, hoverScrub, setHoverScrub,
         <PlayTime fps={project.canvas.fps} duration={duration} />
         <span className="tl-sep" />
         <div className="tlx-group">
-          <Tool icon={<ZoomOut size={15} />} label="Zoom out" keys="⌘−" onClick={() => onZoom(pps / 1.5)} />
+          <Tool icon={<ZoomOut size={15} />} label="Zoom out" keys={shortcutLabel('zoomOut')} onClick={() => onZoom(pps / 1.5)} />
           <input
             type="range"
             className="tl-zoom"
@@ -149,8 +149,8 @@ export function Toolbar({ pps, fitted, onZoom, onFit, hoverScrub, setHoverScrub,
             style={{ ['--from' as string]: '0%', ['--to' as string]: `${((Math.log(pps) - Math.log(MIN_PPS)) / lnz) * 100}%` }}
             aria-label="Zoom"
           />
-          <Tool icon={<ZoomIn size={15} />} label="Zoom in" keys="⌘+" onClick={() => onZoom(pps * 1.5)} />
-          <Tool icon={<Maximize2 size={14} />} label="Zoom to fit" keys="⇧Z" on={fitted} onClick={onFit} />
+          <Tool icon={<ZoomIn size={15} />} label="Zoom in" keys={shortcutLabel('zoomIn')} onClick={() => onZoom(pps * 1.5)} />
+          <Tool icon={<Maximize2 size={14} />} label="Zoom to fit" keys={shortcutLabel('zoomFit')} on={fitted} onClick={onFit} />
         </div>
       </div>
       {speedAt && <SpeedPopover anchor={speedAt} clips={timed} onClose={() => setSpeedAt(null)} />}

@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { labelNext, setProject } from '../../lib/editor';
+import { ALT_KEY, SHIFT_KEY, modHeld } from '../../lib/keymap';
 import { keyframeValue } from '../../lib/anim';
 import { Clip, Keyframe, Project, clipDur } from '../../lib/project';
 import { DragPoint, dragEdit } from './gesture';
@@ -80,7 +81,7 @@ export function VolumeLine({ clip, pps, height, from, to, onMove }: { clip: Clip
 
   const onLine = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
-    if (e.shiftKey || e.metaKey) return; // adds to the selection, like anywhere on the clip
+    if (e.shiftKey || modHeld(e)) return; // adds to the selection, like anywhere on the clip
     if (e.altKey) { addPoint(e); e.preventDefault(); return; }
     const v0 = clip.volume, k0 = keys;
     drag(e, 'Volume', (_dx, dy) => {
@@ -114,11 +115,11 @@ export function VolumeLine({ clip, pps, height, from, to, onMove }: { clip: Clip
       <line className="tlx-vol-ref" x1={0} x2={w} y1={y(100)} y2={y(100)} />
       <path className="tlx-vol-line" d={d} />
       <path className="tlx-vol-hit" d={d} onPointerDown={onLine} onDoubleClick={addPoint}>
-        <title>{`Volume ${fmt(valueAt(0))} · drag to change · ⌥-click or double-click to add a point`}</title>
+        <title>{`Volume ${fmt(valueAt(0))} · drag to change · ${ALT_KEY}-click or double-click to add a point`}</title>
       </path>
       {keys.map((k, i) => (
         <circle key={i} className="tlx-vol-pt" cx={k.t * pps} cy={y(k.v)} r={4} onPointerDown={(e) => onPoint(e, i)} onDoubleClick={(e) => removePoint(e, i)}>
-          <title>{`${fmt(k.v)} · drag to move (⇧ keeps the time) · double-click to remove`}</title>
+          <title>{`${fmt(k.v)} · drag to move (${SHIFT_KEY} keeps the time) · double-click to remove`}</title>
         </circle>
       ))}
       {live && <text className="tlx-vol-val" x={Math.min(w - 4, Math.max(4, live.x))} y={Math.max(11, live.y - 7)}>{fmt(live.v)}</text>}

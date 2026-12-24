@@ -285,3 +285,16 @@
 .tl-playhead, .tl-ph-knob, .zb-playhead, .tlx-hover { left: 0; will-change: transform; }
 /* Short clips: the trim handles leave the middle free for dragging. */
 .tl-clip .tl-trim { max-width: 30%; }
+
+/* ---------- small windows: the bar gives up what is also elsewhere (the time is under the preview, the bar below zooms too) ---------- */
+@media (max-width: 1440px) { .tlx-bar .timecode, .tlx-bar .timecode + .tl-sep { display: none; } }
+@media (max-width: 1280px) {
+  .tlx-bar .tl-zoom { display: none; }
+  .tlx-bar { padding-left: 6px; padding-right: 6px; }
+  .tlx-bar .tl-sep { margin: 0 3px; }
+}
+@media (max-width: 1200px) {
+  .tlx-bar .tlx-tool { min-width: 25px; padding: 0 4px; }
+  .tlx-bar .ed-tools .tlx-tool { width: 24px; }
+  .tlx-bar .ax-tb-meter { display: none; }
+}
