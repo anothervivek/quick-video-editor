@@ -1,10 +1,11 @@
 import { Trash2 } from 'lucide-react';
-import { editor, useEditor, pushHistory, dropHistory, updateProject } from '../../lib/editor';
+import { editor, useEditor } from '../../lib/editor';
 import { seek } from '../../lib/actions';
-import { Marker } from '../../lib/project';
+import { Marker, fpsOf, toFrame } from '../../lib/project';
 import { MARKER_COLORS, deleteMarker, updateMarker } from '../../lib/timeline-actions';
 import { fmtTime } from '../Controls';
 import { Anchor, Popover, anchorOf } from './Popover';
+import { dragEdit } from './gesture';
 import './Timeline.css';
 
 /** Marker flags on the ruler: click to jump, drag to move, double-click to edit. */
@@ -13,25 +14,14 @@ export function MarkerFlags({ markers, pps, onEdit }: { markers: Marker[]; pps: 
     if (e.button !== 0) return;
     e.stopPropagation();
     const x0 = e.clientX;
-    let moved = false;
-    const move = (ev: PointerEvent) => {
-      if (!moved && Math.abs(ev.clientX - x0) < 3) return;
-      if (!moved) { moved = true; pushHistory(); }
-      const t = Math.max(0, m.t + (ev.clientX - x0) / pps);
-      updateProject((p) => ({ ...p, markers: p.markers.map((x) => (x.id === m.id ? { ...x, t } : x)) }));
-    };
-    const up = () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
-      if (moved) {
-        updateProject((p) => ({ ...p, markers: [...p.markers].sort((a, b) => a.t - b.t) }));
-        if (editor.get().project.markers.find((x) => x.id === m.id)?.t === m.t) dropHistory();
-      } else {
-        seek(m.t);
-      }
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
+    dragEdit(e, {
+      threshold: 3,
+      edit: ({ x }, p0) => {
+        const t = Math.max(0, toFrame(m.t + (x - x0) / pps, fpsOf(p0)));
+        return { ...p0, markers: p0.markers.map((k) => (k.id === m.id ? { ...k, t } : k)).sort((a, b) => a.t - b.t) };
+      },
+      end: ({ moved }) => { if (!moved) seek(m.t); },
+    });
   };
   return (
     <>

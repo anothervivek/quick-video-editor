@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react';
-import { dropHistory, labelNext, pushHistory, updateProject } from '../../lib/editor';
+import { labelNext, setProject } from '../../lib/editor';
 import { keyframeValue } from '../../lib/anim';
-import { Clip, Keyframe, clipDur } from '../../lib/project';
+import { Clip, Keyframe, Project, clipDur } from '../../lib/project';
+import { DragPoint, dragEdit } from './gesture';
 
 // The volume line drawn on the selected clip (rubber band): drag the line to
 // change the level, ⌥-click or double-click it to add a point, drag points to
@@ -13,16 +14,15 @@ const TOP = 5, BOTTOM = 3; // px kept clear above and below the line
 const clampV = (v: number) => Math.max(0, Math.min(MAX, v));
 const fmt = (v: number) => (v <= 0.5 ? 'Muted' : `${Math.round(v)}%`);
 
-function write(id: string, f: (c: Clip) => Partial<Clip>) {
-  updateProject((p) => ({ ...p, clips: p.clips.map((c) => (c.id === id ? { ...c, ...f(c) } : c)) }));
-}
+const write = (p: Project, id: string, f: (c: Clip) => Partial<Clip>): Project => ({ ...p, clips: p.clips.map((c) => (c.id === id ? { ...c, ...f(c) } : c)) });
 const withKeys = (c: Clip, keys: Keyframe[] | null): Partial<Clip> => {
   const kf = { ...c.kf };
   if (keys && keys.length) kf.volume = keys; else delete kf.volume;
   return { kf };
 };
 
-export function VolumeLine({ clip, pps, height }: { clip: Clip; pps: number; height: number }) {
+/** `from`..`to`: the part of the clip in view, in px. */
+export function VolumeLine({ clip, pps, height, from, to }: { clip: Clip; pps: number; height: number; from: number; to: number }) {
   const ref = useRef<SVGSVGElement>(null);
   const [live, setLive] = useState<{ x: number; y: number; v: number } | null>(null);
   const dur = clipDur(clip);
@@ -49,41 +49,30 @@ export function VolumeLine({ clip, pps, height }: { clip: Clip; pps: number; hei
 
   const local = (e: { clientX: number; clientY: number }) => {
     const r = ref.current!.getBoundingClientRect();
-    return { t: Math.max(0, Math.min(dur, (e.clientX - r.left) / pps)), py: e.clientY - r.top, px: e.clientX - r.left };
+    return { t: Math.max(0, Math.min(dur, (e.clientX - r.left + from) / pps)), py: e.clientY - r.top, px: e.clientX - r.left + from };
   };
 
-  const drag = (e: React.PointerEvent, label: string, onMove: (dx: number, dy: number, ev: PointerEvent) => number) => {
+  const drag = (e: React.PointerEvent, label: string, onMove: (dx: number, dy: number, ev: PointerEvent) => { v: number; f: (c: Clip) => Partial<Clip> }) => {
     e.stopPropagation();
     e.preventDefault();
     const x0 = e.clientX, y0 = e.clientY;
-    let moved = false;
-    labelNext(label);
-    pushHistory();
-    const move = (ev: PointerEvent) => {
-      if (!moved && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 2) return;
-      moved = true;
-      const v = onMove(ev.clientX - x0, ev.clientY - y0, ev);
-      const l = local(ev);
-      setLive({ x: l.px, y: y(v), v });
-    };
-    const up = () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
-      if (!moved) dropHistory();
-      setLive(null);
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
+    dragEdit(e, {
+      label, threshold: 2,
+      edit: ({ x, y: py, ev }: DragPoint, p0) => {
+        const { v, f } = onMove(x - x0, py - y0, ev);
+        setLive({ x: local({ clientX: x, clientY: py }).px, y: y(v), v });
+        return write(p0, clip.id, f);
+      },
+      end: () => setLive(null),
+    });
   };
 
   const addPoint = (e: React.MouseEvent) => {
     e.stopPropagation();
     const { t } = local(e);
-    const base: Keyframe[] = keys.length ? keys : [];
     const k: Keyframe = { t: +t.toFixed(3), v: Math.round(valueAt(t)), ease: 'linear' };
     labelNext('Add volume point');
-    pushHistory();
-    write(clip.id, (c) => withKeys(c, [...base.filter((x) => Math.abs(x.t - k.t) > 0.01), k].sort((a, b) => a.t - b.t)));
+    setProject((p) => write(p, clip.id, (c) => withKeys(c, [...keys.filter((x) => Math.abs(x.t - k.t) > 0.01), k].sort((a, b) => a.t - b.t))));
   };
 
   const onLine = (e: React.PointerEvent) => {
@@ -92,9 +81,8 @@ export function VolumeLine({ clip, pps, height }: { clip: Clip; pps: number; hei
     const v0 = clip.volume, k0 = keys;
     drag(e, 'Volume', (_dx, dy) => {
       const dv = (-dy / H) * MAX;
-      if (!k0.length) { const v = Math.round(clampV(v0 + dv)); write(clip.id, () => ({ volume: v })); return v; }
-      write(clip.id, (c) => withKeys(c, k0.map((k) => ({ ...k, v: Math.round(clampV(k.v + dv)) }))));
-      return clampV(k0[0].v + dv);
+      if (!k0.length) { const v = Math.round(clampV(v0 + dv)); return { v, f: () => ({ volume: v }) }; }
+      return { v: clampV(k0[0].v + dv), f: (c) => withKeys(c, k0.map((k) => ({ ...k, v: Math.round(clampV(k.v + dv)) }))) };
     });
   };
 
@@ -105,8 +93,7 @@ export function VolumeLine({ clip, pps, height }: { clip: Clip; pps: number; hei
     drag(e, 'Move volume point', (dx, dy, ev) => {
       const t = ev.shiftKey ? start.t : Math.max(lo, Math.min(hi, start.t + dx / pps));
       const v = Math.round(clampV(start.v + (-dy / H) * MAX));
-      write(clip.id, (c) => withKeys(c, k0.map((k, j) => (j === i ? { ...k, t: +t.toFixed(3), v } : k))));
-      return v;
+      return { v, f: (c) => withKeys(c, k0.map((k, j) => (j === i ? { ...k, t: +t.toFixed(3), v } : k))) };
     });
   };
 
@@ -114,13 +101,12 @@ export function VolumeLine({ clip, pps, height }: { clip: Clip; pps: number; hei
     e.stopPropagation();
     const k = keys[i];
     labelNext('Remove volume point');
-    pushHistory();
     // The last point goes: its level becomes the clip's volume.
-    write(clip.id, (c) => (keys.length === 1 ? { ...withKeys(c, null), volume: k.v } : withKeys(c, keys.filter((_, j) => j !== i))));
+    setProject((p) => write(p, clip.id, (c) => (keys.length === 1 ? { ...withKeys(c, null), volume: k.v } : withKeys(c, keys.filter((_, j) => j !== i)))));
   };
 
   return (
-    <svg ref={ref} className="tlx-vol" width={w} height={height}>
+    <svg ref={ref} className="tlx-vol" style={{ left: from }} viewBox={`${from} 0 ${Math.max(1, to - from)} ${height}`} width={Math.max(1, to - from)} height={height}>
       <line className="tlx-vol-ref" x1={0} x2={w} y1={y(100)} y2={y(100)} />
       <path className="tlx-vol-line" d={d} />
       <path className="tlx-vol-hit" d={d} onPointerDown={onLine} onDoubleClick={addPoint}>

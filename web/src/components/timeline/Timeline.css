@@ -276,3 +276,11 @@
 .tlx-vol-pt:hover { r: 5; }
 .tlx-vol-val { fill: #fff; font: 600 10px var(--mono); text-anchor: middle; paint-order: stroke; stroke: rgba(0, 0, 0, 0.75); stroke-width: 3px; pointer-events: none; }
 .tlx-fx-badge { color: #c4a5ff; }
+
+/* ---------- drawing only what is in view ---------- */
+.tlx-strip i { width: var(--tile); background-image: var(--strip); background-size: var(--strip-w) 100%; }
+.tlx-wave { position: absolute; inset: 0; transform-origin: 0 0; }
+.tlx-minimap { position: absolute; inset: 0; width: 100%; height: 100%; }
+.tl-playhead, .tl-ph-knob, .zb-playhead, .tlx-hover { left: 0; will-change: transform; }
+/* Short clips: the trim handles leave the middle free for dragging. */
+.tl-clip .tl-trim { max-width: 30%; }
