@@ -27,6 +27,8 @@ function browser() {
   const doc = new EventTarget();
   Object.assign(doc, { createElement: anything, body: anything(), documentElement: anything(), querySelector: () => null, querySelectorAll: () => [], fonts: anything() });
   const define = (k, v) => Object.defineProperty(globalThis, k, { value: v, configurable: true, writable: true });
+  // Timers the modules start while loading must not keep the test run alive.
+  for (const k of ['setInterval', 'setTimeout']) { const start = globalThis[k]; define(k, (...a) => start(...a).unref()); }
   for (const [k, v] of Object.entries({
     window: win, document: doc, localStorage: store, sessionStorage: store, location: new URL('http://localhost/'), requestAnimationFrame: () => 0, cancelAnimationFrame() {},
     fetch: async () => { throw new Error('offline'); }, Image: anything(), EventSource: anything(), HTMLVideoElement: class {}, HTMLElement: class {}, HTMLCanvasElement: class {}, ImageData: class {}, confirm: () => true,
