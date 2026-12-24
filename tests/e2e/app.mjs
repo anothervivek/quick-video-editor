@@ -11,6 +11,9 @@ import { makeMedia, MEDIA } from './media.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
+/** CI machines have no graphics card and slow disks: everything takes much longer there. */
+export const SLOW = process.env.CI ? 4 : 1;
+
 const freePort = () => new Promise((resolve, reject) => {
   const s = net.createServer();
   s.once('error', reject);
@@ -38,6 +41,7 @@ export async function launch({ media = [], data, settings = {}, env = {}, seed }
   const packaged = process.env.QVE_TEST_APP;
   const started = performance.now();
   const app = await _electron.launch({
+    timeout: 60_000 * SLOW,
     ...(packaged ? { executablePath: packaged } : { cwd: ROOT }),
     args: [...(packaged ? [] : [ROOT]), `--user-data-dir=${path.join(box, 'profile')}`],
     env: { ...process.env, QVE_DATA: data, PORT: String(await freePort()), QVE_MCP_DISCOVERY: path.join(box, 'mcp.json'), ...env },
@@ -47,12 +51,12 @@ export async function launch({ media = [], data, settings = {}, env = {}, seed }
   page.on('pageerror', (e) => errors.push(`page error: ${e.stack || e.message}`));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
   page.on('response', (r) => { if (r.status() >= 400) errors.push(`${r.status()} ${r.request().method()} ${r.url()}`); });
-  await page.waitForFunction(() => window.__qveDebug && document.querySelector('.app'), null, { timeout: 60_000 });
+  await page.waitForFunction(() => window.__qveDebug && document.querySelector('.app'), null, { timeout: 60_000 * SLOW });
   const readyMs = performance.now() - started;
-  await page.waitForFunction((n) => window.__qveDebug.editor.get().media.length >= n, media.length, { timeout: 60_000 });
+  await page.waitForFunction((n) => window.__qveDebug.editor.get().media.length >= n, media.length, { timeout: 60_000 * SLOW });
   const close = async () => {
     await app.close().catch(() => {});
-    if (own) fs.rmSync(box, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    if (own) fs.rmSync(box, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   };
   return { app, page, data, errors, readyMs, close };
 }
@@ -73,6 +77,6 @@ export async function build(page, names) {
 
 /** Wait until nothing is loading and the picture has settled. */
 export async function settled(page, ms = 400) {
-  await page.waitForFunction(() => window.__qveDebug.editor.get().preparing === 0, null, { timeout: 60_000 });
+  await page.waitForFunction(() => window.__qveDebug.editor.get().preparing === 0, null, { timeout: 60_000 * SLOW });
   await page.waitForTimeout(ms);
 }

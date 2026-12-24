@@ -4,19 +4,22 @@
   "private": true,
   "version": "0.7.0",
   "description": "Desktop video editor: multi-track timeline, LUT color grading and stabilization",
+  "author": "anothervivek",
   "type": "module",
   "main": "electron/main.mjs",
   "scripts": {
     "start": "node server/index.js",
     "app": "vite build && electron .",
-    "app:dev": "QVE_DEV=1 electron .",
+    "app:dev": "electron . --dev",
     "build": "vite build",
-    "dist": "vite build && electron-builder --mac",
+    "dist": "vite build && electron-builder --publish never",
     "check": "tsc --noEmit -p .",
-    "test": "node --test tests/unit/*.test.mjs",
-    "test:e2e": "vite build && node --test --test-concurrency=1 tests/e2e/*.test.mjs",
+    "test": "node --test --test-timeout=600000 \"tests/unit/*.test.mjs\"",
+    "test:e2e": "vite build && npm run test:e2e:only",
+    "test:e2e:only": "node --test --test-concurrency=1 --test-timeout=600000 \"tests/e2e/*.test.mjs\"",
     "test:perf": "vite build && node tests/e2e/perf.mjs",
-    "samples": "node scripts/make-sample-luts.mjs"
+    "samples": "node scripts/make-sample-luts.mjs",
+    "icon": "node scripts/make-icon.mjs"
   },
   "dependencies": {
     "@ffprobe-installer/ffprobe": "^2.1.2",
@@ -55,7 +58,7 @@
       "package.json",
       "!node_modules/onnxruntime-web/**",
       "!node_modules/onnxruntime-node/bin/napi-v*/linux/**",
-      "!node_modules/onnxruntime-node/bin/napi-v*/win32/**",
+      "!node_modules/@img/sharp-wasm32/**",
       "!node_modules/@mediapipe/tasks-vision/wasm/mask_tracker*",
       "!node_modules/@mediapipe/tasks-vision/wasm/*_module_internal.*",
       "!node_modules/@mediapipe/tasks-vision/*.map",
@@ -83,6 +86,8 @@
       "server/mcp-stdio.mjs",
       "server/mcp/discovery.mjs"
     ],
+    "npmRebuild": false,
+    "afterPack": "./scripts/after-pack.mjs",
     "mac": {
       "target": [
         {
@@ -98,6 +103,9 @@
           ]
         }
       ],
+      "files": [
+        "!node_modules/onnxruntime-node/bin/napi-v*/win32/**"
+      ],
       "category": "public.app-category.video",
       "extendInfo": {
         "NSMicrophoneUsageDescription": "Quick Video Editor uses the microphone to record voiceovers and screen recordings.",
@@ -107,6 +115,36 @@
       "identity": "-",
       "hardenedRuntime": false,
       "gatekeeperAssess": false
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "files": [
+        "!node_modules/onnxruntime-node/bin/napi-v*/darwin/**",
+        "!node_modules/onnxruntime-node/bin/napi-v*/win32/arm64/**",
+        "!node_modules/onnxruntime-node/bin/napi-v*/win32/x64/{DirectML,dxcompiler,dxil}.dll"
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "Quick-Video-Editor-${version}-windows-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "Quick-Video-Editor-Setup-${version}.${ext}",
+      "shortcutName": "Quick Video Editor"
     },
     "dmg": {
       "title": "Quick Video Editor"

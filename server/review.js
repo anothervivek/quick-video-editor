@@ -7,9 +7,8 @@
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
-import { FFMPEG, track } from './bin.js';
-import { mediaPath } from './media.js';
+import { FFMPEG, spawnTool } from './bin.js';
+import { mediaPath, unfinished } from './media.js';
 import { DIRS, uniquePath } from './paths.js';
 
 const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
@@ -20,7 +19,7 @@ function blackRanges(file, from, to) {
   return new Promise((resolve) => {
     const args = ['-hide_banner', '-nostats', '-ss', from.toFixed(3), ...(to > from ? ['-t', (to - from).toFixed(3)] : []), '-i', file,
       '-an', '-vf', 'scale=160:-2,blackdetect=d=0.04:pix_th=0.08:pic_th=0.97', '-f', 'null', '-'];
-    const proc = track(spawn(FFMPEG, args));
+    const proc = spawnTool(FFMPEG, args);
     let err = '';
     proc.stderr.on('data', (d) => { err += d; if (err.length > 2e6) err = err.slice(-1e6); });
     proc.on('error', () => resolve([]));
@@ -60,7 +59,7 @@ export function registerReview(app, h, express) {
     const size = num(req.query.size, -1);
     const out = [];
     for (const name of fs.readdirSync(DIRS.media)) {
-      if (name.startsWith('.') || name.includes('.part')) continue;
+      if (name.startsWith('.') || unfinished(name)) continue;
       const full = path.join(DIRS.media, name);
       let st; try { st = fs.statSync(full); } catch { continue; }
       if (!st.isFile() || st.size !== size) continue;
@@ -81,7 +80,10 @@ export function registerReview(app, h, express) {
     res.json(out);
   }));
 
-  app.get('/api/nle/info', (req, res) => res.json({ mediaDir: DIRS.media }));
+  app.get('/api/nle/info', (req, res) => res.json({
+    // The page puts "file://" in front of this: on Windows C:\Users\me becomes /C:/Users/me.
+    mediaDir: path.sep === '\\' ? '/' + DIRS.media.replaceAll('\\', '/') : DIRS.media,
+  }));
 
   app.post('/api/nle/save', express.json({ limit: '32mb' }), h(async (req, res) => {
     const ext = String(req.body?.ext || '');

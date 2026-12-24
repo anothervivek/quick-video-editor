@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { launch, build, settled } from './app.mjs';
+import { launch, build, settled, SLOW } from './app.mjs';
 
 test('starts clean with no errors', async () => {
   const a = await launch();
@@ -56,7 +56,7 @@ test('the edit is still there after a relaunch', async () => {
     await a.close();
     const b = await launch({ data });
     try {
-      await b.page.waitForFunction(() => __qveDebug.editor.get().project.clips.length === 1, null, { timeout: 10_000 });
+      await b.page.waitForFunction(() => __qveDebug.editor.get().project.clips.length === 1, null, { timeout: 10_000 * SLOW });
     } finally { await b.close(); }
-  } finally { fs.rmSync(data, { recursive: true, force: true }); }
+  } finally { fs.rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
 });

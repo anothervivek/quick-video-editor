@@ -1,6 +1,7 @@
 // Desktop shell: runs the editor's local server inside the app and shows it
 // in a native window. Media, LUTs, presets and exports live in
-// ~/Documents/Quick Video Editor so they're easy to find in Finder.
+// ~/Documents/Quick Video Editor (Windows: Videos\Quick Video Editor) so
+// they're easy to find.
 
 import { app, BrowserWindow, Menu, desktopCapturer, dialog, nativeImage, shell, session, systemPreferences } from 'electron';
 import path from 'node:path';
@@ -10,9 +11,19 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 // Snapshot runs (development aid) get their own profile so they can run beside the real app.
 if (process.env.QVE_SNAPSHOT) app.setPath('userData', path.join(app.getPath('temp'), 'qve-snapshot-profile'));
-else if (!app.requestSingleInstanceLock()) app.quit();
+else if (!app.requestSingleInstanceLock()) process.exit(0); // the running app shows its window; this one must not start a server
 
-process.env.QVE_DATA ||= path.join(app.getPath('documents'), 'Quick Video Editor');
+const isMac = process.platform === 'darwin';
+const isWin = process.platform === 'win32';
+// Must match the installer's shortcut (build.appId) for the taskbar icon and notifications.
+if (isWin) app.setAppUserModelId('co.quickvideoeditor.app');
+
+// PCs without a usable graphics card (virtual machines) can still draw the preview, slowly. Chromium calls
+// this unsafe because of unknown websites; this window only ever shows our own page.
+if (!isMac) app.commandLine.appendSwitch('enable-unsafe-swiftshader');
+
+// Windows often keeps Documents in OneDrive, which would upload every clip and lock files while it does.
+process.env.QVE_DATA ||= path.join(app.getPath(isWin ? 'videos' : 'documents'), 'Quick Video Editor');
 process.env.QVE_SEED_LUTS ||= app.isPackaged ? path.join(process.resourcesPath, 'luts-examples') : path.join(ROOT, 'luts', 'Examples');
 
 let win = null;
@@ -45,12 +56,12 @@ function setAboutPanel() {
 }
 
 let aboutWin = null;
+// build/icon.png ships in Resources (package.json extraResources).
+const ICON = app.isPackaged ? path.join(process.resourcesPath, 'icon.png') : path.join(ROOT, 'build', 'icon.png');
 
 function appIconDataUrl() {
   try {
-    // build/icon.png ships in Resources (package.json extraResources).
-    const file = app.isPackaged ? path.join(process.resourcesPath, 'icon.png') : path.join(ROOT, 'build', 'icon.png');
-    const img = nativeImage.createFromPath(file);
+    const img = nativeImage.createFromPath(ICON);
     return img.isEmpty() ? '' : img.resize({ width: 192, height: 192 }).toDataURL();
   } catch {
     return '';
@@ -66,7 +77,7 @@ async function showAbout() {
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>About Quick Video Editor</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <style>
-  html, body { margin: 0; height: 100%; background: #17171a; color: #ececf1; font: 13px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; -webkit-user-select: none; cursor: default; }
+  html, body { margin: 0; height: 100%; background: #17171a; color: #ececf1; font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; -webkit-user-select: none; cursor: default; }
   body { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 34px 28px 20px; box-sizing: border-box; -webkit-app-region: drag; }
   img { width: 88px; height: 88px; margin-bottom: 14px; }
   h1 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
@@ -94,7 +105,7 @@ async function showAbout() {
 </body></html>`;
   aboutWin = new BrowserWindow({
     width: 340, height: 376, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
-    title: 'About Quick Video Editor', titleBarStyle: 'hiddenInset', backgroundColor: '#17171a', show: false,
+    title: 'About Quick Video Editor', ...titleBar(32), backgroundColor: '#17171a', show: false,
     parent: undefined, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
   });
   aboutWin.setMenuBarVisibility(false);
@@ -128,7 +139,6 @@ async function checkForUpdates() {
 function buildMenu() {
   const send = (code) => () => win?.webContents.executeJavaScript(`window.__qve?.${code}`, true);
   const file = (code) => () => win?.webContents.executeJavaScript(`window.__qveFile?.${code}`, true);
-  const isMac = process.platform === 'darwin';
   // Undo, redo, select all and the project file keys belong to the editor, so
   // their shortcuts are shown but not captured by the menu.
   const editorKey = { registerAccelerator: false };
@@ -164,9 +174,13 @@ function buildMenu() {
         { label: 'Import Media…', accelerator: 'CmdOrCtrl+I', ...editorKey, click: send('importMedia()') },
         { label: 'Export…', accelerator: 'CmdOrCtrl+E', ...editorKey, click: send('openExport()') },
         { type: 'separator' },
-        { label: 'Show Files in Finder', click: () => shell.openPath(process.env.QVE_DATA) },
+        { label: isMac ? 'Show Files in Finder' : 'Show Files in Explorer', click: () => shell.openPath(process.env.QVE_DATA) },
         { type: 'separator' },
-        { role: 'close' },
+        ...(isMac ? [{ role: 'close' }] : [
+          { label: 'Settings…', accelerator: 'CmdOrCtrl+,', ...editorKey, click: send('settings()') },
+          { type: 'separator' },
+          { role: 'quit', label: 'Exit' },
+        ]),
       ],
     },
     {
@@ -207,6 +221,35 @@ function buildMenu() {
   ]));
 }
 
+/**
+ * No separate title bar: the page's top bar is the title bar. macOS puts the
+ * traffic lights in it; on Windows the minimize, maximize and close buttons are
+ * drawn over its right end (138 px wide, `height` high) in the app's colors.
+ */
+const TOPBAR = 46; // .app's first grid row (web/src/styles.css)
+function titleBar(height = TOPBAR) {
+  if (isMac) return { titleBarStyle: 'hiddenInset' };
+  if (isWin) return { titleBarStyle: 'hidden', titleBarOverlay: { color: '#17171a', symbolColor: '#b9b9c2', height } };
+  return {};
+}
+
+/**
+ * A window without a title bar has no menu bar on Windows, so tapping Alt (or
+ * F10) opens the whole menu below the project name, like other Windows apps.
+ */
+function altMenu(w) {
+  let alone = false; // Alt went down and nothing else happened since
+  const open = () => Menu.getApplicationMenu()?.popup({ window: w, x: 8, y: TOPBAR });
+  w.webContents.on('before-input-event', (e, input) => {
+    if (input.type === 'keyDown') {
+      alone = input.key === 'Alt' && !input.control && !input.shift && !input.meta && (alone || !input.isAutoRepeat);
+      if (input.key === 'F10' && !input.shift && !input.control && !input.alt) { e.preventDefault(); open(); }
+    } else if (input.type === 'keyUp' && input.key === 'Alt' && alone) { alone = false; open(); }
+  });
+  w.webContents.on('before-mouse-event', (e, mouse) => { if (mouse.type !== 'mouseMove') alone = false; }); // Alt-click, Alt-drag, Alt-scroll
+  w.on('blur', () => { alone = false; }); // Alt+Tab
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1480,
@@ -215,16 +258,17 @@ function createWindow() {
     minHeight: 680,
     title: 'Quick Video Editor',
     backgroundColor: '#141416',
-    titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 16, y: 14 },
+    ...titleBar(),
+    ...(isMac ? { trafficLightPosition: { x: 16, y: 14 } } : { icon: ICON }),
     show: false,
     webPreferences: { contextIsolation: true, sandbox: true, spellcheck: false },
   });
   win.once('ready-to-show', () => win.show());
   win.on('closed', () => { win = null; });
+  if (isWin) altMenu(win);
 
   // Links to other sites open in the browser (mail links in the mail app); the
-  // window never leaves the editor. Only http(s) and mailto are handed to macOS.
+  // window never leaves the editor. Only http(s) and mailto are handed to the system.
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (!url.startsWith(serverUrl)) openExternalSafe(url);
     return { action: 'deny' };
@@ -234,7 +278,7 @@ function createWindow() {
     e.preventDefault();
     openExternalSafe(url);
   });
-  win.loadURL(`${serverUrl}/?desktop=1${process.env.QVE_SNAPSHOT ? '&snapshot=1' : ''}`);
+  win.loadURL(`${serverUrl}/?desktop=1&platform=${isMac ? 'mac' : isWin ? 'win' : 'linux'}${process.env.QVE_SNAPSHOT ? '&snapshot=1' : ''}`);
 
   // Development aid: QVE_SNAPSHOT=/path/shot.png saves a screenshot of the window and quits.
   if (process.env.QVE_SNAPSHOT) {
@@ -267,7 +311,7 @@ function allowMicrophone() {
     const ours = serverUrl && String(details?.requestingUrl || '').startsWith(serverUrl);
     if (!ours) return callback(false);
     const types = details?.mediaTypes || [];
-    if (process.platform !== 'darwin') return callback(true);
+    if (!isMac) return callback(true);
     const asks = [...(types.includes('video') ? ['camera'] : []), ...(types.includes('audio') || !types.length ? ['microphone'] : [])];
     Promise.all(asks.map((k) => systemPreferences.askForMediaAccess(k))).then((r) => callback(r.every(Boolean)), () => callback(false));
   });
@@ -291,14 +335,16 @@ function allowMicrophone() {
 }
 
 let pickedSource = null;
-const PRIVACY = {
+const PRIVACY = isWin ? {
+  screen: 'ms-settings:privacy', camera: 'ms-settings:privacy-webcam', microphone: 'ms-settings:privacy-microphone',
+} : {
   screen: 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
   camera: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Camera',
   microphone: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
 };
-const access = (kind) => (process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus(kind) : 'granted');
+const access = (kind) => (isMac || (isWin && kind !== 'screen') ? systemPreferences.getMediaAccessStatus(kind) : 'granted');
 
-/** Native helpers the local server uses (server/recordings.js, server/versions.js). */
+/** Native helpers the local server uses (server/native.js, server/recordings.js). */
 globalThis.__qveNative = {
   permissions: async () => ({ screen: access('screen'), camera: access('camera'), microphone: access('microphone') }),
   captureSources: async ({ thumb = 320 } = {}) => {
@@ -310,18 +356,26 @@ globalThis.__qveNative = {
     }));
   },
   selectSource: (id) => { pickedSource = id || null; },
-  askAccess: async (kind) => (process.platform === 'darwin' ? systemPreferences.askForMediaAccess(kind === 'camera' ? 'camera' : 'microphone') : true),
+  askAccess: async (kind) => (isMac ? systemPreferences.askForMediaAccess(kind === 'camera' ? 'camera' : 'microphone') : true),
   openPrivacy: async (pane) => { await shell.openExternal(PRIVACY[pane] || PRIVACY.screen); },
+  reveal: (file) => shell.showItemInFolder(path.normalize(file)),
+  openPath: async (file) => { const err = await shell.openPath(path.normalize(file)); if (err) console.error('Open:', err); },
+  // Refuses (instead of deleting) where there is no Trash, such as some network drives.
+  trash: (file) => shell.trashItem(path.normalize(file)),
   pickFolder: async ({ title, defaultPath } = {}) => {
     const r = await dialog.showOpenDialog(win ?? undefined, { title, defaultPath, properties: ['openDirectory'] });
     return r.canceled || !r.filePaths.length ? null : r.filePaths[0];
   },
 };
 
+// Load the server's code while Electron is still starting.
+const serverCode = import('../server/index.js');
+serverCode.catch(() => {}); // reported below
+
 app.whenReady().then(async () => {
   try {
-    const { startServer } = await import('../server/index.js');
-    const dev = !app.isPackaged && !!process.env.QVE_DEV;
+    const { startServer } = await serverCode;
+    const dev = !app.isPackaged && (!!process.env.QVE_DEV || process.argv.includes('--dev'));
     // A fixed port keeps the page's origin (and its saved panel sizes) the same
     // between launches; fall back to any free port if it's taken.
     // An AI assistant (MCP) calling while the window is closed or minimized brings it back.
@@ -333,11 +387,13 @@ app.whenReady().then(async () => {
     try {
       ({ url: serverUrl } = await startServer({ port: Number(process.env.PORT) || 5318, dev, onNeedWindow }));
     } catch (err) {
-      if (err?.code !== 'EADDRINUSE') throw err;
+      if (err?.syscall !== 'listen') throw err; // taken, or (Windows) reserved by the system
       ({ url: serverUrl } = await startServer({ port: 0, dev, onNeedWindow }));
     }
   } catch (err) {
-    dialog.showErrorBox('Quick Video Editor could not start', String(err?.stack || err));
+    const blocked = ['EPERM', 'EACCES'].includes(err?.code)
+      ? `The folder ${process.env.QVE_DATA} can’t be written to.${isWin ? ' If Windows Security’s “Controlled folder access” is on, allow Quick Video Editor there.' : ''}\n\n` : '';
+    dialog.showErrorBox('Quick Video Editor could not start', blocked + String(err?.stack || err));
     app.quit();
     return;
   }

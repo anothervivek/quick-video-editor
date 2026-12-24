@@ -67,7 +67,26 @@ Project: `canvas.bgMode: 'color' | 'blur' | 'image'`, `canvas.bgBlur` (0..100), 
   overlays for picking objects and drawing track boxes are in `web/src/components/viewer/VisionOverlay.tsx`.
 - `GET|POST /api/media/:name/afx?denoise=0|1&voice=id&reverse=0|1` the whole source sound with the export's noise
   reduction and voice filters (`.cache/afx/*.m4a`, same timeline as the source or reversed copy); the player plays it
-  in place of the clip's own sound (lib/audiofx.ts). `POST /api/tts {text, voice, rate}` makes a media file with macOS `say`.
+  in place of the clip's own sound (lib/audiofx.ts). `POST /api/tts {text, voice, rate}` makes a media file with macOS `say` or the Windows voices (System.Speech).
+
+## Server foundations
+
+- `server/bin.js`: start every ffmpeg with `spawnTool` / `run`. They hide the console window on Windows and stop the process when the app quits.
+- `server/encoders.js`: `pickEncoder(codec, w, h)` tries the system's hardware encoders (VideoToolbox; NVENC, Quick Sync, AMF, Media Foundation)
+  with a tiny real encode and returns the first that works, or null for libx264 / libx265. Never name an encoder anywhere else.
+- `server/files.js`: `writeAtomic` for every file the user would miss, `receiveFile` for uploads (an interrupted one leaves nothing).
+- `server/native.js`: show, open, trash, pick a folder. Trashing never deletes: if the Trash / Recycle Bin refuses, the file stays and the call fails.
+- `server/paths.js`: `fileBase` makes a name valid on macOS and Windows; `safeJoin` keeps a path inside its folder.
+- `server/cache.js`: removes the longest unused copies from `.cache` above a limit. Models and the user's files are never touched.
+- `server/security.js`: every request must come from the editor's own page (Host, Origin, Sec-Fetch-Site) or from a program that isn't a browser.
+
+## macOS and Windows
+
+- The page: `web/src/lib/platform.ts` has the system, shortcut labels (`keys('⇧⌘S')` gives `Ctrl+Shift+S`) and words like Finder / Explorer.
+  It puts `platform-mac` or `platform-win` on `<html>` for CSS. On Windows the window buttons are drawn over the right end of the top bar.
+- `.github/workflows/build.yml` builds, tests and packages on both systems and keeps the installers for 5 days. It publishes nothing.
+- `scripts/after-pack.mjs` adds the Visual C++ runtime to the Windows package (only when building on Windows).
+- Tests named `platform-*` cover all of this.
 
 ## Conventions for contributors
 

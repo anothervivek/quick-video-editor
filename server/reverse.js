@@ -11,10 +11,12 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import { DIRS } from './paths.js';
-import { FFMPEG, FFPROBE, track } from './bin.js';
-import { probe, mediaPath, inputColor, run } from './media.js';
+import { FFMPEG, FFPROBE, spawnTool } from './bin.js';
+import { probe, mediaPath, inputColor, evenCrop, run } from './media.js';
+import { copyArgs } from './encoders.js';
+import { rename } from './files.js';
+import { touch } from './cache.js';
 
 const jobs = new Map(); // key -> { state, progress, error }
 const revDir = () => path.join(DIRS.cache, 'rev');
@@ -27,7 +29,9 @@ const SEGMENT_BUDGET = 640 * 1024 * 1024;
 export async function reversedPath(name) {
   const info = await probe(mediaPath(name));
   const out = path.join(revDir(), `${info.key}.mp4`);
-  return fs.existsSync(out) ? out : null;
+  if (!fs.existsSync(out)) return null;
+  touch(out);
+  return out;
 }
 
 /**
@@ -58,7 +62,7 @@ async function cutPoints(file, perSegment, duration) {
 
 function ffmpeg(args, onTime) {
   return new Promise((resolve, reject) => {
-    const proc = track(spawn(FFMPEG, ['-hide_banner', '-nostats', '-progress', 'pipe:1', ...args]));
+    const proc = spawnTool(FFMPEG, ['-hide_banner', '-nostats', '-progress', 'pipe:1', ...args]);
     let stderr = '';
     proc.stderr.on('data', (d) => { stderr = (stderr + d).slice(-4000); });
     proc.stdout.on('data', (d) => {
@@ -86,8 +90,10 @@ async function render(name, job) {
   const count = cuts.length - 1;
   const { matrix, range } = inputColor(info);
   const vf = `scale=in_color_matrix=${matrix}:in_range=${range}:flags=accurate_rnd+full_chroma_int,format=gbrp16le,` +
-    'scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv420p,reverse';
+    'scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv420p' + evenCrop(info) + ',reverse';
   const rate = Math.round(Math.max(12e6, info.width * info.height * Math.min(fps, 60) * 0.3));
+  const vcodec = await copyArgs({ w: info.width, h: info.height, rate });
+  const tmp = out.replace(/\.mp4$/, '.part.mp4');
   const color = ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv'];
 
   try {
@@ -99,22 +105,22 @@ async function render(name, job) {
       await ffmpeg([
         '-y', '-ss', f6(start), ...(i < count - 1 ? ['-t', f6(len)] : []), '-i', file, '-map', '0:v:0', '-map', '0:a:0?',
         '-vf', vf, '-af', 'areverse',
-        '-c:v', 'h264_videotoolbox', '-profile:v', 'high', '-b:v', String(rate), '-allow_sw', '1', ...color,
+        ...vcodec, ...color,
         '-fps_mode', 'passthrough', '-c:a', 'pcm_s16le', seg,
       ], (t) => { job.progress = Math.min(1, (start + Math.min(t, len)) / info.duration) * 0.97; });
-      list.unshift(`file '${seg.replace(/'/g, "'\\''")}'\nduration ${f6(len)}`);
+      list.unshift(`file '${path.basename(seg)}'\nduration ${f6(len)}`); // names count from the list's folder
       job.progress = ((i + 1) / count) * 0.97;
     }
     const listFile = path.join(parts, 'list.txt');
     fs.writeFileSync(listFile, list.join('\n') + '\n');
-    const tmp = out.replace(/\.mp4$/, '.part.mp4');
     await ffmpeg([
       '-y', '-f', 'concat', '-safe', '0', '-i', listFile, '-map', '0:v:0', '-map', '0:a:0?',
       '-c:v', 'copy', '-c:a', 'aac', '-b:a', '256k', ...color, '-fps_mode', 'passthrough', '-movflags', '+faststart', tmp,
     ]);
-    fs.renameSync(tmp, out);
+    await rename(tmp, out);
   } finally {
-    fs.rmSync(parts, { recursive: true, force: true });
+    fs.rmSync(parts, { recursive: true, force: true, maxRetries: 5 });
+    fs.rmSync(tmp, { force: true });
   }
 }
 
@@ -134,6 +140,8 @@ export async function startReverse(name) {
   if (status.state === 'done' || status.state === 'running') return status;
   const info = await probe(mediaPath(name));
   if (info.kind !== 'video') throw Object.assign(new Error('Only videos can be reversed'), { status: 400 });
+  const running = jobs.get(info.key); // another request may have started it meanwhile
+  if (running?.state === 'running') return publicJob(running);
   const job = { state: 'running', progress: 0, error: null };
   jobs.set(info.key, job);
   render(name, job)

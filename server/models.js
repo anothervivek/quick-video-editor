@@ -8,9 +8,9 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import https from 'node:https';
 import { createRequire } from 'node:module';
 import { DIRS } from './paths.js';
+import { download } from './files.js';
 
 const require = createRequire(import.meta.url);
 
@@ -51,30 +51,6 @@ export function modelStatus() {
     whisper: { ready: whisperReady(), bytes: WHISPER.approxBytes, name: 'Whisper base', license: WHISPER.license },
     segmenter: { ready: fs.existsSync(segmenterPath()), bytes: SEGMENTER.approxBytes, name: 'Selfie segmenter', license: SEGMENTER.license },
   };
-}
-
-/** Download `url` to `dest` (atomically), following redirects. */
-function download(url, dest, redirects = 5) {
-  return new Promise((resolve, reject) => {
-    https.get(url, (res) => {
-      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirects > 0) {
-        res.resume();
-        resolve(download(new URL(res.headers.location, url).toString(), dest, redirects - 1));
-        return;
-      }
-      if (res.statusCode !== 200) {
-        res.resume();
-        reject(new Error(`Model download failed (HTTP ${res.statusCode})`));
-        return;
-      }
-      const tmp = dest + '.part';
-      const out = fs.createWriteStream(tmp);
-      res.pipe(out);
-      out.on('finish', () => { fs.renameSync(tmp, dest); resolve(dest); });
-      out.on('error', reject);
-      res.on('error', reject);
-    }).on('error', (err) => reject(new Error(`Model download failed: ${err.message}`)));
-  });
 }
 
 let segmenterDownload = null;

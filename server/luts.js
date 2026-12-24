@@ -8,14 +8,17 @@ export const LUT_EXT = new Set(['.png', '.cube', '.jpg', '.jpeg']);
 export function listLuts() {
   const out = [];
   const walk = (dir) => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    let entries;
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; } // removed meanwhile
+    for (const entry of entries) {
       if (entry.name.startsWith('.')) continue;
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) { walk(full); continue; }
       const ext = path.extname(entry.name).toLowerCase();
       if (!LUT_EXT.has(ext)) continue;
       const rel = path.relative(DIRS.luts, full).split(path.sep).join('/');
-      const stat = fs.statSync(full);
+      const stat = fs.statSync(full, { throwIfNoEntry: false }); // a broken link
+      if (!stat) continue;
       out.push({
         id: rel,
         name: path.basename(entry.name, path.extname(entry.name)),
@@ -36,7 +39,7 @@ export function watchLuts(onChange) {
     fs.watch(DIRS.luts, { recursive: true }, () => {
       clearTimeout(timer);
       timer = setTimeout(onChange, 300);
-    });
+    }).on('error', (err) => console.warn('LUT folder watch stopped:', err.message));
   } catch (err) {
     console.warn('LUT folder watch unavailable:', err.message);
   }

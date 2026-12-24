@@ -8,16 +8,15 @@
 //   GET    /api/projects/:name/thumb
 //   POST   /api/projects/:name/rename      -> { to }; answers { name }
 //   POST   /api/projects/:name/duplicate   -> answers { name } ("<name> copy", "<name> copy 2", ...)
-//   POST   /api/export-frame?name=  -> body is a PNG; written to exports/ and revealed in Finder
+//   POST   /api/export-frame?name=  -> body is a PNG; written to exports/ and shown in Finder / Explorer
 //   POST   /api/export-text?name=   -> body is text; written to exports/ as <name> (.txt)
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import express from 'express';
-import os from 'node:os';
-import { DATA, DIRS, safeJoin, uniquePath } from './paths.js';
-import { run } from './media.js';
+import { DATA, DIRS, reservedName, safeJoin, uniquePath } from './paths.js';
+import { receiveFile, rename, writeAtomic } from './files.js';
+import { trashFile, reveal } from './native.js';
 
 export const PROJECTS_DIR = path.join(DATA, 'projects');
 const EXT = '.qve.json';
@@ -27,9 +26,20 @@ const cleanName = (name) => String(name || '').replace(/\.qve\.json$/i, '').repl
 function projectFile(name) {
   const clean = cleanName(name);
   if (!clean) throw Object.assign(new Error('Give the project a name'), { status: 400 });
+  if (process.platform === 'win32' && reservedName(clean)) throw Object.assign(new Error(`Windows doesn’t allow the name “${clean}”; pick another one`), { status: 400 });
   return safeJoin(PROJECTS_DIR, clean + EXT);
 }
 const thumbFile = (file) => file.slice(0, -EXT.length) + '.qve.jpg';
+
+const summaries = new Map(); // file -> { stamp, summary }: reading every project again for each list is slow
+function summary(file, st) {
+  const stamp = `${st.mtimeMs} ${st.size}`;
+  const hit = summaries.get(file);
+  if (hit?.stamp === stamp) return hit.summary;
+  const made = summarize(file);
+  summaries.set(file, { stamp, summary: made });
+  return made;
+}
 
 /** Duration, size and clip count of a saved project (from its meta, or worked out from the clips). */
 function summarize(file) {
@@ -49,34 +59,6 @@ function summarize(file) {
   }
 }
 
-/** Move a file to the macOS Trash (recoverable with Put Back). */
-async function toTrash(file) {
-  if (!fs.existsSync(file)) return;
-  // Inside the desktop app: Electron's native Trash (instant, supports Put Back).
-  if (process.versions.electron) {
-    try { const { shell } = await import('electron'); await shell.trashItem(file); return; } catch { /* fall through */ }
-  }
-  try {
-    await run('osascript', ['-e', `tell application "Finder" to delete (POSIX file ${JSON.stringify(file)} as alias)`]);
-  } catch {
-    const trash = path.join(os.homedir(), '.Trash');
-    let dest = path.join(trash, path.basename(file));
-    for (let i = 2; fs.existsSync(dest); i++) dest = path.join(trash, `${path.basename(file, path.extname(file))} ${i}${path.extname(file)}`);
-    fs.renameSync(file, dest);
-  }
-}
-
-function receive(req, dest) {
-  return new Promise((resolve, reject) => {
-    const tmp = dest + '.uploading';
-    const out = fs.createWriteStream(tmp);
-    req.pipe(out);
-    out.on('finish', () => { fs.renameSync(tmp, dest); resolve(); });
-    out.on('error', reject);
-    req.on('error', reject);
-  });
-}
-
 export function registerProjects(app, h) {
   fs.mkdirSync(PROJECTS_DIR, { recursive: true });
 
@@ -89,7 +71,7 @@ export function registerProjects(app, h) {
           const file = path.join(PROJECTS_DIR, f);
           const st = fs.statSync(file);
           const thumb = fs.existsSync(thumbFile(file)) ? fs.statSync(thumbFile(file)).mtimeMs : 0;
-          return { name: f.slice(0, -EXT.length), mtime: st.mtimeMs, size: st.size, ...summarize(file), thumb };
+          return { name: f.slice(0, -EXT.length), mtime: st.mtimeMs, size: st.size, ...summary(file, st), thumb };
         } catch { return null; }
       })
       .filter(Boolean)
@@ -103,26 +85,26 @@ export function registerProjects(app, h) {
     res.type('json').send(fs.readFileSync(file, 'utf8'));
   }));
 
-  app.put('/api/projects/:name', express.json({ limit: '64mb' }), h((req, res) => {
+  app.put('/api/projects/:name', express.json({ limit: '64mb' }), h(async (req, res) => {
     const file = projectFile(req.params.name);
     fs.mkdirSync(PROJECTS_DIR, { recursive: true });
     const body = { version: 1, savedAt: new Date().toISOString(), project: req.body?.project, params: req.body?.params, meta: req.body?.meta };
-    fs.writeFileSync(file + '.tmp', JSON.stringify(body));
-    fs.renameSync(file + '.tmp', file);
+    if (!body.project || typeof body.project !== 'object') return res.status(400).json({ error: 'There is no project to save' });
+    await writeAtomic(file, JSON.stringify(body));
     res.json({ name: path.basename(file, EXT), file });
   }));
 
   app.delete('/api/projects/:name', h(async (req, res) => {
     const file = projectFile(req.params.name);
-    await toTrash(file);
-    await toTrash(thumbFile(file));
+    await trashFile(file);
+    await trashFile(thumbFile(file));
     res.json({ ok: true });
   }));
 
   app.put('/api/projects/:name/thumb', h(async (req, res) => {
     const file = projectFile(req.params.name);
     if (!fs.existsSync(file)) return res.status(404).json({ error: 'No such project' });
-    await receive(req, thumbFile(file));
+    await receiveFile(req, PROJECTS_DIR, thumbFile(file));
     res.json({ ok: true });
   }));
 
@@ -132,7 +114,7 @@ export function registerProjects(app, h) {
     res.sendFile(thumb);
   }));
 
-  app.post('/api/projects/:name/rename', express.json(), h((req, res) => {
+  app.post('/api/projects/:name/rename', express.json(), h(async (req, res) => {
     const from = projectFile(req.params.name);
     const to = projectFile(req.body?.to);
     if (!fs.existsSync(from)) return res.status(404).json({ error: 'No such project' });
@@ -140,14 +122,13 @@ export function registerProjects(app, h) {
     const body = JSON.parse(fs.readFileSync(from, 'utf8'));
     const name = path.basename(to, EXT);
     if (body.project) body.project.name = name;
-    fs.writeFileSync(to + '.tmp', JSON.stringify(body));
-    fs.renameSync(to + '.tmp', to);
-    if (to !== from) fs.rmSync(from, { force: true });
-    if (fs.existsSync(thumbFile(from)) && to !== from) fs.renameSync(thumbFile(from), thumbFile(to));
+    if (to !== from) await rename(from, to); // also when only the capitals change
+    if (fs.existsSync(thumbFile(from)) && to !== from) await rename(thumbFile(from), thumbFile(to));
+    await writeAtomic(to, JSON.stringify(body));
     res.json({ name });
   }));
 
-  app.post('/api/projects/:name/duplicate', h((req, res) => {
+  app.post('/api/projects/:name/duplicate', h(async (req, res) => {
     const from = projectFile(req.params.name);
     if (!fs.existsSync(from)) return res.status(404).json({ error: 'No such project' });
     const base = path.basename(from, EXT);
@@ -156,32 +137,24 @@ export function registerProjects(app, h) {
     const to = projectFile(name);
     const body = JSON.parse(fs.readFileSync(from, 'utf8'));
     if (body.project) body.project.name = name;
-    fs.writeFileSync(to, JSON.stringify(body));
+    await writeAtomic(to, JSON.stringify(body));
     if (fs.existsSync(thumbFile(from))) fs.copyFileSync(thumbFile(from), thumbFile(to));
     res.json({ name });
   }));
 
   // A text file into the exports folder (YouTube chapters next to a video).
-  app.post('/api/export-text', express.text({ limit: '1mb', type: '*/*' }), h((req, res) => {
+  app.post('/api/export-text', express.text({ limit: '1mb', type: '*/*' }), h(async (req, res) => {
     const base = String(req.query.name || 'Chapters').replace(/\.txt$/i, '');
     const dest = uniquePath(DIRS.exports, base, '.txt');
-    fs.writeFileSync(dest, String(req.body ?? ''));
+    await writeAtomic(dest, typeof req.body === 'string' ? req.body : '');
     res.json({ fileName: path.basename(dest) });
   }));
 
   // A still of the current frame (PNG) into the exports folder.
   app.post('/api/export-frame', h(async (req, res) => {
     const base = String(req.query.name || 'Frame').replace(/\.png$/i, '');
-    const dest = uniquePath(DIRS.exports, base, '.png');
-    await new Promise((resolve, reject) => {
-      const tmp = dest + '.uploading';
-      const out = fs.createWriteStream(tmp);
-      req.pipe(out);
-      out.on('finish', () => { fs.renameSync(tmp, dest); resolve(); });
-      out.on('error', reject);
-      req.on('error', reject);
-    });
-    if (req.query.reveal !== '0') spawn('open', ['-R', dest]);
+    const dest = await receiveFile(req, DIRS.exports, () => uniquePath(DIRS.exports, base, '.png'));
+    if (req.query.reveal !== '0') reveal(dest);
     res.json({ fileName: path.basename(dest) });
   }));
 }

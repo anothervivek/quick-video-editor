@@ -11,21 +11,24 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import express from 'express';
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import {
-  CallToolRequestSchema, GetPromptRequestSchema, ListPromptsRequestSchema, ListResourcesRequestSchema,
-  ReadResourceRequestSchema, isInitializeRequest,
-  ListToolsRequestSchema,
-} from '@modelcontextprotocol/sdk/types.js';
 import { DATA, DIRS, ROOT, uniquePath } from '../paths.js';
+import { hostOk, originOk } from '../security.js';
+import { writeAtomic } from '../files.js';
 import { MEDIA_EXT } from '../media.js';
 import { createBridge } from './bridge.js';
 import { promptList, getPrompt } from './prompts.js';
-import { discoveryFile, writeDiscovery, clearDiscovery } from './discovery.mjs';
+import { appDataDir, discoveryFile, writeDiscovery, clearDiscovery } from './discovery.mjs';
 import { readSettings, settingsEvents } from '../settings.js';
 
 export const SERVER_NAME = 'quick-video-editor';
+
+/** The MCP library takes a fifth of a second to load, so it waits until an assistant connects. */
+let sdk = null;
+const loadSdk = () => (sdk ??= Promise.all([
+  import('@modelcontextprotocol/sdk/server/index.js'),
+  import('@modelcontextprotocol/sdk/server/streamableHttp.js'),
+  import('@modelcontextprotocol/sdk/types.js'),
+]).then((all) => Object.assign({}, ...all)));
 const TOKEN_FILE = path.join(DATA, '.mcp-token');
 const VERSION = (() => { try { return JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version; } catch { return '0.0.0'; } })();
 
@@ -125,26 +128,30 @@ export function stdioLaunch() {
 }
 
 const claudeDesktopFile = () => process.env.QVE_CLAUDE_DESKTOP_CONFIG
-  || path.join(os.homedir(), 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
+  || path.join(appDataDir(), 'Claude', 'claude_desktop_config.json');
 
-const shq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+/** Quote for the shell the user pastes into: a Mac / Linux shell, or PowerShell and cmd alike. */
+const shq = (s) => (process.platform === 'win32' ? `"${s}"` : `'${String(s).replace(/'/g, `'\\''`)}'`);
 
 function clientConfigs(port, token) {
   const launch = stdioLaunch();
   const desktop = { mcpServers: { [SERVER_NAME]: launch } };
-  const code = `claude mcp add-json ${SERVER_NAME} ${shq(JSON.stringify({ type: 'stdio', ...launch }))}`;
+  // Windows shells mangle quotes inside JSON, so there the command is spelled out.
+  const code = process.platform === 'win32'
+    ? ['claude mcp add', SERVER_NAME, ...Object.entries(launch.env ?? {}).map(([k, v]) => `--env ${shq(`${k}=${v}`)}`), '--', shq(launch.command), ...launch.args.map(shq)].join(' ')
+    : `claude mcp add-json ${SERVER_NAME} ${shq(JSON.stringify({ type: 'stdio', ...launch }))}`;
   const url = `http://127.0.0.1:${port}/mcp`;
   const http = `claude mcp add --transport http ${SERVER_NAME} ${url} --header ${shq(`Authorization: Bearer ${token}`)}`;
   return { launch, claudeDesktop: JSON.stringify(desktop, null, 2), claudeDesktopFile: claudeDesktopFile(), claudeCode: code, claudeCodeHttp: http, url };
 }
 
 /** Merge our entry into Claude Desktop's config (only when the user clicks the button). */
-function installClaudeDesktop() {
+async function installClaudeDesktop() {
   const file = claudeDesktopFile();
   let config = {};
   let backup = null;
   if (fs.existsSync(file)) {
-    const raw = fs.readFileSync(file, 'utf8');
+    const raw = fs.readFileSync(file, 'utf8').replace(/^\ufeff/, '');
     try { config = raw.trim() ? JSON.parse(raw) : {}; } catch { throw Object.assign(new Error(`${file} is not valid JSON; fix it or add the snippet by hand`), { status: 409 }); }
     if (!config || typeof config !== 'object' || Array.isArray(config)) throw Object.assign(new Error(`${file} has an unexpected shape; add the snippet by hand`), { status: 409 });
     backup = `${file}.backup-${new Date().toISOString().replace(/[:.]/g, '-')}`;
@@ -154,7 +161,7 @@ function installClaudeDesktop() {
   }
   const servers = config.mcpServers && typeof config.mcpServers === 'object' ? config.mcpServers : {};
   config.mcpServers = { ...servers, [SERVER_NAME]: stdioLaunch() };
-  fs.writeFileSync(file, JSON.stringify(config, null, 2) + '\n');
+  await writeAtomic(fs.existsSync(file) ? fs.realpathSync(file) : file, JSON.stringify(config, null, 2) + '\n');
   return { file, backup };
 }
 
@@ -192,17 +199,7 @@ export function registerMcp(app, { onNeedWindow } = {}) {
   settingsEvents.on('change', (next, prev) => { if ((next.mcpLean !== false) !== (prev.mcpLean !== false)) toolsChanged(); });
 
   // ---- request checks
-  const hostOk = (req) => {
-    const p = req.socket.localPort;
-    return [`127.0.0.1:${p}`, `localhost:${p}`, `[::1]:${p}`].includes(String(req.headers.host || '').toLowerCase());
-  };
-  const originOk = (req) => {
-    const o = req.headers.origin;
-    if (o === undefined) return true;
-    const p = req.socket.localPort;
-    return o === `http://localhost:${p}` || o === `http://127.0.0.1:${p}`;
-  };
-  /** The editor page's own calls (same origin, right host). */
+  /** The editor page's own calls (same origin, right host; security.js checks every route already). */
   const pageGuard = (req, res, next) => (hostOk(req) && originOk(req) ? next() : res.status(403).json({ error: 'Forbidden' }));
   /** MCP clients: localhost host, no foreign browser origin, the bearer token. */
   const mcpGuard = (req, res, next) => {
@@ -236,7 +233,7 @@ export function registerMcp(app, { onNeedWindow } = {}) {
       const names = [];
       const problems = [];
       for (const raw of args.paths ?? []) {
-        const p = path.resolve(String(raw).replace(/^~(?=$|\/)/, os.homedir()));
+        const p = path.resolve(String(raw).replace(/^~(?=$|[\\/])/, () => os.homedir()));
         const ext = path.extname(p).toLowerCase();
         try {
           if (!MEDIA_EXT.has(ext)) throw new Error(`unsupported file type "${ext || 'none'}"`);
@@ -285,7 +282,7 @@ export function registerMcp(app, { onNeedWindow } = {}) {
     recent.length = Math.min(recent.length, 40);
   }
 
-  function makeServer(session) {
+  function makeServer(session, { Server, CallToolRequestSchema, GetPromptRequestSchema, ListPromptsRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema }) {
     const server = new Server(
       { name: SERVER_NAME, title: 'Quick Video Editor', version: VERSION },
       { capabilities: { tools: { listChanged: true }, resources: {}, prompts: {} }, instructions: INSTRUCTIONS + (lean() ? LEAN_NOTE : '') },
@@ -341,6 +338,8 @@ export function registerMcp(app, { onNeedWindow } = {}) {
       const sid = req.headers['mcp-session-id'];
       let s = sid ? sessions.get(String(sid)) : null;
       if (!s) {
+        const lib = await loadSdk();
+        const { StreamableHTTPServerTransport, isInitializeRequest } = lib;
         const body = req.body;
         const init = req.method === 'POST' && (Array.isArray(body) ? body.some(isInitializeRequest) : isInitializeRequest(body));
         if (!init) {
@@ -353,7 +352,7 @@ export function registerMcp(app, { onNeedWindow } = {}) {
           onsessioninitialized: (id) => { sessions.set(id, session); },
         });
         s.transport.onclose = () => { if (s.transport.sessionId) sessions.delete(s.transport.sessionId); };
-        s.server = makeServer(s);
+        s.server = makeServer(s, lib);
         await s.server.connect(s.transport);
       }
       s.lastSeen = Date.now();
@@ -405,8 +404,8 @@ export function registerMcp(app, { onNeedWindow } = {}) {
     res.json({ ok: true });
   });
 
-  app.post('/api/mcp/claude-desktop', pageGuard, (req, res) => {
-    try { res.json(installClaudeDesktop()); }
+  app.post('/api/mcp/claude-desktop', pageGuard, async (req, res) => {
+    try { res.json(await installClaudeDesktop()); }
     catch (err) { res.status(err.status || 500).json({ error: err.message }); }
   });
 

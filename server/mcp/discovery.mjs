@@ -5,6 +5,7 @@
 // The file is JSON: { version, pid, port, url, token, app, dataDir, startedAt }
 // and readable only by the user (mode 0600). Location:
 //   macOS:  ~/Library/Application Support/Quick Video Editor/mcp.json
+//   Windows: %APPDATA%\\Quick Video Editor\\mcp.json (only the user's account can read it)
 //   other:  $XDG_CONFIG_HOME/quick-video-editor/mcp.json (~/.config/...)
 //   QVE_MCP_DISCOVERY=/abs/path.json overrides both (tests, several installs).
 
@@ -12,11 +13,17 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+/** Where programs keep a user's settings: ~/Library/Application Support, %APPDATA% or ~/.config. */
+export function appDataDir() {
+  if (process.platform === 'darwin') return path.join(os.homedir(), 'Library', 'Application Support');
+  if (process.platform === 'win32') return process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+  return process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
+}
+
 export function discoveryFile() {
   if (process.env.QVE_MCP_DISCOVERY) return path.resolve(process.env.QVE_MCP_DISCOVERY);
-  if (process.platform === 'darwin') return path.join(os.homedir(), 'Library', 'Application Support', 'Quick Video Editor', 'mcp.json');
-  const base = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
-  return path.join(base, 'quick-video-editor', 'mcp.json');
+  const named = process.platform === 'darwin' || process.platform === 'win32';
+  return path.join(appDataDir(), named ? 'Quick Video Editor' : 'quick-video-editor', 'mcp.json');
 }
 
 export function readDiscovery() {

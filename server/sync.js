@@ -15,8 +15,7 @@
 // 3. Fine: around the coarse peak the waveforms themselves are correlated
 //    (±25 ms, sub-sample peak), for frame-exact placement.
 
-import { spawn } from 'node:child_process';
-import { FFMPEG, track } from './bin.js';
+import { FFMPEG, spawnTool } from './bin.js';
 import { mediaPath } from './media.js';
 
 const RATE = 8000;
@@ -27,7 +26,7 @@ const fail = (status, message) => Object.assign(new Error(message), { status });
 /** Mono float samples of a whole file at RATE (null when it has no sound). */
 export function decodeAudio(file, rate = RATE) {
   return new Promise((resolve, reject) => {
-    const proc = track(spawn(FFMPEG, ['-v', 'error', '-nostdin', '-i', file, '-t', String(MAX_SECONDS), '-vn', '-ac', '1', '-ar', String(rate), '-f', 'f32le', '-']));
+    const proc = spawnTool(FFMPEG, ['-v', 'error', '-nostdin', '-i', file, '-t', String(MAX_SECONDS), '-vn', '-ac', '1', '-ar', String(rate), '-f', 'f32le', '-']);
     const chunks = [];
     let err = '';
     proc.stdout.on('data', (d) => chunks.push(d));
