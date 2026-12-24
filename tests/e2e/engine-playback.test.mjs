@@ -113,7 +113,7 @@ test('a player used again starts clean: its own picture, speed and sound', async
       q.engine.play();
       let loud = 0;
       const seen = [];
-      for (let i = 0; i < 16 * slow; i++) {
+      for (let i = 0; i < 16 * slow && q.editor.get().time < 2.5; i++) {
         await wait(50); loud = Math.max(loud, ...(q.engine.meterLevels('master') ?? [0]));
         if (i % 4 === 3) { const e = q.engine.elementFor(c.id); seen.push([q.editor.get().time.toFixed(2), e?.currentTime.toFixed(2), 'ready ' + e?.readyState, 'light ' + Math.round(__light()), __draws].join(' ')); }
       }
@@ -139,6 +139,20 @@ test('a player used again starts clean: its own picture, speed and sound', async
   assert.ok(x.off < 0.3 * SLOW && y.off < 0.15 * SLOW && z.off < 0.15 * SLOW, note);
   assert.ok(x.loud < 0.01 && y.loud > 0.03 && z.loud > 0.03, note);
   assert.ok(r.light > 20, note);
+});
+
+test('the last frame stays up at the end of the edit', async () => {
+  const r = await page.evaluate(async () => {
+    const q = __qveDebug, wait = (ms) => new Promise((x) => setTimeout(x, ms));
+    q.actions.seek(2); q.engine.play();
+    for (let i = 0; i < 100 && q.editor.get().playing; i++) await wait(50);
+    await wait(800);
+    const played = __light();
+    q.actions.seek(0); await wait(600); q.actions.seek(99); await wait(800);
+    return { played, sought: __light(), time: q.editor.get().time, playing: q.editor.get().playing };
+  });
+  const note = JSON.stringify(r);
+  assert.ok(!r.playing && r.time === 3 && r.played > 20 && r.sought > 20, note);
 });
 
 test('without a sound device the videos and the meters go on', async () => {

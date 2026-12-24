@@ -50,6 +50,8 @@ interface Chain {
   out: AudioNode | null;
   bus: string | null; // track id it is routed to
   aim: number; // where a paused element was last sent
+  asked: number; // when it was sent somewhere while playing (0: it has arrived)
+  late: number; // s the last such jump took
 }
 
 interface Slot {
@@ -176,9 +178,10 @@ export function pause() {
   editor.set({ playing: false });
 }
 
+let jumped = false; // the playhead was moved while playing: everything follows at once
 /** Called after the store's time was changed by a seek. */
 export function seeked(t: number) {
-  if (clock.playing) Object.assign(clock, { base: t, t0: performance.now() });
+  if (clock.playing) { Object.assign(clock, { base: t, t0: performance.now() }); jumped = true; }
   invalidate();
 }
 
@@ -315,11 +318,14 @@ function take(kind: 'video' | 'audio', url: string, track: string | null): Chain
     const el = document.createElement(kind);
     el.preload = 'auto';
     el.crossOrigin = 'anonymous';
-    el.addEventListener('seeked', invalidate);
     el.addEventListener('loadeddata', invalidate);
     if (el instanceof HTMLVideoElement) { el.playsInline = true; watchFrames(el); }
     host.appendChild(el);
-    o = { el, gain: null, l: null, r: null, out: null, bus: null, aim: NaN };
+    const made: Chain = o = { el, gain: null, l: null, r: null, out: null, bus: null, aim: NaN, asked: 0, late: 0 };
+    el.addEventListener('seeked', () => {
+      if (made.asked) { made.late = Math.min(1.5, (performance.now() - made.asked) / 1000); made.asked = 0; }
+      invalidate();
+    });
   }
   o.el.src = url;
   connect(o, track);
@@ -333,7 +339,7 @@ function release(o: Chain) {
   el.removeAttribute('src');
   el.load(); // forgets the picture and position too
   el.playbackRate = 1;
-  o.aim = NaN;
+  Object.assign(o, { aim: NaN, asked: 0, late: 0 });
   if (o.gain) o.gain.gain.value = 0;
   o.out?.disconnect();
   o.bus = null;
@@ -413,7 +419,7 @@ function tick(now: number) {
     const dur = projectDuration(p);
     t = clock.base + (now - clock.t0) / 1000;
     if (t >= dur) {
-      if (s.loop && dur > 0) { t = 0; Object.assign(clock, { base: 0, t0: now }); }
+      if (s.loop && dur > 0) { t = 0; Object.assign(clock, { base: 0, t0: now }); jumped = true; }
       else { t = dur; pause(); }
     }
     editor.set({ time: t });
@@ -422,7 +428,11 @@ function tick(now: number) {
   }
 
   if (!clock.playing && !dirty) return;
+  // At the very end no clip shows any more: keep the last picture up, not an empty canvas.
+  const end = projectDuration(p), one = 1 / (p.canvas.fps || 30);
+  if (end > 0 && t >= end && t < end + one) t = Math.max(0, end - one);
   sync(t);
+  jumped = false;
   if (!renderer || renderer.lost) return;
   // While playing: once per project frame (what the export shows) and whenever a video has a new picture.
   const frame = Math.floor(t * (p.canvas.fps || 30) + 1e-6);
@@ -504,10 +514,14 @@ function sync(t: number) {
       if (clock.playing && !scrubOnly) {
         o.aim = NaN;
         if (m.paused) {
-          if (Math.abs(m.currentTime - target) > 0.05) m.currentTime = target;
+          if (Math.abs(m.currentTime - target) > 0.05) { m.currentTime = target; o.asked = performance.now(); }
           m.play().catch(() => {});
-        } else if (Math.abs(m.currentTime - target) > 0.3 * Math.max(1, rate)) {
-          m.currentTime = target;
+        } else if ((!m.seeking || jumped) && Math.abs(m.currentTime - target) > 0.3 * Math.max(1, rate)) {
+          // One jump at a time, and as far ahead as the last one took: with a heavy file or a slow
+          // computer the clock is somewhere else by the time the picture arrives.
+          const ahead = target + o.late * rate;
+          m.currentTime = jumped || !(ahead < m.duration - 0.1) ? target : ahead;
+          o.asked = performance.now();
         }
       } else {
         if (!m.paused) m.pause();

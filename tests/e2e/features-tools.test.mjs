@@ -4,6 +4,7 @@
 
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
+import { SLOW } from './app.mjs';
 import { start } from './features-app.mjs';
 
 let a;
@@ -16,7 +17,7 @@ test('no input breaks a tool or the project', async () => {
   const I = await a.add('photo.jpg'), A = await a.add('beeps.wav', { start: 0 });
   const T = (await a.tool('add_text', { text: 'Hi', start: 0 })).data[0].id;
   await a.tool('add_marker', { time: 2, note: 'intro' });
-  const bad = await a.page.evaluate(async ({ V, I, A, T }) => {
+  const bad = await a.page.evaluate(async ({ V, I, A, T, limit }) => {
     const q = window.__qveDebug, out = [], base = q.editor.get().project;
     // Ids that make a call reach past validation, by argument name.
     const known = { clip_id: V, clip_ids: [V], reference_id: I, from_id: V, to_ids: [I], media: 'photo.jpg', track_id: base.tracks[0].id, marker_ids: [base.markers[0].id], effect_id: 'glow', transition_id: 'dissolve', template_id: 'lt-line', layout_id: 'side', sticker_id: 'fun-0', style: 'clean', time: 1, start: 1, text: 'x', property: 'x', properties: { opacity: 50 }, keyframes: [{ time: 0, value: 0 }], edge: 'end', by: 0.5, db: 1, role: 'music', preset_id: 'podcast', look: 'mono' };
@@ -48,7 +49,7 @@ test('no input breaks a tool or the project', async () => {
     const call = async (name, args) => {
       q.editor.set({ project: base, selection: [], past: [], future: [], time: 0 });
       const what = `${name}(${JSON.stringify(args)?.slice(0, 160)})`;
-      const r = await Promise.race([q.mcp.runTool(name, args).catch((e) => ({ thrown: e.message })), new Promise((d) => setTimeout(d, 15_000, { thrown: 'no answer in 15 s' }))]);
+      const r = await Promise.race([q.mcp.runTool(name, args).catch((e) => ({ thrown: e.message })), new Promise((d) => setTimeout(d, limit, { thrown: `no answer in ${limit / 1000} s` }))]);
       if (r.thrown) { out.push(`${what}: ${r.thrown}`); return r; }
       const text = r.content.map((c) => c.text ?? '').join(' ');
       if (r.isError && /cannot read|not a function|not iterable|reading '|not defined/i.test(text)) out.push(`${what}: ${text}`);
@@ -80,7 +81,7 @@ test('no input breaks a tool or the project', async () => {
     for (const property of ['start', 'in', 'speed', 'fadeIn', '__proto__.x']) if (!(await call('set_keyframes', { clip_id: V, property, keyframes: [{ time: 0, value: 1 }] })).isError) out.push('animates ' + property);
     q.editor.set({ project: base });
     return out;
-  }, { V, I, A, T });
+  }, { V, I, A, T, limit: 15_000 * SLOW });
   assert.deepEqual(bad, []);
 });
 

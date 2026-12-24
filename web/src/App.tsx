@@ -76,6 +76,7 @@ export function App() {
       if (!SNAPSHOT) checkRecovery().catch(() => {});
       if (!SNAPSHOT && !editor.get().project.clips.length) appState.set({ homeOpen: true });
       if (!SNAPSHOT) maybeStartTour();
+      document.documentElement.dataset.ready = 'yes'; // the tests wait for this
       loadTheRest();
     });
     refreshLuts().catch(() => {});

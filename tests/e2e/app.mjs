@@ -53,7 +53,8 @@ export async function launch({ media = [], data, settings = {}, env = {}, seed }
   page.on('response', (r) => { if (r.status() >= 400) errors.push(`${r.status()} ${r.request().method()} ${r.url()}`); });
   await page.waitForFunction(() => window.__qveDebug && document.querySelector('.app'), null, { timeout: 60_000 * SLOW });
   const readyMs = performance.now() - started;
-  await page.waitForFunction((n) => window.__qveDebug.editor.get().media.length >= n, media.length, { timeout: 60_000 * SLOW });
+  // Started completely: the session is back, and the home screen (which opens last) is up.
+  await page.waitForFunction((n) => document.documentElement.dataset.ready && window.__qveDebug.editor.get().media.length >= n, media.length, { timeout: 60_000 * SLOW });
   const close = async () => {
     await app.close().catch(() => {});
     if (own) fs.rmSync(box, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
