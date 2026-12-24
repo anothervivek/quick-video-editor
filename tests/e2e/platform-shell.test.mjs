@@ -100,6 +100,9 @@ test('the Alt key really opens the menu, and it stays open until Escape', { skip
   } finally { await a.close(); }
 });
 
+/** This shell's environment without its own Node options: they aren't there when the app is started normally. */
+const plainEnv = () => { const { NODE_OPTIONS: _o, NODE_USE_SYSTEM_CA: _c, ...env } = process.env; return env; };
+
 test('the packaged app has its programs and libraries', { skip: !process.env.QVE_TEST_APP }, () => {
   const exe = process.env.QVE_TEST_APP;
   const res = process.platform === 'darwin' ? path.join(path.dirname(exe), '..', 'Resources') : path.join(path.dirname(exe), 'resources');
@@ -110,7 +113,7 @@ test('the packaged app has its programs and libraries', { skip: !process.env.QVE
     need('onnxruntime-node'); need('sharp');
     const ffmpeg = need('ffmpeg-static').replace('app.asar', 'app.asar.unpacked'), ffprobe = need('@ffprobe-installer/ffprobe').path.replace('app.asar', 'app.asar.unpacked');
     console.log(String(execFileSync(ffmpeg, ['-version'])).split(' ')[0], String(execFileSync(ffprobe, ['-version'])).split(' ')[0]);`;
-  const out = execFileSync(exe, ['-e', load, res], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, encoding: 'utf8', timeout: 60_000 });
+  const out = execFileSync(exe, ['-e', load, res], { env: { ...plainEnv(), ELECTRON_RUN_AS_NODE: '1' }, encoding: 'utf8', timeout: 60_000 });
   assert.match(out, /ffmpeg ffprobe/);
   if (process.platform === 'win32') {
     const [dir] = fs.globSync('app.asar.unpacked/node_modules/onnxruntime-node/bin/*/win32/x64', { cwd: res });
@@ -124,9 +127,7 @@ test('the MCP bridge finds the running app', async () => {
   try {
     const setup = await a.page.evaluate(() => fetch('/api/mcp/status').then((r) => r.json()));
     const { command, args, env } = setup.launch;
-    // Without this shell's own Node options: an MCP client doesn't pass any.
-    const { NODE_OPTIONS: _o, NODE_USE_SYSTEM_CA: _c, ...clean } = process.env;
-    const bridge = spawn(command, args, { env: { ...clean, ...env }, stdio: ['pipe', 'pipe', 'inherit'] });
+    const bridge = spawn(command, args, { env: { ...plainEnv(), ...env }, stdio: ['pipe', 'pipe', 'inherit'] });
     const answer = new Promise((r) => bridge.stdout.once('data', (d) => r(String(d))));
     bridge.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '1' } } }) + '\n');
     assert.match(await Promise.race([answer, wait(20_000 * SLOW).then(() => 'no answer')]), /quick-video-editor/);
