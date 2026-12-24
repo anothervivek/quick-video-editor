@@ -1,26 +1,27 @@
 import { ReactNode, useMemo, useRef, useState } from 'react';
-import { addToProject, editor, projectMediaNames, useEditor, useProjectMedia, savePreset, applyPreset, deletePreset, LeftTab } from '../lib/editor';
-import { clearFilter, tapFilter, useActiveFilter } from '../lib/filters';
+import { addToProject, editor, projectMediaNames, useEditor, useProjectMedia, LeftTab } from '../lib/editor';
 import { importFiles, removeMedia, addMedia } from '../lib/actions';
 import { api, MediaItem, MediaKind } from '../lib/api';
 import { dnd } from './Timeline';
 import { fmtTime } from './Controls';
-import { Film, Lut, Plus, Folder, Search, Trash, Music, TextIcon } from './Icons';
-import { Sticker, Sparkles, Blend, Captions, LayoutGrid, List, FileText, Grid2x2, ScrollText, MessageSquareText } from 'lucide-react';
+import { Film, Lut, Plus, Folder, Trash, Music, TextIcon } from './Icons';
+import { Sticker, Sparkles, Blend, Captions, LayoutGrid, List, FileText, Grid2x2, ScrollText, MessageSquareText, Image as ImageIcon } from 'lucide-react';
 import { PanelHead } from './library/PanelHead';
-import { TextPanel } from './library/TextPanel';
-import { AudioPanel } from './library/AudioPanel';
-import { StickersPanel } from './library/StickersPanel';
-import { EffectsPanel } from './library/EffectsPanel';
-import { TransitionsPanel } from './library/TransitionsPanel';
-import { CaptionsPanel } from './library/CaptionsPanel';
-import { TranscriptPanel } from './transcript/TranscriptPanel';
-import { MulticamPanel } from './multicam/MulticamPanel';
-import { ScriptPanel } from './review/ScriptPanel';
-import { ReviewPanel } from './review/ReviewPanel';
-import { LooksSection } from './library/LooksSection';
-import { LutPicker } from './library/LutPicker';
+import { later } from './later';
+import { tabKeys } from './focus';
 import './LeftPanel.css';
+
+const AudioPanel = later(() => import('./library/AudioPanel').then((m) => m.AudioPanel));
+const TextPanel = later(() => import('./library/TextPanel').then((m) => m.TextPanel));
+const StickersPanel = later(() => import('./library/StickersPanel').then((m) => m.StickersPanel));
+const EffectsPanel = later(() => import('./library/EffectsPanel').then((m) => m.EffectsPanel));
+const TransitionsPanel = later(() => import('./library/TransitionsPanel').then((m) => m.TransitionsPanel));
+const FiltersPanel = later(() => import('./library/FiltersPanel').then((m) => m.FiltersPanel));
+const CaptionsPanel = later(() => import('./library/CaptionsPanel').then((m) => m.CaptionsPanel));
+const TranscriptPanel = later(() => import('./transcript/TranscriptPanel').then((m) => m.TranscriptPanel));
+const MulticamPanel = later(() => import('./multicam/MulticamPanel').then((m) => m.MulticamPanel));
+const ScriptPanel = later(() => import('./review/ScriptPanel').then((m) => m.ScriptPanel));
+const ReviewPanel = later(() => import('./review/ReviewPanel').then((m) => m.ReviewPanel));
 
 const RAIL: { value: LeftTab; label: string; icon: ReactNode }[] = [
   { value: 'media', label: 'Media', icon: <Film width={20} height={20} /> },
@@ -41,9 +42,9 @@ const RAIL: { value: LeftTab; label: string; icon: ReactNode }[] = [
 export function Rail() {
   const tab = useEditor((s) => s.leftTab);
   return (
-    <nav className="rail" aria-label="Library">
+    <nav className="rail" aria-label="Library" role="tablist" aria-orientation="vertical" onKeyDown={tabKeys}>
       {RAIL.map((r) => (
-        <button key={r.value} className={'rail-btn' + (tab === r.value ? ' on' : '')} onClick={() => editor.set({ leftTab: r.value })} title={r.label} aria-current={tab === r.value}>
+        <button key={r.value} className={'rail-btn' + (tab === r.value ? ' on' : '')} onClick={() => editor.set({ leftTab: r.value })} title={r.label} aria-label={r.label} role="tab" aria-selected={tab === r.value} tabIndex={tab === r.value ? 0 : -1}>
           {r.icon}
           <span>{r.label}</span>
         </button>
@@ -108,7 +109,7 @@ function MediaPanel() {
       {media.length > 0 && (
         <div className="chips">
           {(['all', 'video', 'image', 'audio'] as const).map((k) => (
-            <button key={k} className={filter === k ? 'on' : ''} onClick={() => setFilter(k)}>{k === 'all' ? 'All' : k === 'video' ? 'Videos' : k === 'image' ? 'Photos' : 'Audio'}</button>
+            <button key={k} aria-pressed={filter === k} className={filter === k ? 'on' : ''} onClick={() => setFilter(k)}>{k === 'all' ? 'All' : k === 'video' ? 'Videos' : k === 'image' ? 'Photos' : 'Audio'}</button>
           ))}
         </div>
       )}
@@ -124,8 +125,8 @@ function MediaPanel() {
             </select>
           </label>
           <div className="segmented media-view">
-            <button className={view === 'grid' ? 'on' : ''} onClick={() => pickView('grid')} title="Grid"><LayoutGrid size={13} /></button>
-            <button className={view === 'list' ? 'on' : ''} onClick={() => pickView('list')} title="List"><List size={13} /></button>
+            <button className={view === 'grid' ? 'on' : ''} onClick={() => pickView('grid')} title="Grid" aria-pressed={view === 'grid'}><LayoutGrid size={13} /></button>
+            <button className={view === 'list' ? 'on' : ''} onClick={() => pickView('list')} title="List" aria-pressed={view === 'list'}><List size={13} /></button>
           </div>
         </div>
       )}
@@ -143,36 +144,39 @@ function MediaPanel() {
         </button>
       )}
       <div className={view === 'list' ? 'media-grid list' : 'media-grid'}>
-        {shown.map((m) => (
-          <button
-            key={m.name}
-            className={'media-card' + (usedNames.has(m.name) ? ' on' : '') + (picked === m.name ? ' picked' : '')}
-            draggable={!m.error}
-            onDragStart={(e) => { dnd.item = { type: 'media', media: m }; e.dataTransfer.effectAllowed = 'copy'; e.dataTransfer.setData('text/plain', m.name); }}
-            onDragEnd={() => { dnd.item = null; }}
-            onClick={() => setPicked(m.name)}
-            onDoubleClick={() => !m.error && use(m)}
-            title={m.error || (m.kind === 'audio' ? `${fmtTime(m.duration)} · ${m.codec}` : `${m.width}×${m.height}${m.kind === 'video' ? ` · ${m.fps.toFixed(2)} fps · ${m.codec}` : ''}${m.hdr ? ' · HDR' : ''}`)}
-          >
-            <div className={'media-thumb ' + m.kind}>
-              {!m.error && m.kind !== 'audio' && <img src={api.thumbUrl(m.name)} loading="lazy" alt="" draggable={false} />}
-              {m.kind === 'audio' && <Music width={22} height={22} />}
-              <span className="badge">{m.error ? 'error' : m.kind === 'image' ? 'photo' : fmtTime(m.duration)}</span>
-              {m.hdr && <span className="badge tl">HDR</span>}
-              {usedNames.has(m.name) && <span className="badge tl used">In edit</span>}
-              <span
-                role="button"
-                className="media-delete"
-                title={others ? 'Move to Trash' : 'Remove from this project'}
-                onClick={(e) => { e.stopPropagation(); removeMedia(m, usedNames.has(m.name)); }}
-              ><Trash width={13} height={13} /></span>
-              {!m.error && (
-                <span role="button" className="media-add" title={others ? 'Use in this project' : 'Add to the timeline'} onClick={(e) => { e.stopPropagation(); use(m); }}><Plus width={15} height={15} /></span>
-              )}
+        {shown.map((m) => {
+          const inEdit = usedNames.has(m.name);
+          return (
+            <div
+              key={m.name}
+              className={'media-card' + (inEdit ? ' on' : '') + (picked === m.name ? ' picked' : '')}
+              tabIndex={0}
+              role="group"
+              aria-label={m.name}
+              draggable={!m.error}
+              onDragStart={(e) => { dnd.item = { type: 'media', media: m }; e.dataTransfer.effectAllowed = 'copy'; e.dataTransfer.setData('text/plain', m.name); }}
+              onDragEnd={() => { dnd.item = null; }}
+              onClick={() => setPicked(m.name)}
+              onDoubleClick={() => !m.error && use(m)}
+              onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget && !m.error) { e.stopPropagation(); use(m); } }}
+              title={m.error ? `This file can't be read: ${m.error}` : (m.kind === 'audio' ? `${fmtTime(m.duration)} · ${m.codec}` : `${m.width}×${m.height}${m.kind === 'video' ? ` · ${m.fps.toFixed(2)} fps · ${m.codec}` : ''}${m.hdr ? ' · HDR' : ''}`)}
+            >
+              <div className={'media-thumb ' + m.kind}>
+                {/* Behind the picture: seen while it loads, or if it can't be made. */}
+                <span className="kind-icon">{m.kind === 'audio' ? <Music width={22} height={22} /> : m.kind === 'image' ? <ImageIcon size={20} strokeWidth={1.6} /> : <Film width={20} height={20} />}</span>
+                {!m.error && m.kind !== 'audio' && <img src={api.thumbUrl(m.name)} loading="lazy" alt="" draggable={false} />}
+                <span className="badge">{m.error ? 'Can\'t read' : m.kind === 'image' ? 'Photo' : fmtTime(m.duration)}</span>
+                {m.hdr && <span className="badge tl">HDR</span>}
+                {inEdit && <span className="badge tl used">In edit</span>}
+                <button className="media-delete" title={others ? 'Move to Trash' : 'Remove from this project'} aria-label={`${others ? 'Move to Trash' : 'Remove'}: ${m.name}`} onClick={(e) => { e.stopPropagation(); removeMedia(m, inEdit); }} onDoubleClick={(e) => e.stopPropagation()}><Trash width={13} height={13} /></button>
+                {!m.error && (
+                  <button className="media-add" title={others ? 'Use in this project' : 'Add to the timeline'} aria-label={`Add ${m.name}`} onClick={(e) => { e.stopPropagation(); use(m); }} onDoubleClick={(e) => e.stopPropagation()}><Plus width={15} height={15} /></button>
+                )}
+              </div>
+              <span className="media-name">{m.name}{view === 'list' && <small>{mediaMeta(m)}</small>}</span>
             </div>
-            <span className="media-name">{m.name}{view === 'list' && <small>{mediaMeta(m)}</small>}</span>
-          </button>
-        ))}
+          );
+        })}
       </div>
       {!others && rest > 0 && <button className="link small media-others" onClick={() => setOthers(true)}>Files from other projects ({rest})</button>}
       {!others && media.length > 0 && <p className="hint inline">Press + or double-click to add a file to the end of the timeline, or drag it onto a track.</p>}
@@ -197,75 +201,4 @@ function mediaMeta(m: MediaItem) {
   if (m.kind === 'audio') return `${fmtTime(m.duration)} · audio`;
   if (m.kind === 'image') return `${m.width}×${m.height} · photo`;
   return `${fmtTime(m.duration)} · ${m.width}×${m.height}`;
-}
-
-function FiltersPanel() {
-  const luts = useEditor((s) => s.luts);
-  const whole = useEditor((s) => s.params.lut.id); // older edits: one LUT on the whole edit
-  const layer = useActiveFilter();
-  const input = useRef<HTMLInputElement>(null);
-
-  return (
-    <>
-      <PanelHead title="Filters">
-        <button className="icon-btn" onClick={() => api.reveal('luts')} title="Show LUT folder in Finder"><Folder /></button>
-        <button className="btn sm" onClick={() => input.current?.click()} title="Add .cube, .png or .jpg LUTs"><Plus width={13} height={13} /> Add LUT</button>
-        <input ref={input} type="file" multiple accept=".cube,.png,.jpg,.jpeg" hidden onChange={(e) => { importFiles([...(e.target.files ?? [])], 'lut'); e.target.value = ''; }} />
-      </PanelHead>
-      <div className="panel-body">
-      <p className="hint">Tap a filter to add it over the shot at the playhead, or drag it onto the timeline. Tap another to swap it, ⇧-click to stack.</p>
-      <LooksSection />
-      <div className="looks-head"><h4>Your LUTs</h4></div>
-      {luts.length > 0 && <LutPicker drag value={layer ? layer.adjust.lut.id : whole} onPick={(id, e) => (id ? tapFilter({ lut: id }, e.shiftKey) : clearFilter())} />}
-
-      {luts.length === 0 && <LutDropZone onBrowse={() => input.current?.click()} />}
-      <SavedLooks />
-      </div>
-    </>
-  );
-}
-
-function LutDropZone({ onBrowse }: { onBrowse: () => void }) {
-  const [over, setOver] = useState(false);
-  return (
-    <div
-      className={'lut-drop' + (over ? ' over' : '')}
-      onClick={onBrowse}
-      onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); setOver(true); }}
-      onDragLeave={() => setOver(false)}
-      onDrop={(e) => { e.preventDefault(); e.stopPropagation(); setOver(false); importFiles([...e.dataTransfer.files], 'lut'); }}
-    >
-      <Plus width={16} height={16} />
-      <b>Drop LUTs here</b>
-      <span>.png · .jpg · .cube, from Lens Studio, Effect House, Effect Maker</span>
-    </div>
-  );
-}
-
-function SavedLooks() {
-  const presets = useEditor((s) => s.presets);
-  const [name, setName] = useState('');
-  const save = () => {
-    const n = name.trim();
-    if (!n) return;
-    savePreset(n).then(() => setName(''));
-  };
-  return (
-    <section className="saved-looks">
-      <h3>My looks</h3>
-      <div className="panel-toolbar">
-        <input className="text-input" placeholder="Name this look" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && save()} />
-        <button className="btn sm" onClick={save} disabled={!name.trim()}>Save</button>
-      </div>
-      {!presets.length && <p className="hint inline">Save the filter and every Color setting together, to reuse them in other edits.</p>}
-      <div className="preset-list">
-        {presets.map((p) => (
-          <div key={p.name} className="preset-row">
-            <button className="preset-name" onClick={() => applyPreset(p)}>{p.name}</button>
-            <button className="icon-btn sm" title="Delete look" onClick={() => confirm(`Delete the look "${p.name}"?`) && deletePreset(p.name)}><Trash width={14} height={14} /></button>
-          </div>
-        ))}
-      </div>
-    </section>
-  );
 }

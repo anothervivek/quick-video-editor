@@ -24,7 +24,7 @@ export function ReviewPanel() {
 
 function Comments() {
   const project = useEditor((s) => s.project);
-  const time = useEditor((s) => s.time);
+  const at = useEditor((s) => fmtTime(s.time));
   const list = useMemo(() => commentsOf(project), [project]);
   const [text, setText] = useState('');
   const [show, setShow] = useState<'open' | 'all'>('all');
@@ -50,7 +50,7 @@ function Comments() {
       </div>
       <div className="rv-compose">
         <textarea
-          ref={input} className="text-input" rows={2} value={text} placeholder={`Comment at ${fmtTime(time)}… e.g. “Hold the opening shot a beat longer”`}
+          ref={input} className="text-input" rows={2} value={text} placeholder={`Comment at ${at}… e.g. “Hold the opening shot a beat longer”`}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); post(); } }}
           data-testid="comment-input"

@@ -5,6 +5,8 @@
 .settings-nav button:hover { background: var(--panel-3); color: var(--text); }
 .settings-nav button.on { background: var(--accent-soft); color: var(--accent); }
 .settings-body { position: relative; flex: 1; min-width: 0; padding: 20px 24px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+.settings-body > *, .settings-body > .text-input { flex: none; }
+.settings-body > .row.space:first-of-type { padding-right: 32px; } /* beside the close button */
 .settings-body h3 { margin: 0; font-size: 14px; }
 .settings-close { position: absolute; right: 12px; top: 12px; }
 .set-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
@@ -32,7 +34,7 @@
 .kb-chip > button { font: 11px var(--mono); color: var(--text); padding: 1px 6px; min-width: 22px; }
 .kb-chip > button:hover { background: #3a3a41; }
 .kb-chip .kb-x { padding: 1px 4px; color: var(--dim); min-width: 0; border-left: 1px solid var(--line-2); display: none; }
-.kb-chip:hover .kb-x { display: inline-flex; }
+.kb-chip:hover .kb-x, .kb-chip:focus-within .kb-x { display: inline-flex; }
 .kb-chip.conflict { border-color: #b8741c; }
 .kb-chip.conflict > button:first-child { color: #ffcf85; }
 .kb-chip.rec { border-color: var(--accent); }

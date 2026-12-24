@@ -3,17 +3,19 @@ import { ChevronDown, Circle, FilePlus2, FolderOpen, History, House, Link2, Save
 import { editor, redo, setProject, toast, undo, useEditor } from '../../lib/editor';
 import { projectDuration } from '../../lib/project';
 import { fmtTime } from '../Controls';
-import { Undo, Redo, Export, Keyboard, Close } from '../Icons';
+import { Undo, Redo, Export, Keyboard } from '../Icons';
 import { ProjectEntry, deleteProject, listProjects, newProject, openProject, saveProjectAs, useFiles } from './projectFiles';
 import { registerActions, shortcutLabel } from '../../lib/keymap';
 import { openSettings } from '../../lib/appState';
 import { openHome } from '../home/HomeScreen';
+import { CloseButton, Dialog } from '../Dialog';
+import { useMenu } from '../focus';
 import { ExportQueue } from './ExportQueue';
 import { WorkChip } from './WorkChip';
 import { openRecorder } from '../../lib/capture';
 import { openRelink } from '../../lib/versions';
-import { OfflineChip } from '../versions/RelinkDialog';
-import { openVersions } from '../versions/VersionsPanel';
+import { OfflineChip } from '../versions/OfflineChip';
+import { openVersions } from '../versions/open';
 import './TopBar.css';
 
 type Dialog = null | { kind: 'save' } | { kind: 'open' } | { kind: 'new' };
@@ -127,19 +129,13 @@ function ProjectTitle({ name, dirty }: { name: string; dirty: boolean }) {
 
 function FileMenu({ onNew, onOpen, onSave, onSaveAs }: { onNew: () => void; onOpen: () => void; onSave: () => void; onSaveAs: () => void }) {
   const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
-    window.addEventListener('pointerdown', close);
-    return () => window.removeEventListener('pointerdown', close);
-  }, [open]);
+  const ref = useMenu(open, () => setOpen(false));
   const item = (icon: React.ReactNode, label: string, key: string, fn: () => void) => (
     <button className="file-item" onClick={() => { setOpen(false); fn(); }}>{icon}<span>{label}</span>{key ? <kbd>{key}</kbd> : <i />}</button>
   );
   return (
     <div className="file-menu" ref={ref}>
-      <button className={'icon-btn sm' + (open ? ' on' : '')} onClick={() => setOpen(!open)} title="Project: new, open, save"><ChevronDown size={14} /></button>
+      <button className={'icon-btn sm' + (open ? ' on' : '')} onClick={() => setOpen(!open)} title="Project: new, open, save" aria-label="Project menu" aria-expanded={open}><ChevronDown size={14} /></button>
       {open && (
         <div className="menu down">
           {item(<House size={14} />, 'Home', '', openHome)}
@@ -161,22 +157,15 @@ function FileMenu({ onNew, onOpen, onSave, onSaveAs }: { onNew: () => void; onOp
   );
 }
 
-function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopImmediatePropagation(); onClose(); } };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [onClose]);
+function Modal({ title, onClose, onEnter, children }: { title: string; onClose: () => void; onEnter?: () => void; children: React.ReactNode }) {
   return (
-    <div className="modal-backdrop" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal project-modal">
-        <header>
-          <h2>{title}</h2>
-          <button className="icon-btn" onClick={onClose}><Close /></button>
-        </header>
-        {children}
-      </div>
-    </div>
+    <Dialog label={title} className="project-modal" onClose={onClose} onEnter={onEnter}>
+      <header>
+        <h2>{title}</h2>
+        <CloseButton onClick={onClose} />
+      </header>
+      {children}
+    </Dialog>
   );
 }
 
@@ -187,16 +176,15 @@ function SaveDialog({ initial, onClose }: { initial: string; onClose: () => void
   useEffect(() => { listProjects().then((l) => setExisting(l.map((x) => x.name))).catch(() => {}); }, []);
   const taken = existing.some((n) => n.toLowerCase() === name.trim().toLowerCase());
   const go = async () => {
-    if (!name.trim()) return;
+    if (!name.trim() || busy) return;
     setBusy(true);
     try { await saveProjectAs(name); onClose(); } catch (e) { toast((e as Error).message); setBusy(false); }
   };
   return (
-    <Modal title="Save project" onClose={onClose}>
+    <Modal title="Save project" onClose={onClose} onEnter={go}>
       <label className="field">
         <span>Name</span>
-        <input className="text-input" autoFocus value={name} onChange={(e) => setName(e.target.value)} onFocus={(e) => e.target.select()}
-          onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') go(); if (e.key === 'Escape') onClose(); }} />
+        <input className="text-input" autoFocus value={name} onChange={(e) => setName(e.target.value)} onFocus={(e) => e.target.select()} />
       </label>
       {taken && <p className="hint inline">A project with this name exists and will be replaced.</p>}
       <p className="hint inline">Saved in the Projects folder next to your media. Open it again from the project menu (⌘O).</p>

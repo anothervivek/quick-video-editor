@@ -1,8 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
-import { CircleAlert, CircleCheck, Clock, ExternalLink, FolderSearch, ListVideo, X, Zap } from 'lucide-react';
+import { useState } from 'react';
+import { CircleAlert, CircleCheck, Clock, ExternalLink, FolderSearch, ListVideo, X } from 'lucide-react';
 import { QueueItem, cancelExport, clearFinished, openExport, removeItem, revealExport, useQueue } from '../../lib/exportQueue';
-import { runningProxies, useProxies } from '../../lib/proxy';
-import { openSettings } from '../../lib/appState';
+import { useMenu } from '../focus';
 import './ExportQueue.css';
 
 /** A small ring showing 0..1. */
@@ -22,15 +21,7 @@ export function ExportQueue() {
   const items = useQueue((s) => s.items);
   const [open, setOpen] = useState(false);
   const [seen, setSeen] = useState(0); // finished items when the popover was last opened
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const off = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); } };
-    window.addEventListener('pointerdown', off);
-    window.addEventListener('keydown', key, true);
-    return () => { window.removeEventListener('pointerdown', off); window.removeEventListener('keydown', key, true); };
-  }, [open]);
+  const ref = useMenu(open, () => setOpen(false));
 
   if (!items.length) return null;
   const running = items.find((it) => it.status === 'running');
@@ -48,7 +39,7 @@ export function ExportQueue() {
   return (
     <div className="xq" ref={ref}>
       <button className={'xq-btn' + (open ? ' on' : '') + (running ? ' busy' : '') + (fresh && !running ? ' fresh' : '')}
-        onClick={() => { setOpen(!open); setSeen(done + failed); }} title="Exports">
+        onClick={() => { setOpen(!open); setSeen(done + failed); }} title="Exports" aria-expanded={open}>
         {label}
       </button>
       {open && (
@@ -106,18 +97,5 @@ function Item({ it }: { it: QueueItem }) {
         <button className="xq-label xq-link" onClick={() => revealExport(it.chaptersFile!)}>+ chapters: {it.chaptersFile}</button>
       )}
     </div>
-  );
-}
-
-/** Top bar: proxy files being made (click for Preview settings). */
-export function ProxyChip() {
-  const status = useProxies((s) => s.status);
-  const running = runningProxies(status);
-  if (!running.length) return null;
-  const p = running.reduce((a, r) => a + r.progress, 0) / running.length;
-  return (
-    <button className="xq-btn proxy" onClick={() => openSettings('preview')} title={`Making light preview copies of ${running.map((r) => r.name).join(', ')} for smooth playback. Exports use the originals.`}>
-      <Zap size={13} /><span>Optimizing {running.length > 1 ? `${running.length} videos` : 'video'}</span><span className="num">{Math.round(p * 100)}%</span>
-    </button>
   );
 }

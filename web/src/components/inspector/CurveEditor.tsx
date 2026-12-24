@@ -15,6 +15,7 @@ import { editor, setProject, useEditor } from '../../lib/editor';
 import { seek } from '../../lib/actions';
 import { EASE_BEZIER, keyBezier, keyframeValue } from '../../lib/anim';
 import { Bezier, Clip, Ease, Keyframe, clipDur } from '../../lib/project';
+import { useDialog } from '../focus';
 import { localTime, patchPath } from './keyframes';
 import './CurveEditor.css';
 
@@ -113,6 +114,8 @@ export function CurveEditor({ clipId, paths, title, onClose }: { clipId: string;
   const drag = useRef<Drag | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
+  const dialog = useRef<HTMLDivElement>(null);
+  useDialog(dialog, onClose);
   const k = viewK(active);
   const u = unit(active);
 
@@ -129,12 +132,11 @@ export function CurveEditor({ clipId, paths, title, onClose }: { clipId: string;
     return () => ro.disconnect();
   }, []);
 
-  // Keyboard: Escape closes, Delete removes the selected keys.
+  // Keyboard: Delete removes the selected keys.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement)?.closest?.('input, textarea, select')) return;
-      if (e.key === 'Escape') { e.stopPropagation(); onClose(); }
-      else if ((e.key === 'Delete' || e.key === 'Backspace') && sel.length) { e.preventDefault(); e.stopPropagation(); removeKeys(sel); }
+      if ((e.key === 'Delete' || e.key === 'Backspace') && sel.length) { e.preventDefault(); e.stopPropagation(); removeKeys(sel); }
       else if (e.key === 'f' || e.key === 'F') { e.stopPropagation(); fit(); }
     };
     window.addEventListener('keydown', onKey, true);
@@ -371,7 +373,7 @@ export function CurveEditor({ clipId, paths, title, onClose }: { clipId: string;
 
   const content = (
     <div className="curve-backdrop" onPointerDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="curve-modal" role="dialog" aria-label="Keyframe curves">
+      <div className="curve-modal" ref={dialog} role="dialog" aria-modal="true" aria-label="Keyframe curves" tabIndex={-1}>
         <header className="curve-head">
           <div className="curve-title">
             <b>{title}</b>
@@ -494,7 +496,7 @@ export function CurveEditor({ clipId, paths, title, onClose }: { clipId: string;
             )}
             <span className="grow" />
             <button className={'btn sm' + (snap ? ' on' : '')} onClick={() => setSnap(!snap)} title="Snap to frames, the playhead, other points and flat handles"><Magnet size={13} /> Snap</button>
-            <button className="btn sm" onClick={() => zoom(0.8)} title="Zoom in"><ZoomIn size={13} /></button>
+            <button className="btn sm" onClick={() => zoom(0.8)} title="Zoom in" aria-label="Zoom in"><ZoomIn size={13} /></button>
             <button className="btn sm" onClick={() => zoom(1.25)} title="Zoom out"><ZoomOut size={13} /></button>
             <button className="btn sm" onClick={fit} title="Fit the curve (F)"><Maximize2 size={13} /> Fit</button>
             <button className="btn sm" disabled={!sel.length} onClick={() => removeKeys(sel)} title="Delete the selected points (Delete)"><Trash2 size={13} /></button>

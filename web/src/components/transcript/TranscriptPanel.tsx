@@ -11,6 +11,7 @@ import {
   renameSpeaker, restoreWords, searchTranscript, seekToWord, setSpeaker, shortClock, shortenPauses, speakerName, speechTracks, transcribeEdit,
   loadCachedTranscripts, transcriptMedia, transcriptStore, transcriptTrack, wordAt,
 } from '../../lib/transcript/transcript';
+import { useMenu } from '../focus';
 import { WideToggle } from './WideToggle';
 import './TranscriptPanel.css';
 
@@ -368,16 +369,10 @@ function Progress({ job, onCancel }: { job: { progress: number; label: string };
 
 function ExportMenu({ disabled }: { disabled: boolean }) {
   const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
-    window.addEventListener('mousedown', close);
-    return () => window.removeEventListener('mousedown', close);
-  }, [open]);
+  const ref = useMenu(open, () => setOpen(false));
   return (
     <div className="tx-menu-wrap" ref={ref}>
-      <button className="icon-btn" title="Export the transcript" disabled={disabled} onClick={() => setOpen(!open)}><Download size={15} /></button>
+      <button className="icon-btn" title="Export the transcript" aria-expanded={open} disabled={disabled} onClick={() => setOpen(!open)}><Download size={15} /></button>
       {open && (
         <div className="tx-menu">
           <div className="tx-menu-title">Export transcript</div>
@@ -395,16 +390,9 @@ function ExportMenu({ disabled }: { disabled: boolean }) {
 function SpeakerMenu({ at, names, onPick, onRename, onClose }: {
   at: { x: number; y: number }; names: string[]; onPick: (n: number | null) => void; onRename: (n: number, name: string) => void; onClose: () => void;
 }) {
-  const ref = useRef<HTMLDivElement>(null);
+  const ref = useMenu(true, onClose);
   const [editing, setEditing] = useState<number | null>(null);
   const count = Math.max(2, names.length);
-  useEffect(() => {
-    const close = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) onClose(); };
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('mousedown', close);
-    window.addEventListener('keydown', esc);
-    return () => { window.removeEventListener('mousedown', close); window.removeEventListener('keydown', esc); };
-  }, []);
   return (
     <div className="tx-menu floating" ref={ref} style={{ left: Math.min(at.x, window.innerWidth - 220), top: Math.min(at.y, window.innerHeight - 260) }}>
       <div className="tx-menu-title">Who is speaking?</div>
@@ -412,7 +400,7 @@ function SpeakerMenu({ at, names, onPick, onRename, onClose }: {
         <div key={n} className="tx-sp-row">
           <span className="tx-sp-dot" style={{ background: SPEAKER_COLORS[n % SPEAKER_COLORS.length] }} />
           {editing === n ? (
-            <input autoFocus defaultValue={names[n] || `Speaker ${n + 1}`} onKeyDown={(e) => { if (e.key === 'Enter') { onRename(n, (e.target as HTMLInputElement).value); setEditing(null); } if (e.key === 'Escape') setEditing(null); }} onBlur={(e) => { onRename(n, e.target.value); setEditing(null); }} />
+            <input data-esc autoFocus defaultValue={names[n] || `Speaker ${n + 1}`} onKeyDown={(e) => { if (e.key === 'Enter') { onRename(n, (e.target as HTMLInputElement).value); setEditing(null); } if (e.key === 'Escape') setEditing(null); }} onBlur={(e) => { onRename(n, e.target.value); setEditing(null); }} />
           ) : (
             <button className="tx-sp-pick" onClick={() => onPick(n)}>{n < count ? names[n] || `Speaker ${n + 1}` : `+ Speaker ${n + 1}`}</button>
           )}

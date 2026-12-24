@@ -38,7 +38,7 @@ function CopyBlock({ label, value, hint }: { label: string; value: string; hint?
   const [done, setDone] = useState(false);
   const copy = async () => {
     try { await navigator.clipboard.writeText(value); setDone(true); setTimeout(() => setDone(false), 1500); }
-    catch { toast('Could not copy to the clipboard'); }
+    catch { toast('Couldn\'t copy. Select the text and copy it by hand.'); }
   };
   return (
     <div className="mcp-copy">

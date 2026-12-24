@@ -63,7 +63,7 @@ export async function saveProjectAs(name: string, { quiet = false } = {}) {
     method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project, params: s.params, meta }),
   }));
   files.set({ saved: editor.get().project, savedName: res.name });
-  if (!quiet) toast(`Saved "${res.name}"`);
+  if (!quiet) toast(`Saved “${res.name}”`);
   saveThumbnail(res.name);
 }
 
@@ -74,7 +74,7 @@ export async function openProject(name: string) {
   applySaved({ ...(saved as object), project: { ...(saved.project as object), name }, time: 0 } as Parameters<typeof applySaved>[0], editor.get().media);
   editor.set({ time: 0 });
   files.set({ saved: editor.get().project, savedName: name });
-  toast(`Opened "${name}"`);
+  toast(`Opened “${name}”`);
 }
 
 /** Moves the project file (and its thumbnail) to the Trash. */

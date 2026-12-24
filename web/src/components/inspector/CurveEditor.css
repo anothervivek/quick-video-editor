@@ -3,6 +3,7 @@
   position: fixed; inset: 0; z-index: 900; display: grid; place-items: center;
   background: rgba(5, 5, 8, 0.55); backdrop-filter: blur(2px);
 }
+.curve-modal:focus { outline: 0; }
 .curve-modal {
   display: flex; flex-direction: column; width: min(1040px, calc(100vw - 48px)); height: min(620px, calc(100vh - 64px));
   background: var(--panel); border: 1px solid var(--line-2); border-radius: 14px; overflow: hidden;

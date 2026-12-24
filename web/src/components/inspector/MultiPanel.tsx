@@ -1,5 +1,5 @@
 import { FlipHorizontal2, FlipVertical2 } from 'lucide-react';
-import { editor, setProject } from '../../lib/editor';
+import { editor, setProject, useEditor } from '../../lib/editor';
 import { BlendMode, Clip, ClipAudio, DEFAULT_CLIP_AUDIO } from '../../lib/project';
 import { Section, Slider, Switch } from '../Controls';
 import { BlendPicker } from './BasicTab';
@@ -23,7 +23,8 @@ const isVisual = (c: Clip) => c.kind !== 'audio' && c.kind !== 'effect';
 const hasSound = (c: Clip) => c.kind === 'audio' || c.kind === 'video';
 
 /** Settings shared by every selected clip. */
-export function MultiPanel({ clips, time }: { clips: Clip[]; time: number }) {
+export function MultiPanel({ clips }: { clips: Clip[] }) {
+  const time = useEditor((s) => (clips.some((c) => Object.keys(c.kf ?? {}).length) ? s.time : 0));
   // The selection can briefly point at clips that are gone (a whole project replaced).
   if (!clips.length) return null;
   const ids = clips.map((c) => c.id);

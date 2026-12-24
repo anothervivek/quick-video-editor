@@ -6,8 +6,6 @@
 .xq-btn:hover, .xq-btn.on { color: var(--text); background: var(--panel-3); }
 .xq-btn.busy { color: var(--text); border-color: color-mix(in srgb, var(--accent) 50%, var(--line-2)); }
 .xq-btn.fresh { border-color: color-mix(in srgb, var(--accent) 60%, var(--line-2)); color: var(--text); }
-.xq-btn.proxy { color: var(--muted); }
-.xq-btn.proxy svg { color: #ffd60a; }
 .xq-badge { padding: 0 5px; border-radius: 99px; background: var(--panel-3); color: var(--muted); font-size: 10px; }
 .xq-ring-bg { stroke: var(--line-2); }
 .xq-ring-fg { stroke: var(--accent); transition: stroke-dashoffset 0.3s; }
@@ -18,6 +16,7 @@
 .xq-head b { display: inline-flex; align-items: center; gap: 6px; }
 .xq-list { display: flex; flex-direction: column; gap: 4px; max-height: 360px; overflow-y: auto; }
 .xq-item { display: flex; flex-direction: column; gap: 5px; padding: 8px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); }
+.xq-item.error { font: inherit; white-space: normal; max-height: none; color: inherit; user-select: auto; } /* undo .error, a text box elsewhere */
 .xq-item.canceled { opacity: 0.6; }
 .xq-row { display: flex; align-items: center; gap: 8px; }
 .xq-icon { width: 20px; display: grid; place-items: center; color: var(--muted); flex: none; }

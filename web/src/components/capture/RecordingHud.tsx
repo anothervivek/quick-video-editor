@@ -1,7 +1,9 @@
 import { Camera, Mic, Monitor, Pause, Play, Square, Trash2 } from 'lucide-react';
 import { cancelRecording, pauseRecording, resumeRecording, stopRecording, useCapture } from '../../lib/capture';
-import { RecordPanel } from './RecordPanel';
+import { later } from '../later';
 import './Capture.css';
+
+const RecordPanel = later(() => import('./RecordPanel').then((m) => m.RecordPanel));
 
 const clock = (t: number) => {
   const m = Math.floor(t / 60), s = Math.floor(t % 60);

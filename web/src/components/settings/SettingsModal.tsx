@@ -10,6 +10,8 @@ import {
 import { useProxies, runningProxies, PROXY_SIZE } from '../../lib/proxy';
 import { QUALITY, setQuality, useView } from '../viewer/viewState';
 import { Segmented } from '../Controls';
+import { Dialog } from '../Dialog';
+import { tabKeys } from '../focus';
 import { SITE_URL, FEEDBACK_EMAIL, feedbackHref, useAppVersion } from '../about/MadeBy';
 import { McpSettings } from './McpSettings';
 import './SettingsModal.css';
@@ -27,31 +29,24 @@ const close = () => { flushSettings(); app.set({ settingsOpen: false }); };
 
 export function SettingsModal() {
   const tab = useApp((s) => s.settingsTab);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('.kb-recording')) { e.stopPropagation(); close(); } };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, []);
   return (
-    <div className="modal-backdrop" onPointerDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="modal settings-modal">
-        <nav className="settings-nav">
-          <h2>Settings</h2>
-          {TABS.map((t) => (
-            <button key={t.value} className={tab === t.value ? 'on' : ''} onClick={() => app.set({ settingsTab: t.value })}>{t.icon}<span>{t.label}</span></button>
-          ))}
-        </nav>
-        <div className="settings-body">
-          <button className="icon-btn settings-close" onClick={close} title="Close (Esc)"><X size={15} /></button>
-          {tab === 'general' && <General />}
-          {tab === 'preview' && <Preview />}
-          {tab === 'export' && <ExportSettings />}
-          {tab === 'shortcuts' && <Shortcuts />}
-          {tab === 'assistants' && <McpSettings />}
-          {tab === 'about' && <About />}
-        </div>
+    <Dialog label="Settings" className="settings-modal" onClose={close}>
+      <nav className="settings-nav" role="tablist" aria-orientation="vertical" onKeyDown={tabKeys}>
+        <h2>Settings</h2>
+        {TABS.map((t) => (
+          <button key={t.value} role="tab" aria-selected={tab === t.value} tabIndex={tab === t.value ? 0 : -1} className={tab === t.value ? 'on' : ''} onClick={() => app.set({ settingsTab: t.value })}>{t.icon}<span>{t.label}</span></button>
+        ))}
+      </nav>
+      <div className="settings-body">
+        <button className="icon-btn settings-close" onClick={close} title="Close (Esc)" aria-label="Close"><X size={16} /></button>
+        {tab === 'general' && <General />}
+        {tab === 'preview' && <Preview />}
+        {tab === 'export' && <ExportSettings />}
+        {tab === 'shortcuts' && <Shortcuts />}
+        {tab === 'assistants' && <McpSettings />}
+        {tab === 'about' && <About />}
       </div>
-    </div>
+    </Dialog>
   );
 }
 
@@ -207,7 +202,7 @@ function ShortcutRow({ id, label, custom, conflicts }: { id: string; label: stri
 
   const others = pending ? conflictsWith(pending, id) : [];
   return (
-    <div className={'kb-row' + (recording !== null ? ' kb-recording' : '')}>
+    <div className={'kb-row' + (recording !== null ? ' kb-recording' : '')} data-esc={recording !== null || undefined}>
       <span className="kb-label">{label}{custom && <i className="kb-custom" title="Changed from the default" />}</span>
       <div className="kb-keys">
         {keys.map((k, i) => (
@@ -259,7 +254,7 @@ function About() {
         </div>
       </div>
       <div className="about-links">
-        <p>Made with ❤️ by <a href={SITE_URL} target="_blank" rel="noreferrer">@anothervivek</a></p>
+        <p>Made with ❤️ by <a href={SITE_URL} target="_blank" rel="noreferrer">@anothervivek</a></p>
         <p>Feedback and anything else: <a href={feedbackHref(version)} target="_blank" rel="noreferrer">{FEEDBACK_EMAIL}</a></p>
         <p><a href={SITE_URL} target="_blank" rel="noreferrer">anothervivek.com</a></p>
       </div>
@@ -269,8 +264,8 @@ function About() {
       </div>
 
       <h3 className="about-sub">Updates</h3>
-      <Row label="Version file URL" hint="Optional. A link to a file with the latest version number (JSON with a “version” field, or plain text). Leave empty to open the releases page instead.">
-        <input className="text-input" placeholder="https://…/latest.json" value={draft} onChange={(e) => setDraft(e.target.value)}
+      <Row label="Where to look" hint="Optional: a link to a file that holds the latest version number. Leave it empty to open the releases page instead.">
+        <input className="text-input" aria-label="Link to the version file" placeholder="https://…/latest.json" value={draft} onChange={(e) => setDraft(e.target.value)}
           onBlur={() => draft.trim() !== updateUrl && updateSettings({ updateUrl: draft.trim() })}
           onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
       </Row>

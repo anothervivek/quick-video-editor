@@ -4,6 +4,7 @@ import { editor, toast, useEditor } from '../../lib/editor';
 import { api } from '../../lib/api';
 import { app, openSettings } from '../../lib/appState';
 import { fmtTime } from '../Controls';
+import { useDialog, useMenu } from '../focus';
 import { MadeBy, useAppVersion } from '../about/MadeBy';
 import {
   ProjectEntry, deleteProject, duplicateProject, listProjects, newProject, openProject, projectThumbUrl, renameProject, useFiles,
@@ -31,11 +32,8 @@ export function HomeScreen({ onImport }: { onImport: () => void }) {
   const load = () => listProjects().then(setItems).catch(() => setItems([]));
   useEffect(() => { load(); }, []);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && project.clips.length && !document.querySelector('.modal-backdrop')) { e.stopPropagation(); close(); } };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [project.clips.length]);
+  const box = useRef<HTMLDivElement>(null);
+  useDialog(box, project.clips.length ? close : undefined);
 
   const start = (aspect: string) => { newProject(aspect); close(); };
   const open = async (name: string) => {
@@ -44,7 +42,7 @@ export function HomeScreen({ onImport }: { onImport: () => void }) {
   const hasEdit = project.clips.length > 0;
 
   return (
-    <div className="home-screen">
+    <div className="home-screen" ref={box} tabIndex={-1}>
       <header className="home-head">
         <div className="home-brand">
           <span className="logo" />
@@ -113,13 +111,7 @@ function ProjectCard({ p, current, onOpen, onChanged }: { p: ProjectEntry; curre
   const [confirmDel, setConfirmDel] = useState(false);
   const [draft, setDraft] = useState(p.name);
   const [thumbOk, setThumbOk] = useState(true);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!menu) return;
-    const off = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) setMenu(false); };
-    window.addEventListener('pointerdown', off);
-    return () => window.removeEventListener('pointerdown', off);
-  }, [menu]);
+  const ref = useMenu(menu, () => setMenu(false));
 
   const thumb = p.thumb && thumbOk ? projectThumbUrl(p) : p.firstMedia ? api.thumbUrl(p.firstMedia) : null;
   const ratio = p.w && p.h ? `${p.w} / ${p.h}` : '16 / 9';
@@ -143,14 +135,14 @@ function ProjectCard({ p, current, onOpen, onChanged }: { p: ProjectEntry; curre
       </button>
       <div className="home-card-meta">
         {renaming ? (
-          <input className="text-input home-rename" autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} onFocus={(e) => e.target.select()}
-            onBlur={commitRename} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') commitRename(); if (e.key === 'Escape') { setDraft(p.name); setRenaming(false); } }} />
+          <input className="text-input home-rename" data-esc aria-label="Project name" autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} onFocus={(e) => e.target.select()}
+            onBlur={commitRename} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { setDraft(p.name); setRenaming(false); } }} />
         ) : (
           <b title={p.name} onDoubleClick={() => setRenaming(true)}>{p.name}</b>
         )}
         <span className="dim small">{date}{p.w ? ` · ${p.w}×${p.h}` : ''}</span>
       </div>
-      <button className={'icon-btn sm home-more' + (menu ? ' on' : '')} onClick={() => { setMenu(!menu); setConfirmDel(false); }} title="More"><MoreHorizontal size={14} /></button>
+      <button className={'icon-btn sm home-more' + (menu ? ' on' : '')} onClick={() => { setMenu(!menu); setConfirmDel(false); }} title="Rename, duplicate or delete" aria-label={`More for ${p.name}`} aria-expanded={menu}><MoreHorizontal size={14} /></button>
       {menu && (
         <div className="menu home-menu">
           {confirmDel ? (

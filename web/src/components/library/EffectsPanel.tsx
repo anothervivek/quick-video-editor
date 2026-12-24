@@ -38,7 +38,7 @@ export function EffectsPanel() {
         <SampleToggle />
       </PanelHead>
       <div className="panel-body">
-        <p className="hint">Tap an effect to add it at the playhead, or drag it onto the timeline. Tap another to swap it, ⇧-click to add one more.</p>
+        <p className="hint">Click an effect to add it at the playhead, or drag it onto the timeline. Click another to swap it, ⇧-click to add one more.</p>
         {layer?.effect && def?.styles && (
           <div className="fx-applied">
             <span className="dim small">{def.name} style</span>

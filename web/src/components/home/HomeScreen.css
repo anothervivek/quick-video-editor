@@ -1,8 +1,8 @@
+.home-screen:focus { outline: 0; }
 .home-screen {
   position: fixed; inset: 0; z-index: 45; background: var(--bg);
   display: grid; grid-template-rows: 56px minmax(0, 1fr) auto;
 }
-html.desktop .home-head { padding-left: 88px; } /* clear the traffic lights */
 .home-head {
   display: flex; align-items: center; justify-content: space-between; padding: 0 20px;
   border-bottom: 1px solid var(--line); background: var(--panel); -webkit-app-region: drag;

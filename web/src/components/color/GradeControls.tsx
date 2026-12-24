@@ -193,7 +193,7 @@ export function ColorWheel({ label, hint, value, onChange }: { label: string; hi
       <div ref={ref} className="wheel-disc" onPointerDown={down} onDoubleClick={() => onChange({ x: 0, y: 0, l: 0 })} title={`${label} (${hint ?? ''}) · Shift-drag for fine control`}>
         <div className="wheel-puck" style={{ left: `${(value.x + 1) * 50}%`, top: `${(value.y + 1) * 50}%` }} />
       </div>
-      <span className="wheel-label">{label}{hint && <span className="dim"> · {hint}</span>}</span>
+      <span className="wheel-label">{hint ?? label}</span>
       <input
         type="range"
         className="mini"

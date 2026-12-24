@@ -1,4 +1,7 @@
 .modal.xp-wide { width: 620px; }
+/* In a low window the settings scroll; the tabs and the Export button stay in reach. */
+.modal.xp-wide > header { position: sticky; top: -16px; z-index: 2; margin: -16px -16px -8px; padding: 16px 16px 8px; background: var(--panel); }
+.modal.xp-wide > .xp-actions { position: sticky; bottom: -16px; z-index: 2; margin: -4px -16px -16px; padding: 10px 16px 16px; background: var(--panel); border-top: 1px solid var(--line); }
 .xp-presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .xp-preset {
   display: flex; align-items: center; gap: 9px; padding: 8px 9px; border-radius: 8px; text-align: left;
@@ -11,6 +14,7 @@
 .xp-txt { display: flex; flex-direction: column; min-width: 0; }
 .xp-txt b { font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .xp-txt span { color: var(--dim); font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.xp-preset.on .xp-txt span { color: var(--muted); }
 .xp-warn {
   display: flex; gap: 10px; padding: 10px 12px; border-radius: 8px; background: rgba(255, 179, 64, 0.08); border: 1px solid rgba(255, 179, 64, 0.35);
   color: #ffcf85;
@@ -34,6 +38,5 @@
 .xp-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .xp-actions > .dim { margin-right: auto; }
 .xp-actions .btn.lg { min-width: 150px; }
-.xp-foot { margin-top: -6px; text-align: right; }
 .xp-nle-done { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 10px; background: rgba(50, 215, 75, 0.08); border: 1px solid rgba(50, 215, 75, 0.25); }
 .xp-nle-done ul { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 2px; }

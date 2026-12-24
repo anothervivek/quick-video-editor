@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { useWork } from '../../lib/busy';
+import { useMenu } from '../focus';
 import { Ring } from './ExportQueue';
 import './ExportQueue.css';
 
@@ -11,20 +12,14 @@ import './ExportQueue.css';
 export function WorkChip() {
   const work = useWork();
   const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const off = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
-    window.addEventListener('pointerdown', off);
-    return () => window.removeEventListener('pointerdown', off);
-  }, [open]);
+  const ref = useMenu(open, () => setOpen(false));
   useEffect(() => { if (!work.length) setOpen(false); }, [work.length]);
   if (!work.length) return null;
 
   const top = work[work.length - 1];
   return (
     <div className="xq" ref={ref}>
-      <button className={'xq-btn busy wk-btn' + (open ? ' on' : '')} onClick={() => setOpen(!open)} title={work.map((w) => w.label).join('\n')} data-testid="work-chip">
+      <button className={'xq-btn busy wk-btn' + (open ? ' on' : '')} onClick={() => setOpen(!open)} title={work.map((w) => w.label).join('\n')} aria-expanded={open} data-testid="work-chip">
         {top.progress === null ? <Loader2 size={14} className="wk-spin" /> : <Ring p={top.progress} />}
         <span className="wk-label">{top.label}</span>
         {top.progress !== null && <span className="num">{Math.round(top.progress * 100)}%</span>}

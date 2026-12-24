@@ -1,4 +1,4 @@
-import { ReactNode, useState } from 'react';
+import { ReactNode, useId, useState } from 'react';
 import { Reset } from './Icons';
 
 interface SliderProps {
@@ -27,7 +27,9 @@ export function Slider({ label, value, onChange, min = -100, max = 100, step = 1
   const origin = ((Math.min(Math.max(defaultValue, min), max) - min) / (max - min)) * 100;
   const changed = value !== defaultValue;
   const [editing, setEditing] = useState<string | null>(null);
+  const labelId = useId();
   const [toShown, fromShown] = display ?? [(v: number) => v, (n: number) => n];
+  const shown = format ? format(value) : String(Math.round(value));
   const commit = () => {
     const n = parseFloat(String(editing).replace(',', '.'));
     if (Number.isFinite(n)) onChange(Math.min(max, Math.max(min, fromShown(n))));
@@ -36,14 +38,17 @@ export function Slider({ label, value, onChange, min = -100, max = 100, step = 1
   return (
     <div className={'slider' + (changed ? ' changed' : '') + (keyed ? ' keyed' : '')} onDoubleClick={(e) => { if (!(e.target as HTMLElement).closest('.slider-num, .slider-input, .slider-extra')) onChange(defaultValue); }} title="Double-click to reset">
       <div className="slider-head">
-        <span className="slider-label">{label}</span>
+        <span className="slider-label" id={labelId}>{label}</span>
         {extra && <span className="slider-extra">{extra}</span>}
         {editing === null ? (
-          <button className="num slider-num" onClick={() => setEditing(String(Math.round(toShown(value) * 100) / 100))} title="Click to type a value">{format ? format(value) : Math.round(value)}</button>
+          <button className="num slider-num" onClick={() => setEditing(String(Math.round(toShown(value) * 100) / 100))} title="Click to type a value" aria-label={`${label}: ${shown}. Type a value`}>{shown}</button>
         ) : (
           <input
             className="num slider-input"
+            data-esc
             autoFocus
+            aria-labelledby={labelId}
+            inputMode="decimal"
             value={editing}
             onChange={(e) => setEditing(e.target.value)}
             onFocus={(e) => e.target.select()}
@@ -54,6 +59,8 @@ export function Slider({ label, value, onChange, min = -100, max = 100, step = 1
       </div>
       <input
         type="range"
+        aria-labelledby={labelId}
+        aria-valuetext={shown}
         min={min}
         max={max}
         step={step}
@@ -78,14 +85,14 @@ export function Section({ title, children, onReset, dirty, right, id, defaultOpe
   return (
     <section className="section">
       <header>
-        <button className="section-title" onClick={() => setOpen(!open)}>
-          <span className={'chev' + (open ? ' open' : '')}>›</span>
+        <button className="section-title" onClick={() => setOpen(!open)} aria-expanded={open}>
+          <span className={'chev' + (open ? ' open' : '')} aria-hidden>›</span>
           {title}
         </button>
         <div className="section-actions">
           {right}
           {onReset && dirty && (
-            <button className="icon-btn sm" onClick={onReset} title="Reset section"><Reset width={13} height={13} /></button>
+            <button className="icon-btn sm" onClick={onReset} title="Reset this section"><Reset width={13} height={13} /></button>
           )}
         </div>
       </header>
@@ -94,11 +101,11 @@ export function Section({ title, children, onReset, dirty, right, id, defaultOpe
   );
 }
 
-export function Segmented<T extends string | number>({ value, options, onChange }: { value: T; options: { value: T; label: string }[]; onChange: (v: T) => void }) {
+export function Segmented<T extends string | number>({ value, options, onChange, label }: { value: T; options: { value: T; label: string }[]; onChange: (v: T) => void; label?: string }) {
   return (
-    <div className="segmented">
+    <div className="segmented" role="group" aria-label={label}>
       {options.map((o) => (
-        <button key={String(o.value)} className={o.value === value ? 'on' : ''} onClick={() => onChange(o.value)}>{o.label}</button>
+        <button key={String(o.value)} className={o.value === value ? 'on' : ''} aria-pressed={o.value === value} onClick={() => onChange(o.value)}>{o.label}</button>
       ))}
     </div>
   );
@@ -118,19 +125,6 @@ export function Switch({ checked, onChange, label }: { checked: boolean; onChang
   );
 }
 
-export function Tabs<T extends string>({ value, tabs, onChange }: { value: T; tabs: { value: T; label: string; icon?: ReactNode }[]; onChange: (v: T) => void }) {
-  return (
-    <nav className="tabs">
-      {tabs.map((t) => (
-        <button key={t.value} className={t.value === value ? 'on' : ''} onClick={() => onChange(t.value)}>
-          {t.icon}
-          <span>{t.label}</span>
-        </button>
-      ))}
-    </nav>
-  );
-}
-
 export function fmtTime(t: number, fps?: number): string {
   if (!Number.isFinite(t)) t = 0;
   const m = Math.floor(t / 60);
@@ -141,6 +135,7 @@ export function fmtTime(t: number, fps?: number): string {
   return `${base}:${String(f).padStart(2, '0')}`;
 }
 
+const SWATCH_NAMES = ['White', 'Black', 'Yellow', 'Red', 'Green', 'Blue', 'Purple', 'Orange'];
 export const SWATCHES = ['#ffffff', '#000000', '#ffd60a', '#ff453a', '#32d74b', '#0a84ff', '#bf5af2', '#ff9f0a'];
 
 export function ColorField({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
@@ -148,11 +143,11 @@ export function ColorField({ label, value, onChange }: { label: string; value: s
     <div className="color-field">
       <span>{label}</span>
       <div className="swatches">
-        {SWATCHES.map((c) => (
-          <button key={c} className={'swatch' + (c.toLowerCase() === value.toLowerCase() ? ' on' : '')} style={{ background: c }} onClick={() => onChange(c)} title={c} />
+        {SWATCHES.map((c, i) => (
+          <button key={c} className={'swatch' + (c.toLowerCase() === value.toLowerCase() ? ' on' : '')} style={{ background: c }} onClick={() => onChange(c)} title={SWATCH_NAMES[i]} aria-label={`${label}: ${SWATCH_NAMES[i]}`} />
         ))}
         <label className="swatch custom" title="Custom color" style={{ background: SWATCHES.includes(value.toLowerCase()) ? undefined : value }}>
-          <input type="color" value={value} onChange={(e) => onChange(e.target.value)} />
+          <input type="color" aria-label={`${label}: custom color`} value={value} onChange={(e) => onChange(e.target.value)} />
         </label>
       </div>
     </div>

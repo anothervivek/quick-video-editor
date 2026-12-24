@@ -14,14 +14,13 @@ export function LayerHandles({ scale }: { scale: number }) {
   const project = useEditor((s) => s.project);
   const media = useEditor((s) => s.media);
   const selection = useEditor((s) => s.selection);
-  const time = useEditor((s) => s.time);
+  const time = useEditor((s) => (s.selection.length ? s.time : 0)); // the box follows the layer; with nothing selected there is none
   const [guides, setGuides] = useState<{ x: number[]; y: number[] }>({ x: [], y: [] });
   const [hud, setHud] = useState<string | null>(null);
 
   const { canvas } = project;
   const fps = canvas.fps || 30;
-  const layers = layersAt(project, time);
-  const selected = layers.filter((c) => selection.includes(c.id));
+  const selected = selection.length ? layersAt(project, time).filter((c) => selection.includes(c.id)) : [];
 
   const startMove = (e: React.PointerEvent, clip: Clip, el: Element) => {
     const t = editor.get().time;
@@ -49,9 +48,10 @@ export function LayerHandles({ scale }: { scale: number }) {
     if (e.button !== 0) return;
     const el = e.currentTarget;
     const p = canvasPoint(e, el, scale);
-    const inside = (c: Clip) => hitBox(boxAt(c, time, canvas, media), p.x, p.y);
+    const now = editor.get().time;
+    const inside = (c: Clip) => hitBox(boxAt(c, now, canvas, media), p.x, p.y);
     // Keep dragging the selected layer even when another one is on top of it.
-    const hit = selected.find(inside) ?? [...layers].reverse().find(inside);
+    const hit = selected.find(inside) ?? [...layersAt(project, now)].reverse().find(inside);
     if (!hit) { editor.set({ selection: [] }); return; }
     if (!selection.includes(hit.id)) select([hit.id]);
     startMove(e, hit, el);

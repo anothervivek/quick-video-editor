@@ -2,7 +2,7 @@
 // histogram, docked beside the player or in the right panel.
 
 import { useEffect, useRef } from 'react';
-import { Activity, PanelRight, PanelRightClose, X, Sun } from 'lucide-react';
+import { PanelRight, PanelRightClose, X, Sun } from 'lucide-react';
 import { registerActions } from '../../lib/keymap';
 import { toast } from '../../lib/editor';
 import { copyColor, pasteColor, runAutoColor } from '../../lib/color/actions';
@@ -34,15 +34,17 @@ function ScopeView({ kind }: { kind: ScopeKind }) {
   return (
     <div className={'scope-view kind-' + kind} title={info.hint}>
       <canvas ref={ref} />
-      <span className="scope-name">{info.label}{kind === 'waveform' ? (waveMode === 'rgb' ? ' · RGB' : ' · Luma') : ''}</span>
+      {kind === 'waveform' ? (
+        <button className="scope-name" onClick={() => setScopePrefs({ waveMode: waveMode === 'luma' ? 'rgb' : 'luma' })} title="Click to switch between brightness only (luma) and red, green and blue">Waveform · {waveMode === 'rgb' ? 'RGB' : 'Luma'}</button>
+      ) : kind === 'vectorscope' ? (
+        <button className="scope-name" onClick={() => setScopePrefs({ vecZoom: vecZoom === 1 ? 2 : 1 })} title="Click to magnify, for footage with little color">Vectorscope · {vecZoom}×</button>
+      ) : <span className="scope-name">{info.label}</span>}
     </div>
   );
 }
 
 export function ScopesPanel({ where }: { where: 'viewer' | 'panel' }) {
   const kinds = useScopePrefs((s) => s.kinds);
-  const waveMode = useScopePrefs((s) => s.waveMode);
-  const vecZoom = useScopePrefs((s) => s.vecZoom);
   return (
     <div className={'scopes-panel at-' + where}>
       <div className="scopes-head">
@@ -52,12 +54,6 @@ export function ScopesPanel({ where }: { where: 'viewer' | 'panel' }) {
           ))}
         </div>
         <span className="grow" />
-        {kinds.includes('waveform') && (
-          <button className="scope-mini" onClick={() => setScopePrefs({ waveMode: waveMode === 'luma' ? 'rgb' : 'luma' })} title="Waveform: brightness only, or red, green and blue overlaid">{waveMode === 'luma' ? 'Luma' : 'RGB'}</button>
-        )}
-        {kinds.includes('vectorscope') && (
-          <button className="scope-mini" onClick={() => setScopePrefs({ vecZoom: vecZoom === 1 ? 2 : 1 })} title="Magnify the vectorscope for low-saturation footage">{vecZoom}×</button>
-        )}
         <button className="scope-icon" onClick={() => setScopePrefs({ dock: where === 'viewer' ? 'panel' : 'viewer', open: true })} title={where === 'viewer' ? 'Move the scopes into the Color panel' : 'Move the scopes beside the player'}>
           {where === 'viewer' ? <PanelRightClose size={13} /> : <PanelRight size={13} />}
         </button>
@@ -70,9 +66,8 @@ export function ScopesPanel({ where }: { where: 'viewer' | 'panel' }) {
   );
 }
 
-/** Viewer toolbar: scopes on/off. Also owns the color shortcuts (it is always mounted with the player). */
-export function ScopesButton() {
-  const open = useScopePrefs((s) => s.open);
+/** The color shortcuts; used by the player bar, which is always mounted. */
+export function useColorKeys() {
   useEffect(() => registerActions({
     scopes: () => toggleScopes(),
     falseColor: () => setExposureOverlay(scopePrefs.get().overlay === 'falsecolor' ? 'none' : 'falsecolor'),
@@ -80,11 +75,6 @@ export function ScopesButton() {
     copyColor: () => { try { copyColor(); toast('Color copied'); } catch (e) { toast((e as Error).message); } },
     pasteColor: () => { try { const n = pasteColor(); toast(`Color pasted onto ${n} clip${n > 1 ? 's' : ''}`); } catch (e) { toast((e as Error).message); } },
   }), []);
-  return (
-    <button className={'icon-btn' + (open ? ' on' : '')} onClick={() => toggleScopes()} title="Video scopes: waveform, parade, vectorscope, histogram">
-      <Activity size={15} strokeWidth={1.6} />
-    </button>
-  );
 }
 
 const OVERLAYS: { value: ExposureOverlay; label: string; hint: string }[] = [
@@ -103,24 +93,30 @@ export function ExposureMenu() {
       title="Exposure check: false color or zebra stripes (only in the player)"
       label={<><Sun size={13} strokeWidth={1.7} />{overlay !== 'none' && <span className="exp-on">{overlay === 'zebra' ? `${zebra}%` : 'FC'}</span>}</>}
     >
-      {() => (
-        <>
-          <div className="menu-title">Exposure check</div>
-          <div className="menu-seg">
-            {OVERLAYS.map((o) => <button key={o.value} className={overlay === o.value ? 'on' : ''} onClick={() => setExposureOverlay(o.value)} title={o.hint}>{o.label}</button>)}
-          </div>
-          {overlay === 'zebra' && (
-            <label className="menu-range">
-              <span>Stripes above</span>
-              <input type="range" min={70} max={100} value={zebra} onChange={(e) => setExposureOverlay('zebra', Number(e.target.value))} />
-              <b className="num">{zebra}%</b>
-            </label>
-          )}
-          {overlay === 'falsecolor' && <FalseColorLegend />}
-          <div className="menu-hint">Only shown in the player; exports are never affected.</div>
-        </>
-      )}
+      {() => <ExposureOptions />}
     </Dropdown>
+  );
+}
+
+export function ExposureOptions() {
+  const overlay = useScopePrefs((s) => s.overlay);
+  const zebra = useScopePrefs((s) => s.zebra);
+  return (
+    <>
+      <div className="menu-title">Exposure check</div>
+      <div className="menu-seg">
+        {OVERLAYS.map((o) => <button key={o.value} className={overlay === o.value ? 'on' : ''} onClick={() => setExposureOverlay(o.value)} title={o.hint}>{o.label}</button>)}
+      </div>
+      {overlay === 'zebra' && (
+        <label className="menu-range">
+          <span>Stripes above</span>
+          <input type="range" min={70} max={100} value={zebra} onChange={(e) => setExposureOverlay('zebra', Number(e.target.value))} />
+          <b className="num">{zebra}%</b>
+        </label>
+      )}
+      {overlay === 'falsecolor' && <FalseColorLegend />}
+      <div className="menu-hint">Only shown in the player; exports are never affected.</div>
+    </>
   );
 }
 

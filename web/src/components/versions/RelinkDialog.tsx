@@ -1,26 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, FileSearch, FileVideo, FolderSearch, Link2, Music, Image as ImageIcon, X } from 'lucide-react';
+import { Check, FileSearch, FileVideo, FolderSearch, Link2, Music, Image as ImageIcon } from 'lucide-react';
 import { toast, useEditor } from '../../lib/editor';
 import {
   Candidate, MissingMedia, ScanResult, missingMedia, pickFolder, relinkFromFile, relinkFromPath, relinkMedia, relinkUi, scanMissing,
 } from '../../lib/versions';
 import { fmtTime } from '../Controls';
+import { CloseButton, Dialog } from '../Dialog';
 import './Versions.css';
 
 const DESKTOP = new URLSearchParams(location.search).has('desktop');
 const size = (b: number) => (b > 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(0.1, b / 1e6).toFixed(1)} MB`);
-
-/** A top-bar chip while clips are offline. */
-export function OfflineChip() {
-  const offline = useEditor((s) => s.project.offline);
-  const n = useMemo(() => new Set((offline ?? []).map((c) => c.media)).size, [offline]);
-  if (!offline?.length) return null;
-  return (
-    <button className="offline-chip" onClick={() => relinkUi.set({ open: true })} title="Some media files are missing. Find them to bring the clips back." data-testid="offline-chip">
-      <Link2 size={13} /> {n} missing file{n > 1 ? 's' : ''} · Relink
-    </button>
-  );
-}
 
 /** Relink missing media: list the missing files, suggest matches, let the user pick a file or folder. */
 export function RelinkDialog() {
@@ -64,11 +53,6 @@ export function RelinkDialog() {
     try { absorb(await scanMissing(f, missing)); } catch (e) { toast((e as Error).message); } finally { setScanning(false); }
   };
   useEffect(() => { if (missing.length) scan(); }, []);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopImmediatePropagation(); close(); } };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, []);
   useEffect(() => { if (!missing.length && !busy) { const t = setTimeout(close, 900); return () => clearTimeout(t); } }, [missing.length, busy]);
 
   const searchFolder = async () => {
@@ -106,41 +90,39 @@ export function RelinkDialog() {
   const clips = missing.reduce((a, m) => a + m.clips, 0);
 
   return (
-    <div className="modal-backdrop" onPointerDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="modal relink-modal" data-testid="relink-dialog">
-        <header>
-          <h2><Link2 size={15} /> Relink missing media</h2>
-          <button className="icon-btn" onClick={close} title="Close (Esc)"><X size={16} /></button>
-        </header>
-        {!missing.length ? (
-          <div className="versions-empty"><Check size={22} /><p>Every clip has its media. All set.</p></div>
-        ) : (
-          <>
-            <p className="hint">
-              {missing.length} file{missing.length > 1 ? 's' : ''} this project uses {missing.length > 1 ? 'are' : 'is'} missing, so {clips} clip{clips > 1 ? 's are' : ' is'} offline.
-              Pick the right file for each: matches are found by name and length.
-            </p>
-            <div className="relink-tools">
-              {DESKTOP && <button className="btn sm" onClick={searchFolder} disabled={scanning}><FolderSearch size={13} /> Search a folder…</button>}
-              <button className="btn ghost sm" onClick={() => scan(folder ?? undefined)} disabled={scanning}><FileSearch size={13} /> {scanning ? 'Searching…' : folder ? 'Search again' : 'Search the media library'}</button>
-              {folder && <span className="dim small relink-folder" title={folder}>in {folder}</span>}
-            </div>
-            <div className="relink-list">
-              {missing.map((m) => (
-                <MissingRow key={m.name} m={m} candidates={results[m.name] ?? []} chosen={choice[m.name] ?? null}
-                  onChoose={(c) => setChoice((ch) => ({ ...ch, [m.name]: c }))}
-                  onPickFile={() => { fileFor.current = m.name; input.current?.click(); }} />
-              ))}
-            </div>
-            <div className="row end">
-              <button className="btn ghost" onClick={close}>Later</button>
-              <button className="btn primary" onClick={apply} disabled={busy || !chosen} data-testid="relink-apply">{busy ? 'Relinking…' : chosen ? `Relink ${chosen} file${chosen === 1 ? '' : 's'}` : 'Pick a file to relink'}</button>
-            </div>
-          </>
-        )}
-        <input ref={input} type="file" hidden accept="video/*,image/*,audio/*,.mov,.mkv" onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ''; }} />
-      </div>
-    </div>
+    <Dialog label="Relink missing media" className="relink-modal" testid="relink-dialog" onClose={close} onEnter={chosen && !busy ? apply : undefined}>
+      <header>
+        <h2><Link2 size={15} /> Relink missing media</h2>
+        <CloseButton onClick={close} />
+      </header>
+      {!missing.length ? (
+        <div className="versions-empty"><Check size={22} /><p>Every clip has its media. All set.</p></div>
+      ) : (
+        <>
+          <p className="hint">
+            {missing.length} file{missing.length > 1 ? 's' : ''} this project uses {missing.length > 1 ? 'are' : 'is'} missing, so {clips} clip{clips > 1 ? 's are' : ' is'} offline.
+            Pick the right file for each: matches are found by name and length.
+          </p>
+          <div className="relink-tools">
+            {DESKTOP && <button className="btn sm" onClick={searchFolder} disabled={scanning}><FolderSearch size={13} /> Search a folder…</button>}
+            <button className="btn ghost sm" onClick={() => scan(folder ?? undefined)} disabled={scanning}><FileSearch size={13} /> {scanning ? 'Searching…' : folder ? 'Search again' : 'Search the media library'}</button>
+            {folder && <span className="dim small relink-folder" title={folder}>in {folder}</span>}
+          </div>
+          <div className="relink-list">
+            {missing.map((m) => (
+              <MissingRow key={m.name} m={m} candidates={results[m.name] ?? []} chosen={choice[m.name] ?? null}
+                onChoose={(c) => setChoice((ch) => ({ ...ch, [m.name]: c }))}
+                onPickFile={() => { fileFor.current = m.name; input.current?.click(); }} />
+            ))}
+          </div>
+          <div className="row end">
+            <button className="btn ghost" onClick={close}>Later</button>
+            <button className="btn primary" onClick={apply} disabled={busy || !chosen} data-testid="relink-apply">{busy ? 'Relinking…' : chosen ? `Relink ${chosen} file${chosen === 1 ? '' : 's'}` : 'Pick a file to relink'}</button>
+          </div>
+        </>
+      )}
+      <input ref={input} type="file" hidden accept="video/*,image/*,audio/*,.mov,.mkv" onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ''; }} />
+    </Dialog>
   );
 }
 
