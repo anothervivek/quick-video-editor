@@ -291,31 +291,61 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
   const nv12 = NV12_FORMATS.has(opts.format) && !alpha;
 
   const audio = opts.mute ? [] : await unlessCanceled(audioClips(snap, ranged ? { from, to } : undefined), signal);
-  const job = await api.renderExport({
+
+  // Decoders of the clips showing now or in a moment.
+  const sources = new Map<string, ClipSource>();
+  const videos = timing(flat).shown.filter((x) => x.clip.kind === 'video' && hasSource(x.clip));
+  const open = (x: Timed, t: number): ClipSource => {
+    const c = x.clip;
+    let src = sources.get(c.id);
+    if (!src) {
+      const item = s.media.find((m) => m.name === c.media)!;
+      const pads = { before: c.start - x.from, after: x.to - x.end };
+      src = streamFor(c, item, L.iw, L.ih, pads, ranged ? Math.max(t, x.from) - c.start - 1 / fps : -Infinity);
+      sources.set(c.id, src);
+    }
+    return src;
+  };
+  const closeSources = () => { for (const src of sources.values()) src.stream.close(); };
+
+  // The first pictures and the renderer get ready while the server checks its encoder.
+  const starting = api.renderExport({
     canvas: { w: W, h: H, fps, pix: nv12 ? 'nv12' : 'rgba' },
     duration,
     audio,
     output: { name: opts.name, format: opts.format, quality: opts.quality, bitrate: opts.bitrate, mute: opts.mute, alpha },
   });
+  if (!audioOnly) for (const x of videos) if (from >= x.from && from < x.to) open(x, from);
+  // Letterboxed: the picture is rendered at its own size and placed in a black frame (startRead).
+  const drawing = audioOnly ? null : ensureLuts(p, s.params).then(() => {
+    const r = new Renderer(new OffscreenCanvas(L.iw, L.ih));
+    r.setLut(bakeGrade(s.params, getLut(s.params.lut.id), 64));
+    return r;
+  });
+  drawing?.catch(() => {}); // reported when it is awaited below
+  const job = await starting.catch((err) => {
+    closeSources();
+    drawing?.then((r) => r.dispose(), () => {});
+    throw err;
+  });
 
   let canceled = false;
-  const sources = new Map<string, ClipSource>();
   const cancel = () => {
     if (canceled) return;
     canceled = true;
-    for (const src of sources.values()) src.stream.close();
+    closeSources();
     api.cancel(job.id).catch(() => {});
   };
   if (signal?.aborted) cancel();
   signal?.addEventListener('abort', cancel, { once: true });
 
   const poll = async (): Promise<ExportJob> => {
-    for (;;) {
+    for (let wait = 40; ; wait = Math.min(300, wait * 1.5)) {
       const j = await api.job(job.id);
       if (j.status !== 'running') return j;
       if (audioOnly) onProgress(j.progress, 'Mixing audio');
       else onProgress(0.97 + 0.03 * j.progress, 'Finishing');
-      await new Promise((r) => setTimeout(r, 300));
+      await new Promise((r) => setTimeout(r, wait));
     }
   };
 
@@ -328,14 +358,11 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
       if (r?.lost) throw new Error('The graphics card was reset during the export. Try again.');
     };
     try {
-      await ensureLuts(p, s.params);
+      r = await drawing!;
       check();
-      // Letterboxed: the picture is rendered at its own size and placed in a black frame (startRead).
-      r = new Renderer(new OffscreenCanvas(L.iw, L.ih));
       r.setOutput(p.canvas.w, p.canvas.h, L.iw, L.ih, p.canvas.background);
       // Transparent canvas: kept as alpha by ProRes 4444 / WebM / PNG, over black otherwise.
       r.setTransparent(p.canvas.bgMode === 'transparent', alpha);
-      r.setLut(bakeGrade(s.params, getLut(s.params.lut.id), 64));
       const fin = finishUniforms(s.params.finish);
       r.setFinish({ ...fin, unsharp: fin.unsharp });
 
@@ -401,19 +428,6 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
         if (++inBatch === batchFrames) await flush();
       };
 
-      const videos = timing(flat).shown.filter((x) => x.clip.kind === 'video' && hasSource(x.clip));
-      const open = (x: Timed, t: number): ClipSource => {
-        const c = x.clip;
-        let src = sources.get(c.id);
-        if (!src) {
-          const item = s.media.find((m) => m.name === c.media)!;
-          const pads = { before: c.start - x.from, after: x.to - x.end };
-          src = streamFor(c, item, L.iw, L.ih, pads, ranged ? Math.max(t, x.from) - c.start - 1 / fps : -Infinity);
-          sources.set(c.id, src);
-        }
-        return src;
-      };
-
       const started = performance.now();
       for (let f = 0; f < total; f++) {
         await turn();
@@ -474,7 +488,7 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
       throw err;
     } finally {
       signal?.removeEventListener('abort', cancel);
-      for (const src of sources.values()) src.stream.close();
+      closeSources();
       r?.dispose();
     }
   })();
