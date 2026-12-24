@@ -18,7 +18,8 @@
 
 <p align="center">
   <a href="https://github.com/anothervivek/quick-video-editor/releases/latest/download/Quick-Video-Editor-mac-arm64.dmg"><img alt="Download for macOS" src="https://img.shields.io/badge/Download-macOS%20(Apple%20silicon)-1fb6c1?style=for-the-badge&logo=apple&logoColor=white" /></a>
-  <br/><sub>macOS 13 or later · <a href="https://github.com/anothervivek/quick-video-editor/releases">all releases</a></sub>
+  <a href="https://github.com/anothervivek/quick-video-editor/releases/latest/download/Quick-Video-Editor-windows-x64.exe"><img alt="Download for Windows" src="https://img.shields.io/badge/Download-Windows%2010%20%2F%2011-1fb6c1?style=for-the-badge" /></a>
+  <br/><sub>macOS 13 or later · Windows 10 or 11, 64-bit · <a href="https://github.com/anothervivek/quick-video-editor/releases">all releases</a></sub>
 </p>
 
 <p align="center">
@@ -60,10 +61,10 @@ Quick Video Editor is simple enough for a first short and deep enough for a clie
 
 ### Windows
 
-Windows 10 or 11, 64-bit. The installer isn't on the releases page yet; [build it from source](#build-from-source) for now.
+Windows 10 or 11, 64-bit.
 
-1. Run **Quick-Video-Editor-Setup-…exe**. It installs for your account only and needs no administrator rights.
-2. The app isn't signed, so SmartScreen may say *Windows protected your PC*. If you built the installer yourself or got it from this repository, choose **More info › Run anyway**.
+1. [Download the installer](https://github.com/anothervivek/quick-video-editor/releases/latest/download/Quick-Video-Editor-windows-x64.exe) and run it. It installs for your account only and needs no administrator rights.
+2. The app isn't signed, so SmartScreen may say *Windows protected your PC*. If you got the installer from this repository or built it yourself, choose **More info › Run anyway**.
 
 Shortcuts are the same with **Ctrl** instead of ⌘ and **Alt** instead of ⌥. Press **Alt** or **F10** for the menu.
 
