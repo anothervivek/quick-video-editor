@@ -46,8 +46,8 @@ defineTools([
   },
   {
     name: 'add_audio_effect', title: 'Add an audio effect', label: (a) => `Adding ${fxDef(a.effect_id)?.name ?? 'audio effect'}`,
-    input: obj({ clip_ids: soundIds, effect_id: str('Effect id from list_audio_effects (eq, cut, comp, limit, gate, deess, dehum, denoise, isolate, reverb, delay, pitch, stereo)'), params: obj({}, [], 'Effect params by key; others keep defaults. For eq you can pass an EQ preset\'s params.', true) }, ['effect_id']),
-    description: 'Add an effect to the clips\' audio rack: equalizer, low/high cut, compressor, limiter, noise gate, de-esser, de-hum, noise reduction, voice isolation, reverb, echo, pitch shift, stereo tools. Heard in the preview and the export.',
+    input: obj({ clip_ids: soundIds, effect_id: str(`Effect id from list_audio_effects (${FX_LIST.map((f) => f.id).join(', ')})`), params: obj({}, [], 'Effect params by key; others keep defaults. For eq you can pass an EQ preset\'s params.', true) }, ['effect_id']),
+    description: 'Add an effect to the clips\' audio rack: click remover, equalizer, low/high cut, compressor, limiter, noise gate, de-esser, de-hum, noise reduction, voice isolation, reverb, echo, pitch shift, stereo tools. Heard in the preview and the export.',
     run: (a) => {
       if (!fxDef(a.effect_id)) fail(`No audio effect "${a.effect_id}" (list_audio_effects: ${FX_LIST.map((f) => f.id).join(', ')})`);
       const params = fxDef(a.effect_id)!.params;
@@ -66,7 +66,7 @@ defineTools([
   {
     name: 'apply_audio_preset', title: 'Apply an audio preset', label: (a) => `Audio: ${AUDIO_PRESETS.find((p) => p.id === a.preset_id)?.name ?? a.preset_id}`,
     input: obj({ clip_ids: soundIds, preset_id: str('Preset id', AUDIO_PRESETS.map((p) => p.id)) }, ['preset_id']),
-    description: 'One-click sound for clips: clear-voice, podcast, noisy-location (voice isolation), radio, phone, music-bed (quieter, ducks under speech), music-punch, lofi, big-room, ambience. Replaces the rack, sets the role and loudness.',
+    description: `One-click sound for clips: ${AUDIO_PRESETS.map((p) => `${p.id} (${p.hint.toLowerCase()})`).join(', ')}. Replaces the rack, sets the role and loudness.`,
     run: (a) => { const c = sound(a.clip_ids); applyPreset(c.map((x) => x.id), a.preset_id); return reply(`Applied ${a.preset_id} to ${c.length} clip(s)`, summaries(c.map((x) => x.id))); },
   },
   {
