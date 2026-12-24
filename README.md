@@ -73,7 +73,7 @@ ffmpeg and ffprobe are bundled (`ffmpeg-static`, `@ffprobe-installer/ffprobe`), 
 The desktop app keeps your files in **~/Documents/Quick Video Editor** (File › Show Files in Finder). `npm start` uses the folders inside this project.
 
 ## Layout
-- **Left rail:** Media, Audio, Text, Stickers, Effects, Transitions, Captions, Transcript, Multicam, Script, Review, Filters. Click a card to add it at the playhead, or drag it onto the timeline. Effect and transition cards preview live on hover.
+- **Left rail:** Media, Audio, Text, Stickers, Effects, Transitions, Captions, Transcript, Multicam, Script, Review, Filters. Click a card to add it at the playhead, or drag it onto the timeline. Filters and effects become layers on the timeline: they change everything below them while they play, a tap on another card swaps the layer, and ⇧-click stacks one more. Effect and transition cards preview live on hover. The Media panel shows this project's files; a new project starts empty.
 - **Center:** the player. Under it: aspect ratio, zoom and preview quality, grid / safe zones, save frame (camera), full screen (F).
 - **Right:** the first tab follows the selection. A clip shows sub-tabs: **Basic** (position, scale, rotation, opacity, blend mode, crop, background, stabilize, all with keyframes), **Speed** (constant or curve, reverse, freeze, keep pitch), **Animate** (in / out / loop), **Adjust** (this clip's color and filter, with keyframes), **Mask**, **Cutout** (green screen, remove background), **Effects**, **Audio** (volume keyframes, fades, noise reduction, loudness, voice effects; the player plays noise reduction and voice effects as the export will). Text clips add a **Text** tab with 36 styles, outline, background, shadow, glow, curved text, word highlight and text-to-speech. With nothing selected it shows the **Project** settings. The **Color** tab is the look for the whole edit.
 - **Bottom:** the timeline. Toolbar: split, delete, duplicate, freeze frame, reverse, mirror, rotate, crop, speed, split all tracks, close gap, marker; on the right hover-preview, snapping, main-track magnet and linkage. Click the **+** on a cut to add a transition.
@@ -88,7 +88,7 @@ The desktop app keeps your files in **~/Documents/Quick Video Editor** (File ›
 | Look | Blend modes (15), masks (7 shapes), crop, chroma key, remove background and click-to-cut-out any object (on-device AI), per-clip color + filter, global grade, split-screen / picture-in-picture layouts (11) |
 | Color | Scopes (waveform, RGB parade, vectorscope, histogram), false color and zebras, one-click auto color, match color to another shot, copy/paste color, curves, color wheels, HSL per hue band, before/after split |
 | Audio | Right-click › Audio (gain, normalize, mute, fades, detach/link, presets); effects rack: EQ with draggable curve, high/low cut, compressor, limiter, gate, de-esser, de-hum, noise reduction, voice isolation, reverb, delay, pitch, stereo tools; Dialogue/Music/SFX/Ambience quick fixes; mixer with meters, solo and mute; loudness targets; auto-ducking; cut to the beat. The player sounds exactly like the export. |
-| Library | 35 effects, 22 transitions, ~200 stickers, 36 text looks, 28 animated text templates, 18 sound effects, voiceover recording, extract audio |
+| Library | 49 effects with 76 one-tap styles, 68 color looks, a searchable LUT library that stays light with thousands of LUTs, 22 transitions, ~200 stickers, 36 text looks, 28 animated text templates, 18 sound effects, voiceover recording, extract audio |
 | Text-based editing | Edit the video by editing its transcript: delete words to cut them, remove filler words and long pauses in one click, search, tag speakers, export TXT / Markdown / SRT / VTT |
 | Multicam | Sync camera angles and a separate mic by their sound, then switch angles live while it plays (keys 1–9), frame-exact |
 | AI (on your Mac) | Auto captions (any spoken language, or translated to English) with 16 looks and karaoke modes, remove background, object cutout, auto reframe, motion tracking, remove silences, cut filler words, split scenes, beat markers, voice isolation |
@@ -120,7 +120,7 @@ It runs vid.stab in two passes: the camera shake is analyzed once per file (abou
 | Folder | What goes there |
 | --- | --- |
 | `luts/` | Your LUTs. `.png` from Lens Studio / Effect House / Effect Maker (strips, grids, Hald) and `.cube`. Sub-folders become categories. New files show up live. |
-| `media/` | Imported videos, photos (`.png .jpg .webp`) and audio (`.mp3 .wav .m4a .aac .flac .ogg .aiff`). |
+| `media/` | Imported videos, photos (`.png .jpg .webp`) and audio (`.mp3 .wav .m4a .aac .flac .ogg .aiff`) of all projects. |
 | `presets/` | Saved looks (JSON). |
 | `exports/` | Exported videos and LUTs. |
 | `.cache/` | Thumbnails, preview proxies, waveforms and stabilized copies (safe to delete). |

@@ -278,7 +278,7 @@ function writeBack(level: NestLevel, view: Project): Project {
     const out = Math.max(c.in + 1 / fps, Math.min(c.out, dur));
     return out !== c.out ? { ...c, out } : c;
   });
-  return { ...level.root, canvas: view.canvas, name: view.name ?? level.root.name, clips, compounds };
+  return { ...level.root, media: view.media ?? level.root.media, canvas: view.canvas, name: view.name ?? level.root.name, clips, compounds };
 }
 
 /** The full project behind the current view (for saving and exporting). */
@@ -298,7 +298,7 @@ export function openCompound(id = editor.get().selection[0]): boolean {
   const seq = c && seqOf(s.project, c);
   if (!c || !seq) { toast('Select a compound clip to open'); return false; }
   const view: Project = {
-    ...(s.project.name ? { name: s.project.name } : {}), canvas: s.project.canvas, tracks: seq.tracks, clips: seq.clips, markers: [],
+    ...(s.project.name ? { name: s.project.name } : {}), media: s.project.media, canvas: s.project.canvas, tracks: seq.tracks, clips: seq.clips, markers: [],
     masterVolume: 0, compounds: s.project.compounds, nestOf: seq.id,
   };
   const level: NestLevel = { root: s.project, clipId: c.id, seqId: seq.id, name: seq.name, past: s.past, future: s.future, time: s.time, opened: view };

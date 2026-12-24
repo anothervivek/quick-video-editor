@@ -4,6 +4,7 @@ import './review/Review.css';
 import { editor, useEditor, pushHistory, dropHistory, updateProject } from '../lib/editor';
 import { seek, select, addMedia, addText, IMAGE_DURATION, TEXT_DURATION } from '../lib/actions';
 import * as engine from '../lib/engine';
+import { FilterRef, addFilterClip, filterSpan } from '../lib/filters';
 import { MediaItem } from '../lib/api';
 import {
   Clip, Project, Track, ClipKind, clipDur, clipEnd, collides, freeStart, insertTrack, newTrack, prevAdjacent, projectDuration,
@@ -54,7 +55,8 @@ export type DndItem =
   | { type: 'text'; preset: string }
   | { type: 'transition'; id: string }
   | { type: 'sticker'; id: string }
-  | { type: 'effect'; id: string };
+  | { type: 'effect'; id: string }
+  | { type: 'filter'; filter: FilterRef };
 /** Same type, the name the library panels use. */
 export type DragItem = DndItem;
 export const dnd: { item: DndItem | null } = { item: null };
@@ -674,7 +676,7 @@ export function Timeline() {
     if (!it) return null;
     if (it.type === 'text') return { kind: 'text', dur: TEXT_DURATION };
     if (it.type === 'sticker') return { kind: 'sticker', dur: STICKER_DURATION };
-    if (it.type === 'effect') return { kind: 'effect', dur: EFFECT_DURATION };
+    if (it.type === 'effect' || it.type === 'filter') return { kind: 'effect', dur: EFFECT_DURATION };
     if (it.type !== 'media') return null;
     const kind: ClipKind = it.media.kind === 'audio' ? 'audio' : it.media.kind === 'image' ? 'image' : 'video';
     return { kind, dur: kind === 'image' ? IMAGE_DURATION : it.media.duration };
@@ -717,13 +719,15 @@ export function Timeline() {
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
     const s = editor.get();
-    const start = dropStart(e.clientX);
     if (row === 'new') { setGhost(null); setDropNew(true); return; }
     setDropNew(false);
+    // A filter covers the shot it is dropped on; it lands on its own track above, like effects and text do.
+    if (it.type === 'filter') { setGhost({ track: row, ...filterSpan(s.project, Math.max(0, timeAt(e.clientX)), row), ok: true }); return; }
+    const start = dropStart(e.clientX);
     const tr = s.project.tracks.find((t) => t.id === row);
     const onMain = info.kind === 'sticker' && row === mainTrack(s.project)?.id;
     const ok = !!tr && !tr.locked && trackAccepts(tr, info.kind) && !onMain && !collides(s.project, row, start, start + info.dur, new Set());
-    setGhost({ track: row, start, dur: info.dur, ok });
+    setGhost({ track: row, start, dur: info.dur, ok: ok || info.kind === 'effect' || info.kind === 'text' || info.kind === 'sticker' });
   };
 
   const onDrop = (e: React.DragEvent, row: string | 'new') => {
@@ -747,6 +751,7 @@ export function Timeline() {
     if (it.type === 'text') addText(it.preset, { track, start });
     else if (it.type === 'sticker') addSticker(it.id, { track, start });
     else if (it.type === 'effect') addEffectClip(it.id, { track, start });
+    else if (it.type === 'filter') addFilterClip(it.filter, { track: row, start: Math.max(0, timeAt(e.clientX)) });
     else addMedia(it.media, { track, start });
   };
 
@@ -863,7 +868,7 @@ export function Timeline() {
               onDragLeave={() => setDropNew(false)}
               onDrop={(e) => onDrop(e, 'new')}
             >
-              <span>{project.tracks.length ? 'Drop here for a new track' : 'Drag media or text here, or click a clip in the Media panel'}</span>
+              <span>{project.tracks.length ? 'Drop here for a new track' : 'Drag media, text, filters or effects here, or click a clip in the Media panel'}</span>
             </div>
           </div>
 

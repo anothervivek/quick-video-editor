@@ -63,7 +63,7 @@ export function HistoryPanel() {
 // ---------------------------------------------------------------- command palette
 
 const CAT_LABEL: Record<CommandCategory, string> = {
-  Action: 'Action', Tool: 'Tool', Edit: 'Edit', Effect: 'Effect', Transition: 'Transition', Template: 'Template', Text: 'Text', Sticker: 'Sticker', Panel: 'Panel', App: 'App',
+  Action: 'Action', Tool: 'Tool', Edit: 'Edit', Effect: 'Effect', Filter: 'Filter', Transition: 'Transition', Template: 'Template', Text: 'Text', Sticker: 'Sticker', Panel: 'Panel', App: 'App',
 };
 
 /** ⌘K: search every command and run it. */

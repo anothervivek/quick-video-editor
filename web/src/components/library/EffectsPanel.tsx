@@ -1,40 +1,36 @@
 import { useMemo, useState } from 'react';
-import { Search, X } from 'lucide-react';
+import { Search } from 'lucide-react';
 import { useEditor } from '../../lib/editor';
 import { EFFECT_CATEGORIES, LIBRARY_EFFECTS, effectById } from '../../lib/effects';
+import { isFilter } from '../../lib/project';
 import { addEffectClip } from '../../lib/timeline-actions';
-import { applyEffectToClip, removeClipEffect } from '../../lib/library-actions';
+import { setLayerParams, swapLayerEffect } from '../../lib/library-actions';
 import { drawEffect } from '../../lib/library-preview';
+import { EffectStyles } from '../inspector/EffectsTab';
 import { dnd } from '../Timeline';
 import { PanelHead } from './PanelHead';
 import { PreviewCard } from './PreviewCard';
 import { SampleToggle } from './SampleToggle';
 import './Library.css';
 
-const clipLabel = (kind: string) => (kind === 'video' ? 'video' : kind === 'image' ? 'photo' : kind === 'text' ? 'text' : kind === 'sticker' ? 'sticker' : 'clip');
-
-/** Effects library: live previews; click adds an effect layer, or applies to the selected clip. */
+/** Effects library: live previews. Tap or drag one onto the timeline as a layer; with a layer selected, a tap swaps its effect. */
 export function EffectsPanel() {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<string | null>(null);
-  const [target, setTarget] = useState<'layer' | 'clip'>('clip');
   const selection = useEditor((s) => s.selection);
   const clips = useEditor((s) => s.project.clips);
-  const selected = useMemo(() => {
+  const layer = useMemo(() => {
     if (selection.length !== 1) return null;
     const c = clips.find((x) => x.id === selection[0]);
-    return c && c.kind !== 'audio' ? c : null;
+    return c?.kind === 'effect' && !isFilter(c) ? c : null;
   }, [selection, clips]);
-  const layer = selected?.kind === 'effect';
-  const onClip = !!selected && (layer || target === 'clip');
-  const applied = onClip && selected ? (layer ? (selected.effect ? [selected.effect] : []) : selected.effects) : [];
-  const appliedIds = new Set(applied.map((e) => e.id));
+  const def = effectById(layer?.effect?.id ?? '');
 
   const q = query.trim().toLowerCase();
-  const shown = LIBRARY_EFFECTS.filter((e) => (!category || e.category === category) && (!q || e.name.toLowerCase().includes(q) || e.category.toLowerCase().includes(q)));
+  const shown = LIBRARY_EFFECTS.filter((e) => (!category || e.category === category) && (!q || e.name.toLowerCase().includes(q) || e.category.toLowerCase().includes(q) || !!e.styles?.some((s) => s.name.toLowerCase().includes(q))));
   const groups = EFFECT_CATEGORIES.map((cat) => ({ cat, items: shown.filter((e) => e.category === cat) })).filter((g) => g.items.length);
 
-  const use = (id: string, stack = false) => (onClip && selected ? applyEffectToClip(selected.id, id, { stack }) : addEffectClip(id));
+  const use = (id: string, stack = false) => (layer && !stack ? swapLayerEffect(layer.id, id) : addEffectClip(id));
 
   return (
     <>
@@ -42,27 +38,11 @@ export function EffectsPanel() {
         <SampleToggle />
       </PanelHead>
       <div className="panel-body">
-        <p className="hint">{onClip
-          ? (layer ? 'Tap an effect to swap the layer\'s effect.' : 'Tap to try an effect on the clip (it replaces the last one). Tap it again to take it off, ⇧-click to stack.')
-          : 'Hover to preview. Click to add at the playhead, or drag onto the timeline. An effect layer changes everything under it.'}</p>
-        {onClip && selected && !layer && (
+        <p className="hint">Tap an effect to add it at the playhead, or drag it onto the timeline. Tap another to swap it, ⇧-click to add one more.</p>
+        {layer?.effect && def?.styles && (
           <div className="fx-applied">
-            <span className="dim small">{applied.length ? 'On this clip' : 'No effects on this clip yet'}</span>
-            {applied.map((e, i) => (
-              <button key={i} className="fx-chip" title={`Remove ${effectById(e.id)?.name ?? e.id}`} onClick={() => removeClipEffect(selected.id, i)}>
-                {effectById(e.id)?.name ?? e.id}<X size={11} />
-              </button>
-            ))}
-            {applied.length > 1 && <button className="link small" onClick={() => removeClipEffect(selected.id)}>Remove all</button>}
-          </div>
-        )}
-        {selected && !layer && (
-          <div className="lib-target">
-            <span>Click adds</span>
-            <div className="segmented">
-              <button className={target === 'clip' ? 'on' : ''} onClick={() => setTarget('clip')}>To selected {clipLabel(selected.kind)}</button>
-              <button className={target === 'layer' ? 'on' : ''} onClick={() => setTarget('layer')}>As effect layer</button>
-            </div>
+            <span className="dim small">{def.name} style</span>
+            <EffectStyles def={def} params={layer.effect.params} onPick={(p) => setLayerParams(layer.id, p)} />
           </div>
         )}
         <div className="search">
@@ -81,8 +61,8 @@ export function EffectsPanel() {
                 <PreviewCard
                   key={e.id}
                   name={e.name}
-                  title={onClip ? (appliedIds.has(e.id) ? `${e.name} is on the clip · tap to take it off` : `Try ${e.name} on the clip (⇧-click to stack)`) : `Add ${e.name} at the playhead`}
-                  on={appliedIds.has(e.id)}
+                  title={layer ? `Swap the layer's effect for ${e.name} (⇧-click to add another layer)` : `Add ${e.name} at the playhead`}
+                  on={layer?.effect?.id === e.id}
                   still={(out) => drawEffect(e.id, e.thumbT ?? 0.9, out)}
                   frame={(t, out) => drawEffect(e.id, t + 0.3, out)}
                   onClick={(ev) => use(e.id, ev.shiftKey)}

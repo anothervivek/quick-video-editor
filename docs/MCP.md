@@ -72,13 +72,13 @@ Listing all 124 tools costs a client about 24k tokens of context before it does 
 
 The server instructions tell the assistant about this. Turning the switch off sends `tools/list_changed` and every tool is listed again. The Settings status shows both costs.
 
-**Inspect**: `describe_timeline`, `get_project`, `get_clip`, `list_media`, `get_transcript`, `get_job_status`, `cancel_job`, `list_effects`, `list_transitions`, `list_animations`, `list_text_styles`, `list_templates`, `list_layouts`, `list_stickers`, `list_audio_effects`, `list_sound_effects`, `list_export_presets`
+**Inspect**: `describe_timeline`, `get_project`, `get_clip`, `list_media` (files from other projects are marked `otherProject`), `get_transcript`, `get_job_status`, `cancel_job`, `list_effects`, `list_transitions`, `list_animations`, `list_text_styles`, `list_templates`, `list_layouts`, `list_stickers`, `list_audio_effects`, `list_sound_effects`, `list_export_presets`
 
 **See**: `render_frame` (a frame as an image, exactly as it will export), `render_contact_sheet` (a labeled grid of frames)
 
 **Media**: `import_media` (copy files from disk into the media library, optionally onto the timeline)
 
-**Edit**: `add_to_timeline`, `split_clip`, `trim_clip`, `move_clip`, `delete_clips`, `duplicate_clips`, `set_clip_properties` (including `speed_curve`: one of the 16 built-in speed ramps such as `velocity`, `bullet`, `whoosh`, or `none`), `set_keyframes`, `apply_effect`, `remove_effects`, `apply_transition`, `apply_animation`, `add_text`, `apply_template`, `apply_layout`, `add_sticker`, `set_canvas`, `add_marker`, `delete_markers`, `set_track`, `select_clips`, `seek`, `play`, `pause`, `undo`, `redo`
+**Edit**: `add_to_timeline`, `split_clip`, `trim_clip`, `move_clip`, `delete_clips`, `duplicate_clips`, `set_clip_properties` (including `speed_curve`: one of the 16 built-in speed ramps such as `velocity`, `bullet`, `whoosh`, or `none`), `set_keyframes`, `apply_effect` (with an optional named `style` from `list_effects`), `remove_effects`, `apply_transition`, `apply_animation`, `add_text`, `apply_template`, `apply_layout`, `add_sticker`, `set_canvas`, `add_marker`, `delete_markers`, `set_track`, `select_clips`, `seek`, `play`, `pause`, `undo`, `redo`
 
 **Pro editing**: `group_clips`, `ungroup_clips`, `make_compound`, `break_compound`, `rename_compound`, `open_compound`, `close_compound`, `enable_clips`, `label_clips`, `ripple_trim`, `roll_edit`, `slip_clip`, `slide_clip`, `list_history`, `jump_history`. `set_track` also locks, renames, reorders and sizes tracks; clips on locked tracks can't be edited until the track is unlocked.
 
@@ -90,7 +90,7 @@ The server instructions tell the assistant about this. Turning the switch off se
 
 **Sync and multicam**: `sync_by_audio`, `create_multicam`, `switch_angle`, `set_multicam_audio`, `list_multicams`
 
-**Color**: `list_looks`, `apply_look` (49 built-in looks or a shared look code, stacked on the clip's own corrections, with an amount), `auto_color`, `match_color`, `copy_color`, `reset_color`, `measure_color` (scope numbers for a clip or the preview), `show_scopes`. Wheels, curves and HSL are set with `set_clip_properties` (`adjust.wheels`, `adjust.curves`, `adjust.hsl`; partial values merge)
+**Color**: `list_looks`, `apply_look` (68 built-in looks or a shared look code, stacked on the clip's own corrections, with an amount), `auto_color`, `match_color`, `copy_color`, `reset_color`, `measure_color` (scope numbers for a clip or the preview), `show_scopes`. Wheels, curves and HSL are set with `set_clip_properties` (`adjust.wheels`, `adjust.curves`, `adjust.hsl`; partial values merge)
 
 **Versions and missing media**: `list_versions`, `save_version`, `restore_version`, `list_missing_media`, `relink_media`. Before any destructive assistant edit the app keeps a safety version (reason `assistant`). Screen and camera recording has no tool on purpose: it captures the person's screen, so they start it themselves.
 

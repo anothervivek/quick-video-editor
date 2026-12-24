@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { ImagePlus, Search, X } from 'lucide-react';
-import { useEditor } from '../../lib/editor';
+import { useProjectMedia, useEditor } from '../../lib/editor';
 import { MediaItem } from '../../lib/api';
 import { removeMedia } from '../../lib/actions';
 import { STICKERS, STICKER_CATEGORIES, StickerDef } from '../../lib/stickers';
@@ -18,7 +18,7 @@ type Cat = 'all' | 'recent' | 'yours' | string;
 
 /** Stickers: our emoji and art, plus the user's own PNGs. Click adds at the playhead, drag to place. */
 export function StickersPanel() {
-  const media = useEditor((s) => s.media);
+  const media = useProjectMedia();
   const [query, setQuery] = useState('');
   const [cat, setCat] = useState<Cat>('all');
   const [recent, setRecent] = useState<string[]>(readRecent);

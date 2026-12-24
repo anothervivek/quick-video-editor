@@ -91,11 +91,11 @@ defineTools([
   // ---------------------------------------------------------------- libraries
   {
     name: 'list_effects', title: 'List video effects', readOnly: true,
-    input: obj({ category: str('Only this category (Basic, Blur, Retro, Glitch, Light, Motion, Distort, Color, Frame)') }),
-    description: 'Video effects for apply_effect: id, name, category and params (key, min, max, default). Effects go on one clip, or on an adjustment layer that changes everything below it.',
+    input: obj({ category: str('Only this category (Photo, Blur, Retro, Glitch, Light, Motion, Distort, Color, Frame)') }),
+    description: 'Video effects for apply_effect: id, name, category, params (key, min, max, default) and, for some, named styles (ready-made params). Effects go on one clip, or on an adjustment layer that changes everything below it.',
     run: (a) => {
       const list = LIBRARY_EFFECTS.filter((e) => !a.category || e.category.toLowerCase() === String(a.category).toLowerCase());
-      return reply(`${list.length} effects`, list.map((e) => ({ id: e.id, name: e.name, category: e.category, params: e.params.map((p) => ({ key: p.key, min: p.min, max: p.max, def: p.def })) })));
+      return reply(`${list.length} effects`, list.map((e) => ({ id: e.id, name: e.name, category: e.category, params: e.params.map((p) => ({ key: p.key, min: p.min, max: p.max, def: p.def })), ...(e.styles ? { styles: e.styles.map((s) => s.name) } : {}) })));
     },
   },
   {

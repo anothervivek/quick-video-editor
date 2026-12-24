@@ -1,4 +1,4 @@
-import { useEditor, setProject } from '../../lib/editor';
+import { useProjectMedia, useEditor, setProject } from '../../lib/editor';
 import { api } from '../../lib/api';
 import { Canvas } from '../../lib/project';
 import { ColorField, Section, Segmented, Slider } from '../Controls';
@@ -14,7 +14,7 @@ const MODES: { value: Canvas['bgMode']; label: string }[] = [
 /** What fills the canvas where no layer covers it (for the whole project). */
 export function BackgroundControls() {
   const canvas = useEditor((s) => s.project.canvas);
-  const media = useEditor((s) => s.media);
+  const media = useProjectMedia();
   const photos = media.filter((m) => m.kind === 'image' && !m.error);
   const set = (patch: Partial<Canvas>) => setProject((p) => ({ ...p, canvas: { ...p.canvas, ...patch } }), 'canvas-bg');
   const mode = canvas.bgMode ?? 'color';

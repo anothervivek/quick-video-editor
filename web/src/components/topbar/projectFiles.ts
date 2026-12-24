@@ -111,7 +111,7 @@ function newCanvas(aspect?: string) {
 /** Start an empty edit (one undo step). */
 export function newProject(aspect?: string) {
   pushHistory();
-  const project: Project = { ...EMPTY_PROJECT, canvas: newCanvas(aspect) };
+  const project: Project = { ...EMPTY_PROJECT, media: [], canvas: newCanvas(aspect) };
   editor.set({ project, params: DEFAULT_PARAMS, selection: [], time: 0, cropping: null, selectedTransition: null });
   files.set({ saved: editor.get().project, savedName: null });
 }

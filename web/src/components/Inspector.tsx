@@ -1,3 +1,4 @@
+import { LutThumb } from './library/LutPicker';
 import { editor, useEditor, setParams, setProject, replaceParams, ColorSection } from '../lib/editor';
 import { updateClip } from '../lib/actions';
 import { DEFAULT_PARAMS, GradeParams, isDefault } from '../lib/grade';
@@ -104,22 +105,12 @@ function ColorTab({ clip }: { clip?: Clip }) {
 function FilterCard() {
   const lut = useEditor((s) => s.params.lut);
   const entry = useEditor((s) => s.luts.find((l) => l.id === s.params.lut.id));
-  const thumb = useEditor((s) => (lut.id ? s.lutInfo[lut.id]?.thumb : undefined));
-  const browse = () => editor.set({ leftTab: 'filters' });
-  if (!entry) {
-    return (
-      <button className="filter-card empty" onClick={browse}>
-        <span className="filter-thumb" />
-        <span><b>No filter</b><span className="dim small">Pick one in Filters on the left</span></span>
-      </button>
-    );
-  }
+  if (!entry) return null; // filters are layers on the timeline; older edits can have one here
   return (
     <div className="filter-card">
       <div className="row">
-        <span className="filter-thumb">{thumb && <img src={thumb} alt="" />}</span>
+        <span className="filter-thumb"><LutThumb id={entry.id} /></span>
         <span className="grow"><b>{entry.name}</b><span className="dim small">Filter</span></span>
-        <button className="btn ghost sm" onClick={browse}>Change</button>
         <button className="btn ghost sm" onClick={() => setParams((p) => ({ ...p, lut: { ...p.lut, id: null } }))}>Remove</button>
       </div>
       <Slider label="Strength" value={lut.intensity} min={0} max={100} defaultValue={100} onChange={(v) => setParams((p) => ({ ...p, lut: { ...p.lut, intensity: v } }))} format={(v) => `${Math.round(v)}%`} />

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   AtSign, Check, Clapperboard, Copy, MonitorPlay, RectangleVertical, SlidersHorizontal, Smartphone, Square, Tv, TriangleAlert, PlaySquare,
 } from 'lucide-react';
-import { editor, useEditor, getLut, toast, setProject } from '../lib/editor';
+import { editor, useEditor, loadLut, toast, setProject } from '../lib/editor';
 import { api } from '../lib/api';
 import { bakeGrade } from '../lib/grade';
 import { ImageLayout, lutToCube, lutToImage } from '../lib/lut';
@@ -153,7 +153,7 @@ export function ExportModal() {
     try {
       const { params } = editor.get();
       const f = LUT_FORMATS[lutFormat];
-      const lut = bakeGrade(params, getLut(params.lut.id), f.size);
+      const lut = bakeGrade(params, params.lut.id ? await loadLut(params.lut.id) : null, f.size);
       let res;
       if (f.layout) {
         const img = lutToImage(lut, f.layout);

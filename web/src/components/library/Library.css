@@ -32,10 +32,6 @@
 .lib-card:hover .lib-add { opacity: 1; transform: none; }
 
 /* "click adds to …" switch */
-.lib-target { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: var(--radius); background: var(--panel-2); }
-.lib-target > span { font-size: 10.5px; color: var(--dim); }
-.lib-target .segmented { display: flex; }
-.lib-target .segmented button { flex: 1; padding: 5px 4px; font-size: 11px; }
 
 /* transitions: where a click goes */
 .lib-status {
@@ -130,9 +126,7 @@
 .looks-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .looks-head h4 { margin: 0; font-size: 12px; font-weight: 600; }
 .looks-head .small { text-align: right; }
-.looks .lut-thumb { aspect-ratio: 16 / 10; }
 .looks .lut-card { position: relative; cursor: pointer; }
-.looks .lut-card[aria-disabled='true'] { opacity: 0.5; cursor: default; }
 .looks.drop-over { outline: 1.5px dashed var(--accent); outline-offset: 4px; border-radius: 8px; }
 .look-del { position: absolute; top: 3px; right: 3px; width: 18px; height: 18px; border-radius: 50%; background: rgba(0, 0, 0, 0.6); color: #fff; font-size: 13px; line-height: 18px; display: none; }
 .lut-card:hover .look-del { display: block; }
@@ -142,11 +136,9 @@
 .looks-paste { display: flex; gap: 6px; }
 .looks-paste input { flex: 1; min-width: 0; font: 11px var(--mono); }
 .looks button.link { color: var(--accent); padding: 0; font: inherit; text-decoration: underline; text-underline-offset: 2px; }
-.looks-head .look-frame { margin-right: auto; width: 22px; height: 22px; }
 
 /* Effects on the selected clip (EffectsPanel) */
 .fx-applied { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 8px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--line); }
 .fx-applied > .small:first-child { width: 100%; }
-.fx-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 6px 3px 9px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); font-size: 11px; }
-.fx-chip:hover { background: color-mix(in srgb, #ff7b72 22%, transparent); color: #ff7b72; }
 .fx-applied .link { color: var(--muted); text-decoration: underline; padding: 0 4px; }
+.fx-applied .fx-styles { width: 100%; margin: 0; }

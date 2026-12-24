@@ -6,7 +6,7 @@
 
 import { exportAudioClips } from './audio/mix';
 import { api, ExportJob, MediaItem } from './api';
-import { editor, getLut, rootProject } from './editor';
+import { editor, ensureLuts, getLut, rootProject } from './editor';
 import { GradeParams, bakeGrade, finishUniforms } from './grade';
 import {
   Clip, Project, clipDur, clipEnd, hasSource, projectDuration, transitionPads, visibleAt,
@@ -234,6 +234,7 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
   if (audioOnly) return { job, cancel, done: poll() };
 
   const done = (async () => {
+    await ensureLuts(p, s.params);
     // Letterboxed: the picture is rendered at its own size and placed in a black frame.
     const canvas = new OffscreenCanvas(L.iw, L.ih);
     const r = new Renderer(canvas);

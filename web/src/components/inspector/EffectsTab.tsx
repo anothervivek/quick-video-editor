@@ -2,8 +2,8 @@ import { useState } from 'react';
 import { editor } from '../../lib/editor';
 import { ArrowDown, ArrowUp, Plus, Trash2, X } from 'lucide-react';
 import { updateClip } from '../../lib/actions';
-import { EFFECT_CATEGORIES, EffectDef, LIBRARY_EFFECTS, defaultParams, effectById } from '../../lib/effects';
-import { Clip, EffectRef, clipDur } from '../../lib/project';
+import { EFFECT_CATEGORIES, EffectDef, LIBRARY_EFFECTS, defaultParams, effectById, styleParams } from '../../lib/effects';
+import { Clip, EffectRef, clipDur, isFilter } from '../../lib/project';
 import { Section, Slider } from '../Controls';
 
 export function EffectSwatch({ def }: { def?: EffectDef }) {
@@ -11,11 +11,26 @@ export function EffectSwatch({ def }: { def?: EffectDef }) {
   return <i className="fx-swatch" style={{ background: `linear-gradient(135deg, ${a}, ${b})` }} />;
 }
 
-/** Sliders for an effect's params. */
+/** One-tap styles of an effect (named slider settings); nothing for effects without them. */
+export function EffectStyles({ def, params, onPick }: { def: EffectDef; params: Record<string, number>; onPick: (p: Record<string, number>) => void }) {
+  if (!def.styles) return null;
+  return (
+    <div className="chips fx-styles">
+      {def.styles.map((s) => {
+        const p = styleParams(def, s.p);
+        const on = def.params.every((d) => (params?.[d.key] ?? d.def) === p[d.key]);
+        return <button key={s.name} className={on ? 'on' : ''} onClick={() => onPick(p)}>{s.name}</button>;
+      })}
+    </div>
+  );
+}
+
+/** Styles and sliders for an effect's params. */
 export function EffectParams({ def, params, onChange }: { def: EffectDef; params: Record<string, number>; onChange: (p: Record<string, number>) => void }) {
   if (!def.params.length) return <p className="hint inline">This effect has no settings.</p>;
   return (
     <>
+      <EffectStyles def={def} params={params} onPick={onChange} />
       {def.params.map((p) => (
         <Slider
           key={p.key}
@@ -113,9 +128,16 @@ export function EffectClipPanel({ clip }: { clip: Clip }) {
   const e = clip.effect;
   const def = e ? effectById(e.id) : undefined;
   const dur = clipDur(clip);
+  const filter = isFilter(clip);
   return (
     <>
-      <Section id="fxclip-effect" title={<span className="row"><EffectSwatch def={def} />{def?.name ?? 'Effect'}</span>} right={<button className="btn ghost sm" onClick={() => setChanging(!changing)}>{changing ? 'Cancel' : 'Change'}</button>}>
+      {filter && (
+        <Section id="fxclip-effect" title="Filter">
+          <Slider label="Strength" value={clip.opacity} min={0} max={100} defaultValue={100} onChange={(opacity) => updateClip(clip.id, { opacity })} format={(v) => `${Math.round(v)}%`} />
+          <p className="hint inline">Colors every picture below it while it plays. Tap another filter on the left to swap it; drag its edges on the timeline to change when it plays.</p>
+        </Section>
+      )}
+      {!filter && <Section id="fxclip-effect" title={<span className="row"><EffectSwatch def={def} />{def?.name ?? 'Effect'}</span>} right={<button className="btn ghost sm" onClick={() => setChanging(!changing)}>{changing ? 'Cancel' : 'Change'}</button>}>
         {changing && (
           <EffectPicker
             onClose={() => setChanging(false)}
@@ -125,7 +147,7 @@ export function EffectClipPanel({ clip }: { clip: Clip }) {
         {def && e && <EffectParams def={def} params={e.params} onChange={(params) => updateClip(clip.id, { effect: { ...e, params } }, `fxclip:${clip.id}`)} />}
         <Slider label="Mix" value={clip.opacity} min={0} max={100} defaultValue={100} onChange={(opacity) => updateClip(clip.id, { opacity })} format={(v) => `${Math.round(v)}%`} />
         <p className="hint inline">Applies to every layer below this track while the effect clip plays.</p>
-      </Section>
+      </Section>}
       <Section id="fxclip-time" title="Timing">
         <Slider label="Duration" value={dur} min={0.1} max={Math.max(30, dur)} step={0.05} defaultValue={3} onChange={(v) => updateClip(clip.id, { out: clip.in + Math.min(v, roomAfter(clip)) })} format={(v) => `${v.toFixed(2)} s`} />
         <Slider label="Fade in" value={clip.fadeIn} min={0} max={Math.max(0.05, Math.min(5, dur))} step={0.05} defaultValue={0} onChange={(fadeIn) => updateClip(clip.id, { fadeIn })} format={(v) => `${v.toFixed(2)} s`} />

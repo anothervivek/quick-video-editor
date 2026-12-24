@@ -36,6 +36,8 @@ export interface EffectDef {
   thumbT?: number;
   /** Param values for the library thumbnail (stronger than the defaults so the effect reads on a small card). */
   thumbParams?: Record<string, number>;
+  /** One-tap settings: params that differ from the defaults. */
+  styles?: { name: string; p: Record<string, number> }[];
   /** Approximate swatch colors for the library card (until thumbnails are rendered). */
   swatch?: [string, string];
   /** Internal pass, not shown in the library. */
@@ -137,6 +139,7 @@ export const EFFECTS: EffectDef[] = [
   {
     id: 'details', name: 'Details', category: 'Photo', swatch: ['#567', '#cde'], thumbParams: { structure: 80 },
     params: [{ key: 'structure', label: 'Structure', min: 0, max: 100, def: 40 }, { key: 'sharpen', label: 'Sharpen', min: 0, max: 100, def: 20 }],
+    styles: [{ name: 'Subtle', p: { structure: 20, sharpen: 10 } }, { name: 'Crisp', p: { structure: 25, sharpen: 60 } }, { name: 'Texture', p: { structure: 75, sharpen: 15 } }, { name: 'Max', p: { structure: 100, sharpen: 70 } }],
     blur: () => 0.006,
     // Structure: boost luma detail against a soft copy (no color fringes). Sharpen: a fine unsharp mask on luma.
     glsl: `vec4 effect(vec2 uv) { vec4 c = src(uv); vec3 rgb = unpre(c); vec3 b = unpre(blurred(uv)); float k = uIntensity;
@@ -150,6 +153,7 @@ export const EFFECTS: EffectDef[] = [
   {
     id: 'hdr', name: 'HDR', category: 'Photo', swatch: ['#246', '#fc6'], thumbParams: { strength: 85 },
     params: [{ key: 'strength', label: 'Strength', min: 0, max: 100, def: 55 }, { key: 'saturation', label: 'Saturation', min: -100, max: 100, def: 25 }],
+    styles: [{ name: 'Natural', p: { strength: 35, saturation: 10 } }, { name: 'Landscape', p: { strength: 65, saturation: 40 } }, { name: 'People', p: { strength: 30, saturation: -5 } }, { name: 'Strong', p: { strength: 100, saturation: 30 } }, { name: 'Faded', p: { strength: 75, saturation: -45 } }],
     blur: () => 0.025,
     // Local tone mapping: shadows lift and highlights come down by area (blurred luma), detail is boosted.
     glsl: `vec4 effect(vec2 uv) { vec4 c = src(uv); vec3 rgb = unpre(c); float k = uP[0] / 100.0 * uIntensity;
@@ -163,6 +167,7 @@ export const EFFECTS: EffectDef[] = [
   {
     id: 'soft-glow', name: 'Soft glow', category: 'Photo', swatch: ['#fdb', '#fff'], thumbParams: { glow: 80 },
     params: [{ key: 'glow', label: 'Glow', min: 0, max: 100, def: 45 }, { key: 'warmth', label: 'Warmth', min: -100, max: 100, def: 25 }],
+    styles: [{ name: 'Gentle', p: { glow: 25, warmth: 10 } }, { name: 'Warm', p: { glow: 55, warmth: 75 } }, { name: 'Cool', p: { glow: 50, warmth: -60 } }, { name: 'Dreamy', p: { glow: 100, warmth: 30 } }],
     blur: () => 0.012,
     // Dreamy portrait glow: soft-light a blurred copy over the picture, a touch of warmth.
     glsl: `vec4 effect(vec2 uv) { vec4 c = src(uv); vec3 rgb = unpre(c); vec3 b = unpre(blurred(uv)); float k = uP[0] / 100.0 * uIntensity;
@@ -175,6 +180,7 @@ export const EFFECTS: EffectDef[] = [
   {
     id: 'drama', name: 'Drama', category: 'Photo', swatch: ['#222', '#9ab'], thumbParams: { strength: 85 },
     params: [{ key: 'strength', label: 'Strength', min: 0, max: 100, def: 55 }, { key: 'saturation', label: 'Saturation', min: -100, max: 100, def: -40 }],
+    styles: [{ name: 'Light', p: { strength: 30, saturation: -10 } }, { name: 'Color', p: { strength: 60, saturation: 20 } }, { name: 'Gritty', p: { strength: 90, saturation: -60 } }, { name: 'Storm', p: { strength: 100, saturation: -30 } }, { name: 'Mono', p: { strength: 75, saturation: -100 } }],
     blur: () => 0.015,
     // Gritty, moody local contrast with pulled-back color.
     glsl: `vec4 effect(vec2 uv) { vec4 c = src(uv); vec3 rgb = unpre(c); float k = uP[0] / 100.0 * uIntensity;
@@ -188,6 +194,7 @@ export const EFFECTS: EffectDef[] = [
   {
     id: 'grainy-film', name: 'Grainy film', category: 'Photo', swatch: ['#665', '#cb9'], thumbParams: { grain: 70 },
     params: [{ key: 'grain', label: 'Grain', min: 0, max: 100, def: 40 }, { key: 'fade', label: 'Fade', min: 0, max: 100, def: 25 }],
+    styles: [{ name: 'Fine', p: { grain: 18, fade: 10 } }, { name: 'Classic', p: { grain: 45, fade: 30 } }, { name: 'High speed', p: { grain: 85, fade: 20 } }, { name: 'Washed', p: { grain: 35, fade: 90 } }],
     // Film tone (soft S-curve, lifted blacks, slightly warm) plus moving grain.
     glsl: `vec4 effect(vec2 uv) { vec4 c = src(uv); vec3 rgb = unpre(c); float k = uIntensity;
       vec3 s = rgb * rgb * (3.0 - 2.0 * rgb); vec3 o = mix(rgb, s, 0.35 * k);
@@ -199,15 +206,17 @@ export const EFFECTS: EffectDef[] = [
   },
   {
     id: 'retro', name: 'Retro', category: 'Photo', swatch: ['#a63', '#fd8'], thumbParams: { leak: 80, scratches: 60 },
-    params: [{ key: 'leak', label: 'Light leak', min: 0, max: 100, def: 50 }, { key: 'scratches', label: 'Scratches', min: 0, max: 100, def: 30 }, { key: 'age', label: 'Age', min: 0, max: 100, def: 45 }],
+    params: [{ key: 'leak', label: 'Light leak', min: 0, max: 100, def: 50 }, { key: 'scratches', label: 'Scratches', min: 0, max: 100, def: 30 }, { key: 'age', label: 'Age', min: 0, max: 100, def: 45 }, { key: 'tint', label: 'Leak color', min: -180, max: 180, def: 0, unit: '°' }, { key: 'corner', label: 'Leak corner', min: 1, max: 4, def: 1, step: 1 }],
+    styles: [{ name: 'Sunny', p: { leak: 80, scratches: 0, age: 30 } }, { name: 'Rose leak', p: { leak: 75, scratches: 10, age: 30, tint: -45, corner: 2 } }, { name: 'Blue leak', p: { leak: 70, scratches: 10, age: 25, tint: 180, corner: 3 } }, { name: 'Scratched', p: { leak: 20, scratches: 90, age: 60 } }, { name: 'Attic', p: { leak: 0, scratches: 55, age: 100 } }, { name: 'Burnt', p: { leak: 100, scratches: 40, age: 80, tint: -15, corner: 4 } }],
     // Aged print: faded warm color, a drifting light leak from a corner, dust and scratches.
     glsl: `vec4 effect(vec2 uv) { vec4 c = src(uv); vec3 rgb = unpre(c); float k = uIntensity;
       float age = uP[2] / 100.0 * k;
       vec3 o = mix(rgb, vec3(luma(rgb)), 0.35 * age); o = o * (1.0 - 0.2 * age) + vec3(0.14, 0.1, 0.05) * age;
       o *= vec3(1.0 + 0.06 * age, 1.0, 1.0 - 0.1 * age);
       vec2 lc = vec2(1.05 + 0.08 * sin(uTime * 0.3), -0.1 + 0.08 * cos(uTime * 0.23));
-      float lk = exp(-2.0 * length((uv - lc) * vec2(aspect(), 1.0))) * uP[0] / 100.0 * k;
-      o = screen(o, vec3(1.0, 0.5, 0.18) * lk * 1.9);
+      vec2 lu = vec2(uP[4] > 1.5 && uP[4] < 3.5 ? 1.0 - uv.x : uv.x, uP[4] > 2.5 ? 1.0 - uv.y : uv.y); // 1 top right, 2 top left, 3 bottom left, 4 bottom right
+      float lk = exp(-2.0 * length((lu - lc) * vec2(aspect(), 1.0))) * uP[0] / 100.0 * k;
+      o = screen(o, clamp(rotHue(vec3(1.0, 0.5, 0.18), radians(uP[3])), 0.0, 1.0) * lk * 1.9);
       float fr = floor(uTime * 12.0);
       float x = uv.x * 160.0 + hash12(vec2(fr, 3.0)) * 50.0;
       float line = step(0.985, hash12(vec2(floor(x), fr))) * smoothstep(0.5, 0.0, abs(fract(x) - 0.5)) * hash12(vec2(floor(uv.y * 6.0), fr + floor(x)));
@@ -217,10 +226,11 @@ export const EFFECTS: EffectDef[] = [
   },
   {
     id: 'grunge', name: 'Grunge', category: 'Photo', swatch: ['#543', '#987'], thumbParams: { texture: 80 },
-    params: [{ key: 'texture', label: 'Texture', min: 0, max: 100, def: 50 }, { key: 'tone', label: 'Tone', min: 0, max: 100, def: 30 }],
+    params: [{ key: 'texture', label: 'Texture', min: 0, max: 100, def: 50 }, { key: 'tone', label: 'Tone', min: 0, max: 100, def: 30 }, { key: 'pattern', label: 'Pattern', min: 1, max: 8, def: 1, step: 1 }],
+    styles: [{ name: 'Rust', p: { texture: 65, tone: 8, pattern: 2 } }, { name: 'Moss', p: { texture: 60, tone: 50, pattern: 3 } }, { name: 'Steel', p: { texture: 70, tone: 95, pattern: 4 } }, { name: 'Paper', p: { texture: 35, tone: 18, pattern: 5 } }, { name: 'Wrecked', p: { texture: 100, tone: 25, pattern: 7 } }],
     // A worn texture (multiplied blotches and specks), toned color and harder contrast. The texture holds still.
     glsl: `vec4 effect(vec2 uv) { vec4 c = src(uv); vec3 rgb = unpre(c); float k = uIntensity;
-      vec2 p = uv * vec2(aspect(), 1.0);
+      vec2 p = uv * vec2(aspect(), 1.0) + (floor(uP[2] + 0.5) - 1.0) * vec2(5.3, 9.1);
       float t = fbm(p * 6.0 + 7.0) * 0.7 + fbm(p * 28.0) * 0.3;
       float specks = smoothstep(0.82, 0.9, noise2(p * 140.0));
       float tex = uP[0] / 100.0 * k;
@@ -233,6 +243,7 @@ export const EFFECTS: EffectDef[] = [
   {
     id: 'noir', name: 'Noir', category: 'Photo', swatch: ['#000', '#bbb'], thumbParams: { grain: 50, wash: 40 },
     params: [{ key: 'grain', label: 'Grain', min: 0, max: 100, def: 30 }, { key: 'wash', label: 'Wash', min: 0, max: 100, def: 20 }],
+    styles: [{ name: 'Clean', p: { grain: 0, wash: 0 } }, { name: 'Silver', p: { grain: 20, wash: 80 } }, { name: 'Street', p: { grain: 75, wash: 10 } }, { name: 'Haze', p: { grain: 40, wash: 100 } }],
     blur: () => 0.01,
     // Black and white with deep blacks, a silvery highlight wash, grain and a dark edge.
     glsl: `vec4 effect(vec2 uv) { vec4 c = src(uv); vec3 rgb = unpre(c); float k = uIntensity;
@@ -249,6 +260,7 @@ export const EFFECTS: EffectDef[] = [
   {
     id: 'lens-blur', name: 'Lens blur', category: 'Photo', swatch: ['#357', '#adf'], thumbParams: { amount: 100 },
     params: [AMOUNT(60), { key: 'x', label: 'Focus X', min: 0, max: 100, def: 50, unit: '%' }, { key: 'y', label: 'Focus Y', min: 0, max: 100, def: 45, unit: '%' }, { key: 'size', label: 'Focus size', min: 5, max: 90, def: 35, unit: '%' }],
+    styles: [{ name: 'Portrait', p: { amount: 70, y: 38, size: 32 } }, { name: 'Close-up', p: { amount: 90, y: 50, size: 15 } }, { name: 'Soft edges', p: { amount: 35, y: 50, size: 60 } }],
     blur: (p, k) => 0.035 * (p[0] / 100) * k,
     // A round area in focus, the rest falls off into a soft blur (portrait-mode look), with slightly brighter bokeh.
     glsl: `vec4 effect(vec2 uv) { vec4 c = src(uv), b = blurred(uv);
@@ -261,6 +273,7 @@ export const EFFECTS: EffectDef[] = [
   {
     id: 'vintage', name: 'Vintage', category: 'Photo', swatch: ['#a85', '#edb'], thumbParams: { strength: 85 },
     params: [{ key: 'strength', label: 'Strength', min: 0, max: 100, def: 60 }, { key: 'vignette', label: 'Vignette', min: 0, max: 100, def: 45 }],
+    styles: [{ name: 'Light', p: { strength: 30, vignette: 15 } }, { name: 'Print', p: { strength: 70, vignette: 0 } }, { name: 'Album', p: { strength: 85, vignette: 60 } }, { name: 'Antique', p: { strength: 100, vignette: 100 } }],
     blur: () => 0.003,
     // Old print: a little soft, yellowed, faded, with a dark edge.
     glsl: `vec4 effect(vec2 uv) { vec4 c = src(uv); vec3 rgb = unpre(c); vec3 b = unpre(blurred(uv)); float k = uP[0] / 100.0 * uIntensity;
@@ -272,13 +285,60 @@ export const EFFECTS: EffectDef[] = [
       o *= mix(1.0, v, uP[1] / 100.0 * uIntensity);
       return pre(o, c.a); }`,
   },
+  {
+    id: 'tonal-contrast', name: 'Tonal contrast', category: 'Photo', swatch: ['#345', '#dca'], thumbParams: { low: 80, mid: 80, high: 80 },
+    params: [{ key: 'low', label: 'Dark areas', min: 0, max: 100, def: 30 }, { key: 'mid', label: 'Midtones', min: 0, max: 100, def: 45 }, { key: 'high', label: 'Bright areas', min: 0, max: 100, def: 30 }],
+    styles: [{ name: 'Skies', p: { low: 5, mid: 25, high: 90 } }, { name: 'Midtone pop', p: { low: 10, mid: 85, high: 10 } }, { name: 'Shadow detail', p: { low: 90, mid: 30, high: 5 } }, { name: 'Everything', p: { low: 75, mid: 75, high: 75 } }],
+    blur: () => 0.012,
+    // Local contrast set separately for dark, middle and bright areas (picked by the blurred luma).
+    glsl: `vec4 effect(vec2 uv) { vec4 c = src(uv); vec3 rgb = unpre(c);
+      float l = luma(rgb), lb = luma(unpre(blurred(uv)));
+      float lo = 1.0 - smoothstep(0.1, 0.5, lb), hi = smoothstep(0.5, 0.9, lb), mi = 1.0 - lo - hi;
+      float k = (lo * uP[0] + mi * uP[1] + hi * uP[2]) / 100.0 * uIntensity;
+      float nl = clamp(l + (l - lb) * 2.4 * k, 0.0, 1.0);
+      return pre(rgb * (nl + 1e-2) / (l + 1e-2), c.a); }`,
+  },
+  {
+    id: 'halation', name: 'Halation', category: 'Photo', swatch: ['#200', '#f64'], thumbParams: { amount: 100, threshold: 45 },
+    params: [AMOUNT(50), { key: 'size', label: 'Size', min: 0, max: 100, def: 35 }, { key: 'threshold', label: 'Threshold', min: 0, max: 100, def: 65 }, { key: 'hue', label: 'Color', min: 0, max: 360, def: 12, unit: '°' }],
+    styles: [{ name: 'Film', p: { amount: 40, size: 25 } }, { name: 'Night lights', p: { amount: 85, size: 55, threshold: 55 } }, { name: 'Amber', p: { amount: 65, size: 45, hue: 32 } }, { name: 'Neon blue', p: { amount: 80, size: 60, hue: 215, threshold: 55 } }],
+    blur: (p) => 0.003 + 0.022 * (p[1] / 100),
+    // Light bleeding through film: a colored halo around the bright parts, strongest just outside them.
+    prep: `vec4 prep(vec2 uv) { vec4 c = src(uv); float t = uP[2] / 100.0; return vec4(vec3(smoothstep(t - 0.1, t + 0.2, luma(unpre(c)))) * c.a, c.a); }`,
+    glsl: `vec4 effect(vec2 uv) { vec4 c = src(uv); vec3 rgb = unpre(c); float t = uP[2] / 100.0;
+      float halo = unpre(blurred(uv)).r * (1.0 - 0.75 * smoothstep(t - 0.1, t + 0.2, luma(rgb)));
+      vec3 tint = mix(hue2rgb(uP[3] / 360.0), vec3(1.0), 0.08);
+      return pre(screen(rgb, clamp(tint * halo * 1.3 * uP[0] / 100.0 * uIntensity, 0.0, 1.0)), c.a); }`,
+  },
+  {
+    id: 'smooth-skin', name: 'Smooth skin', category: 'Photo', swatch: ['#c96', '#fdc'], thumbParams: { smooth: 100, glow: 40 },
+    params: [{ key: 'smooth', label: 'Smoothing', min: 0, max: 100, def: 45 }, { key: 'glow', label: 'Brighten', min: 0, max: 100, def: 15 }],
+    styles: [{ name: 'Natural', p: { smooth: 30, glow: 5 } }, { name: 'Soft', p: { smooth: 65, glow: 20 } }, { name: 'Bright', p: { smooth: 50, glow: 60 } }],
+    blur: () => 0.005,
+    // Only skin-colored pixels, and only fine texture: strong edges (eyes, lips, hair) keep their detail.
+    glsl: `vec4 effect(vec2 uv) { vec4 c = src(uv); vec3 rgb = unpre(c), b = unpre(blurred(uv));
+      float y = luma(b), cb = (b.b - y) * 0.539, cr = (b.r - y) * 0.635;
+      float skin = (1.0 - smoothstep(0.045, 0.11, length((vec2(cb, cr) - vec2(-0.08, 0.09)) * vec2(1.0, 0.9)))) * smoothstep(0.08, 0.2, y);
+      float flat_ = 1.0 - smoothstep(0.04, 0.14, abs(luma(rgb) - y));
+      vec3 o = mix(rgb, b, skin * flat_ * uP[0] / 100.0 * 0.85 * uIntensity);
+      float g = skin * uP[1] / 100.0 * uIntensity;
+      o += (1.0 - o) * o * 0.45 * g;
+      return pre(o, c.a); }`,
+  },
 
   // ---- Color
   {
-    id: 'bw', name: 'Black & white', category: 'Color', swatch: ['#222', '#ddd'], params: [I],
+    id: 'bw', name: 'Black & white', category: 'Color', swatch: ['#222', '#ddd'],
+    params: [I, { key: 'filter', label: 'Color filter', min: 0, max: 100, def: 0 }, { key: 'hue', label: 'Filter color', min: 0, max: 360, def: 0, unit: '°' }, { key: 'contrast', label: 'Contrast', min: -100, max: 100, def: 0 }, { key: 'light', label: 'Brightness', min: -100, max: 100, def: 0 }],
+    styles: [{ name: 'Neutral', p: { intensity: 100 } }, { name: 'Contrast', p: { intensity: 100, contrast: 60 } }, { name: 'Bright', p: { intensity: 100, light: 35, contrast: 10 } }, { name: 'Dark', p: { intensity: 100, light: -40, contrast: 25 } }, { name: 'Red filter', p: { intensity: 100, filter: 80, hue: 0, contrast: 20 } }, { name: 'Orange filter', p: { intensity: 100, filter: 70, hue: 30 } }, { name: 'Yellow filter', p: { intensity: 100, filter: 60, hue: 55 } }, { name: 'Green filter', p: { intensity: 100, filter: 70, hue: 120 } }, { name: 'Blue filter', p: { intensity: 100, filter: 70, hue: 225 } }],
     glsl: `vec4 effect(vec2 uv) { vec4 c = src(uv); vec3 rgb = unpre(c);
       // Weighted mix (reds and yellows a little brighter, like a panchromatic film) and a gentle S curve.
-      float l = clamp(dot(rgb, vec3(0.30, 0.59, 0.11)), 0.0, 1.0); l = mix(l, l * l * (3.0 - 2.0 * l), 0.35);
+      // A color filter lightens its own color and darkens the opposite one (red filter: dark skies, light skin).
+      vec3 w = vec3(0.30, 0.59, 0.11); vec3 f = w * hue2rgb(uP[2] / 360.0) + 1e-3;
+      w = mix(w, f / (f.r + f.g + f.b), uP[1] / 100.0 * 0.85);
+      float l = clamp(dot(rgb, w), 0.0, 1.0); l = mix(l, l * l * (3.0 - 2.0 * l), 0.35);
+      l = pow(l, exp2(-uP[4] / 100.0));
+      l = clamp((l - 0.5) * (uP[3] >= 0.0 ? 1.0 + uP[3] / 100.0 : 1.0 + uP[3] / 200.0) + 0.5, 0.0, 1.0);
       return pre(mix(rgb, vec3(l), uP[0] / 100.0 * uIntensity), c.a); }`,
   },
   {
@@ -597,6 +657,44 @@ export const EFFECTS: EffectDef[] = [
 
   // ---- Frame
   {
+    id: 'photo-frame', name: 'Photo frame', category: 'Frame', swatch: ['#fff', '#ddd'],
+    params: [{ key: 'width', label: 'Width', min: 0, max: 20, def: 5, step: 0.5, unit: '%' }, { key: 'bottom', label: 'Extra bottom', min: 0, max: 25, def: 0, step: 0.5, unit: '%' }, { key: 'round', label: 'Round corners', min: 0, max: 100, def: 0 }, { key: 'rough', label: 'Rough edge', min: 0, max: 100, def: 0 }, { key: 'shade', label: 'Black to white', min: 0, max: 100, def: 100 }, { key: 'warm', label: 'Paper warmth', min: 0, max: 100, def: 0 }],
+    styles: [{ name: 'White', p: {} }, { name: 'Black', p: { shade: 3 } }, { name: 'Thin', p: { width: 2 } }, { name: 'Instant', p: { width: 5, bottom: 14, round: 4, warm: 20, shade: 96 } }, { name: 'Rounded', p: { width: 4, round: 45 } }, { name: 'Old print', p: { width: 5, round: 10, rough: 25, warm: 75, shade: 92 } }, { name: 'Darkroom', p: { width: 4, rough: 85, shade: 2 } }, { name: 'Torn paper', p: { width: 6, rough: 100, warm: 30, shade: 97 } }],
+    glsl: `vec4 effect(vec2 uv) { vec4 c = src(uv);
+      // Sizes are parts of the canvas height, so every side is equally wide.
+      vec2 size = uRes / uUnit, p = uv * size; float w = uP[0] / 100.0;
+      vec2 lo = vec2(w), hi = size - vec2(w, w + uP[1] / 100.0);
+      vec2 mid = (lo + hi) * 0.5, h = max((hi - lo) * 0.5, vec2(1e-3));
+      float r = uP[2] / 100.0 * 0.25 * min(1.0, min(h.x, h.y) * 4.0);
+      vec2 q = abs(p - mid) - h + r;
+      float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+      float ro = uP[3] / 100.0;
+      d += ((fbm(p * 22.0) - 0.5) * 0.03 + (noise2(p * 160.0) - 0.5) * 0.007) * ro;
+      float aa = 1.0 / uUnit + 0.0015 * ro;
+      vec3 paper = vec3(uP[4] / 100.0) * mix(vec3(1.0), vec3(1.0, 0.94, 0.82), uP[5] / 100.0);
+      paper *= 1.0 - 0.06 * ro * fbm(p * 60.0);
+      float on = smoothstep(-aa, aa, d) * step(1e-4, uP[0] + uP[1] + uP[2]) * uIntensity;
+      return mix(c, vec4(paper, 1.0), on); }`,
+  },
+  {
+    id: 'film-strip', name: 'Film strip', category: 'Frame', swatch: ['#111', '#bbb'],
+    params: [{ key: 'width', label: 'Strip width', min: 4, max: 20, def: 9, step: 0.5, unit: '%' }, { key: 'speed', label: 'Roll speed', min: 0, max: 100, def: 0 }, { key: 'side', label: 'Holes on the sides', min: 0, max: 1, def: 0, step: 1 }],
+    styles: [{ name: 'Still', p: {} }, { name: 'Rolling', p: { speed: 40 } }, { name: 'Vertical', p: { side: 1 } }, { name: 'Vertical roll', p: { side: 1, speed: 40 } }],
+    thumbT: 0.4,
+    glsl: `vec4 effect(vec2 uv) { vec4 c = src(uv);
+      vec2 size = uRes / uUnit, p = uv * size;
+      if (uP[2] > 0.5) { p = p.yx; size = size.yx; }
+      float w = uP[0] / 100.0, aa = 1.0 / uUnit;
+      float e = min(p.y, size.y - p.y); // distance to the nearer strip edge
+      float strip = 1.0 - smoothstep(w - aa, w + aa, e);
+      float pitch = w * 0.95;
+      float x = (fract((p.x + uTime * uP[1] / 100.0 * 0.8) / pitch) - 0.5) * pitch;
+      vec2 q = abs(vec2(x, e - w * 0.5)) - vec2(w * 0.2, w * 0.27) + w * 0.07;
+      float hole = 1.0 - smoothstep(-aa, aa, length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - w * 0.07);
+      vec3 col = mix(vec3(0.035, 0.03, 0.028), vec3(0.93, 0.91, 0.86), hole);
+      return mix(c, vec4(col, 1.0), strip * uIntensity); }`,
+  },
+  {
     id: 'letterbox', name: 'Letterbox', category: 'Frame', swatch: ['#000', '#555'],
     params: [{ key: 'bars', label: 'Bar height', min: 0, max: 30, def: 12, unit: '%' }],
     glsl: `vec4 effect(vec2 uv) { vec4 c = src(uv); float b = uP[0] / 100.0 * uIntensity; float px = 1.0 / uRes.y;
@@ -628,3 +726,6 @@ export function defaultParams(def: EffectDef): Record<string, number> {
 
 export const LIBRARY_EFFECTS = EFFECTS.filter((e) => !e.hidden);
 export const EFFECT_CATEGORIES = [...new Set(LIBRARY_EFFECTS.map((e) => e.category))];
+
+/** The params of a one-tap style: the defaults with the style's values on top. */
+export const styleParams = (def: EffectDef, p: Record<string, number>): Record<string, number> => ({ ...defaultParams(def), ...p });

@@ -38,3 +38,5 @@ nav.rail::-webkit-scrollbar { display: none; }
 .media-grid.list .media-thumb .media-delete, .media-grid.list .media-thumb .media-add { width: 20px; height: 20px; }
 .media-grid.list .media-name { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .media-grid.list .media-name small { font: 10px var(--mono); color: var(--dim); }
+.media-others { align-self: center; padding: 2px; color: var(--dim); font-size: 11px; }
+.media-others:hover { color: var(--text); }

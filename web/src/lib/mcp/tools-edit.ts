@@ -19,7 +19,7 @@ import {
 } from '../timeline-actions';
 import { cutsOf, targetCut, clearTransitions } from '../library-actions';
 import { moveTrackTo, setTrackHeight, setTrackLocked } from '../track-tools';
-import { effectById, defaultParams } from '../effects';
+import { effectById, defaultParams, styleParams } from '../effects';
 import { transitionById, DEFAULT_TRANSITION_DUR } from '../transitions';
 import { ANIMATIONS } from '../animations';
 import { textClipsFor } from '../text-styles';
@@ -310,6 +310,7 @@ defineTools([
     input: obj({
       effect_id: str('Effect id from list_effects'),
       clip_ids: ids('Clips to add it to. Leave out to add an adjustment layer that affects everything below it instead.'),
+      style: str('Named style of the effect (see list_effects), e.g. "Red filter" for bw; params go on top of it'),
       params: obj({}, [], 'Effect params by key (see list_effects); others keep their defaults', true),
       start: num('Adjustment layer: start time (default: the playhead)', { min: 0 }),
       duration: num('Adjustment layer: length in seconds (default 3)', { min: 0.1 }),
@@ -318,7 +319,9 @@ defineTools([
     run: (a) => {
       const def = effectById(a.effect_id);
       if (!def) fail(`No effect "${a.effect_id}" (list_effects)`);
-      const params = { ...defaultParams(def!), ...(a.params ?? {}) };
+      const style = a.style ? def!.styles?.find((s) => s.name.toLowerCase() === String(a.style).toLowerCase()) : undefined;
+      if (a.style && !style) fail(def!.styles ? `${def!.name} has no style "${a.style}". Styles: ${def!.styles.map((s) => s.name).join(', ')}` : `${def!.name} has no styles`);
+      const params = { ...(style ? styleParams(def!, style.p) : defaultParams(def!)), ...(a.params ?? {}) };
       if (a.clip_ids) {
         const clips = findClips(a.clip_ids).filter((c) => c.kind !== 'audio');
         if (!clips.length) fail('Effects need visual clips (not audio)');

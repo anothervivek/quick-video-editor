@@ -1,7 +1,8 @@
 import { ReactNode, useEffect, useState } from 'react';
 import { AudioLines, Gauge, Move, Orbit, Scissors, Shapes, SlidersHorizontal, Sparkles, Type } from 'lucide-react';
 import { useEditor } from '../../lib/editor';
-import { Clip, DEFAULT_ADJUST, clipDur, clipEnd } from '../../lib/project';
+import { Clip, DEFAULT_ADJUST, clipDur, clipEnd, isFilter } from '../../lib/project';
+import { effectName } from '../../lib/timeline-actions';
 import { fmtTime } from '../Controls';
 import { effectById } from '../../lib/effects';
 import { TextInspector } from './TextInspector';
@@ -80,13 +81,13 @@ export function ClipInspector({ clip }: { clip: Clip }) {
     return () => window.removeEventListener('qve:inspector-sub', on);
   }, []);
   const dur = clipDur(clip);
-  const title = clip.kind === 'text' ? clip.text?.content.split('\n')[0] || 'Text' : clip.kind === 'sticker' ? (clip.sticker?.startsWith('qs:') ? 'Shape' : 'Sticker') : clip.kind === 'effect' ? effectById(clip.effect?.id ?? '')?.name ?? 'Effect' : clip.kind === 'compound' ? compoundName(project, clip) : clip.media;
+  const title = clip.kind === 'text' ? clip.text?.content.split('\n')[0] || 'Text' : clip.kind === 'sticker' ? (clip.sticker?.startsWith('qs:') ? 'Shape' : 'Sticker') : clip.kind === 'effect' ? effectName(clip) : clip.kind === 'compound' ? compoundName(project, clip) : clip.media;
 
   return (
     <>
       <div className="layer-title">
         <b>{title}</b>
-        <span className="dim small num">{KIND_LABEL[clip.kind]} · {fmtTime(clip.start)} → {fmtTime(clipEnd(clip))} · {dur.toFixed(2)} s</span>
+        <span className="dim small num">{isFilter(clip) ? 'Filter' : KIND_LABEL[clip.kind]} · {fmtTime(clip.start)} → {fmtTime(clipEnd(clip))} · {dur.toFixed(2)} s</span>
       </div>
       {tabs.length > 1 && (
         <nav className={'subtabs n' + Math.min(tabs.length, 5)}>

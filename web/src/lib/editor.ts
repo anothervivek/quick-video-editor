@@ -1,11 +1,13 @@
 // App state + history. Components read slices with useEditor(selector).
 // Timeline edits live in ./actions, playback + compositing in ./engine.
 
+import { useMemo } from 'react';
 import { createStore, useStore } from './store';
 import { api, LutEntry, MediaItem, Preset, StabStatus } from './api';
 import { DEFAULT_PARAMS, GradeParams, normalizeParams } from './grade';
 import { Lut3D, decodeImage, lutFromImage, parseCube, sampleLut } from './lut';
-import { EMPTY_PROJECT, Project, newClip, newTrack, normalizeProject, sortOffline } from './project';
+import { EMPTY_PROJECT, Project, newClip, newTrack, normalizeProject, sortOffline, usedMedia } from './project';
+import { sampleFor, sampleThumb } from './samples';
 
 export type LeftTab = 'media' | 'audio' | 'text' | 'stickers' | 'effects' | 'transitions' | 'captions' | 'transcript' | 'multicam' | 'script' | 'review' | 'filters';
 /** 'clip' shows the selected clip, or the project settings when nothing is selected. */
@@ -22,6 +24,7 @@ export interface LutInfo { layout?: string; error?: string; thumb?: string }
 export interface Snapshot { params: GradeParams; project: Project; label?: string; at?: number }
 
 export interface EditorState {
+  /** Every file in the media folder, whichever project it came in with; useProjectMedia() is this project's. */
   media: MediaItem[];
   project: Project;
   selection: string[]; // clip ids
@@ -36,8 +39,6 @@ export interface EditorState {
 
   luts: LutEntry[];
   lutInfo: Record<string, LutInfo>;
-  /** Bumped when the thumbnail frame changes (filter and look cards redraw). */
-  thumbRev: number;
   lutsVersion: number;
   presets: Preset[];
 
@@ -76,7 +77,7 @@ function savedWidth(side: string, fallback: number) {
 
 export const editor = createStore<EditorState>({
   media: [],
-  project: EMPTY_PROJECT,
+  project: { ...EMPTY_PROJECT, media: [] },
   selection: [],
   time: 0,
   playing: false,
@@ -87,7 +88,6 @@ export const editor = createStore<EditorState>({
   future: [],
   luts: [],
   lutInfo: {},
-  thumbRev: 0,
   lutsVersion: 0,
   presets: [],
   leftTab: 'media',
@@ -222,10 +222,46 @@ export function redo() {
 
 // ---------------------------------------------------------------- media library
 
+let known: Set<string> | null = null;
+
+/** Read the media folder. Files that are new since the last look (imports, recordings, voiceovers) join the open project. */
 export async function refreshMedia() {
   const { items } = await api.media();
+  const fresh = known ? items.filter((m) => !known!.has(m.name)).map((m) => m.name) : [];
+  known = new Set(items.map((m) => m.name));
   editor.set({ media: items });
+  addToProject(fresh);
   return items;
+}
+
+/** Add files to the open project's media (not an undo step). */
+export function addToProject(names: string[]) {
+  const p = editor.get().project;
+  const list = p.media ?? [];
+  const add = names.filter((n) => !list.includes(n));
+  if (!add.length) return;
+  list.push(...add); // in place: see Project.media
+  editor.set({ project: { ...p, media: list } });
+}
+
+/** Take a file off the open project's media list. */
+export function dropFromProject(name: string) {
+  const p = editor.get().project;
+  const i = p.media?.indexOf(name) ?? -1;
+  if (i >= 0) p.media!.splice(i, 1);
+  editor.set({ project: { ...p } });
+}
+
+/** Names of the files that belong to the open project: imported into it or used by it. */
+export function projectMediaNames(p: Project = editor.get().project): Set<string> {
+  return new Set([...(p.media ?? []), ...usedMedia(p), ...usedMedia(rootProject(p))]);
+}
+
+/** The open project's media files. */
+export function useProjectMedia(): MediaItem[] {
+  const media = useEditor((s) => s.media);
+  const project = useEditor((s) => s.project);
+  return useMemo(() => { const mine = projectMediaNames(project); return media.filter((m) => mine.has(m.name)); }, [media, project]);
 }
 
 /** Is this image file a LUT (strip, grid, Hald) rather than a picture? */
@@ -240,10 +276,53 @@ export async function looksLikeLut(file: File): Promise<boolean> {
 
 // ---------------------------------------------------------------- LUT library
 
-const lutCache = new Map<string, { mtime: number; lut: Lut3D }>();
+// The library can hold thousands of LUTs, so only the list is read up front. A
+// LUT's file is read when something uses it: the edit, an export, or its card
+// coming on screen. The ones used last stay in memory.
+const LUTS_KEPT = 32;
+const lutCache = new Map<string, Lut3D>();
+const lutLoads = new Map<string, Promise<Lut3D | null>>();
+/** Never dropped from memory: the LUTs an export or a snapshot needs. */
+const lutPins = new Set<string>();
 
+/** A LUT that is in memory; otherwise null, and it loads in the background (lutsVersion goes up when it is there). */
 export function getLut(id: string | null): Lut3D | null {
-  return (id && lutCache.get(id)?.lut) || null;
+  if (!id) return null;
+  const hit = lutCache.get(id);
+  if (hit) { lutCache.delete(id); lutCache.set(id, hit); return hit; } // most recently used
+  if (!lutLoads.has(id)) loadLut(id).then((lut) => { if (lut) editor.set((s) => ({ lutsVersion: s.lutsVersion + 1 })); });
+  return null;
+}
+
+/** Read a LUT into memory. Null when it isn't in the library or can't be read. */
+export function loadLut(id: string): Promise<Lut3D | null> {
+  const hit = lutCache.get(id);
+  if (hit) return Promise.resolve(hit);
+  const running = lutLoads.get(id);
+  if (running) return running;
+  const s = editor.get();
+  const entry = s.luts.find((l) => l.id === id);
+  if (!entry || s.lutInfo[id]?.error) return Promise.resolve(null);
+  const load: Promise<Lut3D | null> = readLut(entry).then(({ lut, layout }) => {
+    if (lutLoads.get(id) !== load) return lut; // the file changed meanwhile
+    lutCache.set(id, lut);
+    for (const k of lutCache.keys()) { if (lutCache.size <= LUTS_KEPT + lutPins.size) break; if (k !== id && !lutPins.has(k)) lutCache.delete(k); }
+    if (editor.get().lutInfo[id]?.layout !== layout) editor.set((st) => ({ lutInfo: { ...st.lutInfo, [id]: { ...st.lutInfo[id], layout } } }));
+    return lut;
+  }, (err) => {
+    editor.set((st) => ({ lutInfo: { ...st.lutInfo, [id]: { error: (err as Error).message } } }));
+    return null;
+  }).finally(() => { if (lutLoads.get(id) === load) lutLoads.delete(id); });
+  lutLoads.set(id, load);
+  return load;
+}
+
+/** Load every LUT an edit uses, before something renders it in one go (export, snapshot, color matching). */
+export async function ensureLuts(p: Project = editor.get().project, params: GradeParams = editor.get().params) {
+  const clips = [...p.clips, ...Object.values(p.compounds ?? {}).flatMap((q) => q.clips)];
+  const ids = new Set([params.lut.id, ...clips.map((c) => c.adjust?.lut?.id)].filter((x): x is string => !!x));
+  for (const id of ids) lutPins.add(id);
+  await Promise.all([...ids].map(loadLut));
 }
 
 async function readLut(entry: LutEntry): Promise<{ lut: Lut3D; layout: string }> {
@@ -258,95 +337,71 @@ async function readLut(entry: LutEntry): Promise<{ lut: Lut3D; layout: string }>
 
 export async function refreshLuts() {
   const list = await api.luts();
-  const info: Record<string, LutInfo> = {};
-  await Promise.all(list.map(async (entry) => {
-    const cached = lutCache.get(entry.id);
-    const prev = editor.get().lutInfo[entry.id];
-    if (cached && cached.mtime === entry.mtime && prev) { info[entry.id] = prev; return; }
-    try {
-      const { lut, layout } = await readLut(entry);
-      lutCache.set(entry.id, { mtime: entry.mtime, lut });
-      info[entry.id] = { layout };
-    } catch (err) {
-      lutCache.delete(entry.id);
-      info[entry.id] = { error: (err as Error).message };
-    }
-  }));
-  for (const id of [...lutCache.keys()]) if (!list.some((e) => e.id === id)) lutCache.delete(id);
-  editor.set((s) => ({ luts: list, lutInfo: info, lutsVersion: s.lutsVersion + 1 }));
-  renderLutThumbs();
+  const s = editor.get();
+  const before = new Map(s.luts.map((l) => [l.id, l.mtime]));
+  const info: Record<string, LutInfo> = { '': s.lutInfo[''] ?? {} };
+  const same = new Set<string>();
+  for (const l of list) if (before.get(l.id) === l.mtime) { same.add(l.id); if (s.lutInfo[l.id]) info[l.id] = s.lutInfo[l.id]; }
+  for (const id of [...lutCache.keys()]) if (!same.has(id)) lutCache.delete(id);
+  for (const id of [...lutLoads.keys()]) if (!same.has(id)) lutLoads.delete(id);
+  editor.set({ luts: list, lutInfo: info, lutsVersion: s.lutsVersion + 1 });
+  if (!info[''].thumb) drawPlainThumb().catch(() => {});
 }
 
 // ---------------------------------------------------------------- LUT thumbnails
 
-let thumbSource: ImageData | null = null;
-
-/** Synthetic swatch used before any clip is loaded. */
-function sampleImage(w: number, h: number): ImageData {
-  const img = new ImageData(w, h);
-  for (let y = 0; y < h; y++)
-    for (let x = 0; x < w; x++) {
-      const u = x / (w - 1), v = y / (h - 1);
-      const p = (y * w + x) * 4;
-      const hue = u * 6;
-      const rgb = [Math.abs(hue - 3) - 1, 2 - Math.abs(hue - 2), 2 - Math.abs(hue - 4)].map((c) => Math.min(1, Math.max(0, c)));
-      const sat = v < 0.65 ? 1 - v / 0.65 : 0;
-      const val = v < 0.65 ? 0.9 : u;
-      for (let c = 0; c < 3; c++) img.data[p + c] = Math.round((val * (1 - sat) + rgb[c] * sat * val) * 255);
-      img.data[p + 3] = 255;
-    }
-  return img;
-}
-
-/** Grab a video frame (small) as the thumbnail source. */
-export function captureThumbSource(v: HTMLVideoElement | null) {
-  if (!v || !v.videoWidth) return;
-  const w = 168;
-  const h = Math.max(1, Math.round((w * v.videoHeight) / v.videoWidth));
-  const c = new OffscreenCanvas(w, h);
-  const ctx = c.getContext('2d', { willReadFrequently: true })!;
-  ctx.drawImage(v, 0, 0, w, h);
-  thumbSource = ctx.getImageData(0, 0, w, h);
-  editor.set((s) => ({ thumbRev: s.thumbRev + 1 }));
-  renderLutThumbs();
-}
-
-/** The small frame filter and look thumbnails are drawn from (a color swatch before any clip loads). */
-export function getThumbSource(): ImageData {
-  return thumbSource ?? sampleImage(168, 96);
-}
-
 const thumbCanvas = document.createElement('canvas');
-let thumbRun = 0;
 
-export async function renderLutThumbs() {
-  const run = ++thumbRun;
-  const src = thumbSource ?? sampleImage(168, 96);
-  thumbCanvas.width = src.width;
-  thumbCanvas.height = src.height;
-  const ctx = thumbCanvas.getContext('2d')!;
-  const out = new ImageData(src.width, src.height);
-  const px = new Float32Array(3);
-  const thumbs: Record<string, string> = {};
-
-  ctx.putImageData(src, 0, 0);
-  thumbs[''] = thumbCanvas.toDataURL('image/jpeg', 0.85);
-
-  for (const [id, { lut }] of lutCache) {
+function drawThumb(src: ImageData, lut: Lut3D | null): string {
+  let out = src;
+  if (lut) {
+    out = new ImageData(src.width, src.height);
+    const px = new Float32Array(3);
     for (let i = 0; i < src.data.length; i += 4) {
       sampleLut(lut, src.data[i] / 255, src.data[i + 1] / 255, src.data[i + 2] / 255, px);
       out.data[i] = px[0] * 255; out.data[i + 1] = px[1] * 255; out.data[i + 2] = px[2] * 255; out.data[i + 3] = 255;
     }
-    ctx.putImageData(out, 0, 0);
-    thumbs[id] = thumbCanvas.toDataURL('image/jpeg', 0.85);
-    if (run !== thumbRun) return;
-    await new Promise((r) => setTimeout(r)); // keep the UI responsive
   }
-  editor.set((s) => {
-    const lutInfo: Record<string, LutInfo> = { ...s.lutInfo, '': { thumb: thumbs[''] } };
-    for (const id of Object.keys(thumbs)) if (id) lutInfo[id] = { ...lutInfo[id], thumb: thumbs[id] };
-    return { lutInfo };
-  });
+  thumbCanvas.width = src.width;
+  thumbCanvas.height = src.height;
+  thumbCanvas.getContext('2d')!.putImageData(out, 0, 0);
+  return thumbCanvas.toDataURL('image/jpeg', 0.85);
+}
+
+/** The "None" card: a photo without a LUT. */
+async function drawPlainThumb() {
+  const thumb = drawThumb(await sampleThumb('lake'), null);
+  editor.set((s) => ({ lutInfo: { ...s.lutInfo, '': { thumb } } }));
+}
+
+const thumbQueue = new Set<string>();
+let thumbsRunning = false;
+
+/** Ask for the thumbnail of a LUT (its card is on screen). They are drawn a few at a time, newest request first. */
+export function wantLutThumb(id: string) {
+  thumbQueue.delete(id);
+  thumbQueue.add(id);
+  if (!thumbsRunning) drawThumbs();
+}
+
+async function drawThumbs() {
+  thumbsRunning = true;
+  try {
+    while (thumbQueue.size) {
+      const ids = [...thumbQueue].slice(-6);
+      for (const id of ids) thumbQueue.delete(id);
+      const luts = await Promise.all(ids.map(loadLut));
+      const photos = await Promise.all(ids.map((id) => sampleThumb(sampleFor(id, id.split('/')[0]))));
+      const done: Record<string, string> = {};
+      luts.forEach((lut, i) => { if (lut) done[ids[i]] = drawThumb(photos[i], lut); });
+      editor.set((s) => {
+        const lutInfo = { ...s.lutInfo };
+        for (const id of Object.keys(done)) lutInfo[id] = { ...lutInfo[id], thumb: done[id] };
+        return { lutInfo };
+      });
+      await new Promise((r) => setTimeout(r)); // keep the UI responsive
+    }
+  } finally { thumbsRunning = false; }
 }
 
 // ---------------------------------------------------------------- presets
@@ -409,7 +464,7 @@ export async function restoreSession(media: MediaItem[]) {
     if (!old) return;
     const prev = JSON.parse(old);
     const item = media.find((m) => m.name === prev.clip);
-    let project = EMPTY_PROJECT;
+    let project: Project = { ...EMPTY_PROJECT, media: [] };
     if (item && !item.error) {
       const track = newTrack('media', project);
       const start = Number(prev.trim?.start) || 0;

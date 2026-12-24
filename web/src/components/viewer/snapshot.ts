@@ -3,7 +3,7 @@
 // so it matches the export pixel for pixel.
 
 import { api } from '../../lib/api';
-import { editor, getLut, toast } from '../../lib/editor';
+import { editor, ensureLuts, getLut, toast } from '../../lib/editor';
 import * as engine from '../../lib/engine';
 import { bakeGrade, finishUniforms } from '../../lib/grade';
 import { Renderer } from '../../lib/renderer';
@@ -50,6 +50,7 @@ export async function renderFrame(opts: { t?: number; maxSide?: number; type?: '
   const s = editor.get();
   const p = s.project;
   const t = opts.t ?? s.time;
+  await ensureLuts(p, s.params);
   const k = opts.maxSide ? Math.min(1, opts.maxSide / Math.max(p.canvas.w, p.canvas.h)) : 1;
   const W = Math.max(2, Math.round(p.canvas.w * k)), H = Math.max(2, Math.round(p.canvas.h * k));
   const fps = p.canvas.fps || 30;

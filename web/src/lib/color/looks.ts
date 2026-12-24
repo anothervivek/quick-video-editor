@@ -64,6 +64,18 @@ export const LOOKS: LookDef[] = [
   L('cross', 'Cross process', 'Film', { saturation: 15, contrast: 10, curves: { r: [[0, 0], [0.25, 0.18], [0.75, 0.85], [1, 1]], g: [[0, 0], [0.25, 0.22], [0.75, 0.8], [1, 1]], b: tone(0.15, 0.5, 0.85) } }),
   L('green-film', 'Green film', 'Film', { tint: -12, saturation: 5, fade: 10, wheels: { shadows: w(150, 0.2) } }),
   L('matte', 'Matte', 'Film', { contrast: -10, saturation: -10, fade: 20, curves: { rgb: matte(0.08, 0.95) } }),
+  L('portrait-160', 'Portrait 160', 'Film', { temperature: 6, contrast: -8, saturation: -8, fade: 8, wheels: { shadows: w(170, 0.08), highlights: w(40, 0.1) }, hsl: { orange: { s: -4, l: 8 }, green: { h: 10, s: -15 } } }),
+  L('portrait-800', 'Portrait 800', 'Film', { temperature: 12, contrast: 8, fade: 12, wheels: { shadows: w(20, 0.1), midtones: w(30, 0.06) }, hsl: { red: { s: 8 }, blue: { s: -15 } } }),
+  L('golden-200', 'Golden 200', 'Film', { temperature: 20, saturation: 10, contrast: 8, wheels: { shadows: w(30, 0.1), highlights: w(48, 0.2) }, hsl: { yellow: { h: -5, s: 15 }, green: { h: -10, s: -5 } } }),
+  L('cool-400', 'Cool 400', 'Film', { temperature: -6, tint: -8, contrast: 10, saturation: 8, wheels: { shadows: w(140, 0.15), highlights: w(330, 0.06) }, hsl: { green: { h: 8, s: 12 } } }),
+  L('holiday-100', 'Holiday 100', 'Film', { temperature: 10, saturation: 18, contrast: 12, highlights: -8, hsl: { blue: { h: -8, s: 10 }, red: { s: 8 } } }),
+  L('chrome-64', 'Chrome 64', 'Film', { contrast: 24, saturation: 10, blacks: -8, hsl: { red: { s: 20, l: -6 }, yellow: { s: 8 }, blue: { h: 5, s: 12, l: -12 } }, curves: { r: [[0, 0], [0.25, 0.22], [0.75, 0.8], [1, 1]] } }),
+  L('slide-50', 'Vivid slide 50', 'Film', { contrast: 26, saturation: 35, blacks: -12, hsl: { green: { h: 6, s: 20, l: -8 }, blue: { s: 20, l: -10 }, magenta: { s: 10 } } }),
+  L('soft-chrome', 'Soft chrome', 'Film', { saturation: -22, contrast: 12, highlights: -8, hsl: { blue: { h: -8, s: -20, l: -8 }, red: { s: -10 }, green: { s: -18 } } }),
+  L('cinema-250', 'Cinema 250', 'Film', { contrast: -6, saturation: -6, fade: 10, wheels: { shadows: w(190, 0.12), highlights: w(38, 0.1) } }),
+  L('cinema-800', 'Night cinema 800', 'Film', { temperature: -18, contrast: 12, fade: 10, wheels: { shadows: w(205, 0.3), highlights: w(15, 0.18) }, hsl: { red: { s: 18 }, aqua: { s: 12 } } }),
+  L('print-film', 'Print film', 'Film', { saturation: 6, wheels: { shadows: w(185, 0.14), highlights: w(45, 0.12) }, curves: { rgb: [[0, 0.02], [0.2, 0.14], [0.5, 0.5], [0.8, 0.87], [1, 0.97]] } }),
+  L('toy-camera', 'Toy camera', 'Film', { saturation: 25, contrast: 25, vignette: 50, curves: { r: [[0, 0], [0.25, 0.2], [0.75, 0.83], [1, 1]], b: tone(0.1, 0.5, 0.88) } }),
 
   // ---- Vintage
   L('seventies', '70s', 'Vintage', { temperature: 25, tint: 8, fade: 25, saturation: -20, vignette: 20, curves: { b: tone(0.1, 0.48, 0.85) } }),
@@ -73,6 +85,9 @@ export const LOOKS: LookDef[] = [
   L('sunny-print', 'Sunny print', 'Vintage', { temperature: 15, saturation: 15, contrast: 10, highlights: -10, fade: 8, hsl: { yellow: { s: 20 } } }),
   L('postcard', 'Postcard', 'Vintage', { saturation: -35, temperature: 15, fade: 20, vignette: 30, curves: { g: tone(0.03, 0.5, 0.95) } }),
   L('dusty', 'Dusty', 'Vintage', { saturation: -25, temperature: 18, contrast: -8, fade: 22, curves: { r: tone(0.06, 0.52, 0.97), b: tone(0.04, 0.46, 0.88) } }),
+  L('eighties', '80s album', 'Vintage', { temperature: 6, tint: 14, fade: 18, saturation: -8, contrast: 5, curves: { g: tone(0.02, 0.47, 0.96) } }),
+  L('sun-bleached', 'Sun bleached', 'Vintage', { exposure: 12, contrast: -15, saturation: -30, temperature: 14, fade: 28 }),
+  L('amber', 'Amber glow', 'Vintage', { temperature: 35, contrast: 8, fade: 14, vignette: 20, wheels: { midtones: w(38, 0.12), highlights: w(45, 0.25) } }),
 
   // ---- Moody
   L('dark-moody', 'Dark & moody', 'Moody', { exposure: -15, contrast: 20, saturation: -25, shadows: -10, highlights: -20, vignette: 25, wheels: { shadows: w(200, 0.25) } }),
@@ -109,6 +124,10 @@ export const LOOKS: LookDef[] = [
   L('silver', 'Silver', 'B&W', { saturation: -100, contrast: 15, curves: { r: tone(0, 0.48, 0.98), b: tone(0.03, 0.53, 1) } }),
   L('sepia-tone', 'Sepia', 'B&W', { saturation: -100, curves: { r: tone(0.06, 0.57, 1), g: tone(0.03, 0.5, 0.96), b: tone(0, 0.4, 0.86) } }),
   L('selenium', 'Selenium', 'B&W', { saturation: -100, contrast: 10, curves: { r: tone(0.04, 0.5, 0.98), g: tone(0, 0.47, 0.97), b: tone(0.05, 0.52, 1) } }),
+  L('mono-matte', 'Matte mono', 'B&W', { saturation: -100, contrast: 8, curves: { rgb: matte(0.12, 0.92) } }),
+  L('cyanotype', 'Cyanotype', 'B&W', { saturation: -100, contrast: 10, curves: { r: tone(0.02, 0.3, 0.92), g: tone(0.09, 0.47, 0.97), b: tone(0.24, 0.63, 0.98) } }),
+  L('platinum', 'Platinum', 'B&W', { saturation: -100, contrast: -8, curves: { r: tone(0.06, 0.53, 0.98), g: tone(0.05, 0.51, 0.96), b: tone(0.05, 0.47, 0.91) } }),
+  L('copper', 'Copper', 'B&W', { saturation: -100, contrast: 12, curves: { r: tone(0.05, 0.6, 1), g: tone(0.01, 0.46, 0.94), b: tone(0, 0.38, 0.86) } }),
 ];
 
 export const lookById = (id: string) => LOOKS.find((l) => l.id === id);

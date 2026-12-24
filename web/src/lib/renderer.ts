@@ -6,6 +6,7 @@
 //                 -> layer texture (premultiplied) -> clip effects -> blend onto the composite
 //     transition: both layers -> transition shader -> blend onto the composite
 //     effect:     effect shader over the composite (effect / adjustment clips)
+//     filter:     LUT over the composite (filter layers)
 //   -> vignette + grain -> screen (or a read-back buffer for export)
 
 import { Lut3D } from './lut';
@@ -185,6 +186,11 @@ const COPY_GLSL = `vec4 effect(vec2 uv) { return src(uv); }`;
 // Blur pyramid: 4x4 box downsample, separable gaussian (sigma uP[0] texels along
 // (uP[1], uP[2])), smooth B-spline bicubic upsample. Each reads uTex at its own size.
 const SYS_GLSL: Record<string, string> = {
+  // A LUT over the picture, right of the before/after split (uP[0], px).
+  filter: `uniform highp sampler3D uCube;
+    vec4 effect(vec2 uv) { vec4 c = src(uv); if (uv.x * uRes.x < uP[0]) return c;
+      vec3 rgb = unpre(c); float n = float(textureSize(uCube, 0).x);
+      return pre(mix(rgb, texture(uCube, clamp(rgb, 0.0, 1.0) * ((n - 1.0) / n) + 0.5 / n).rgb, uIntensity), c.a); }`,
   copy: COPY_GLSL,
   // A sub-rectangle (uP: x, y, w, h as fractions, top-down) of the input.
   sub: `vec4 effect(vec2 uv) { return src(vec2(uP[0], uP[1]) + uv * vec2(uP[2], uP[3])); }`,
@@ -360,7 +366,8 @@ export interface LayerDesc {
 export type FrameItem =
   | { type: 'layer'; layer: LayerDesc }
   | { type: 'transition'; id: string; progress: number; params: number[]; from: LayerDesc | null; to: LayerDesc | null; blend?: BlendMode; opacity?: number }
-  | { type: 'effect'; pass: EffectPass };
+  | { type: 'effect'; pass: EffectPass }
+  | { type: 'filter'; lut: string; intensity: number }; // lut: key set with setClipLut
 
 export interface FrameBackground {
   mode: 'color' | 'blur' | 'image';
@@ -1166,6 +1173,16 @@ export class Renderer {
         const out = this.transition(item, a, b, splitPx);
         // Opacity of the pair follows the incoming clip's opacity near the end and the outgoing's at the start.
         this.blendOnto(comp, out, next, item.blend ?? 'normal', item.opacity ?? 1);
+        [comp, next] = [next, comp];
+      } else if (item.type === 'filter') {
+        const lut = this.clipLuts.get(item.lut), P = this.pass('sys', 'filter');
+        if (!lut || !P) continue;
+        const gl = this.gl;
+        gl.useProgram(P.p);
+        gl.activeTexture(gl.TEXTURE3);
+        gl.bindTexture(gl.TEXTURE_3D, lut.tex);
+        gl.uniform1i(P.u.uCube, 3);
+        this.runPass('sys', 'filter', comp, null, next, { params: [splitPx], intensity: item.intensity });
         [comp, next] = [next, comp];
       } else {
         if (this.runEffect(item.pass, comp, next, comp.h)) [comp, next] = [next, comp];

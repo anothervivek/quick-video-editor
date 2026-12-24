@@ -75,7 +75,7 @@ defineTools([
   {
     name: 'new_project', title: 'New project', label: () => 'New project', destructive: true,
     input: obj({ aspect: str('Canvas shape (default: the user\'s default)', ['16:9', '9:16', '1:1', '4:5', '4:3', '21:9']) }),
-    description: 'Start an empty edit (the old one can be brought back with undo; media stays in the library).',
+    description: 'Start an empty edit (the old one can be brought back with undo; its Media panel starts empty; files stay on disk).',
     run: (a) => { newProject(a.aspect); const c = P().canvas; return text(`New empty project, canvas ${c.w}×${c.h}`); },
   },
   {

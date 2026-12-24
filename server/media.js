@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { DIRS } from './paths.js';
+import { DATA, DIRS } from './paths.js';
 import { FFMPEG, FFPROBE, track } from './bin.js';
 
 export const VIDEO_EXT = new Set(['.mp4', '.mov', '.m4v', '.mkv', '.webm', '.avi', '.mts', '.mxf']);
@@ -123,6 +123,14 @@ export async function listMedia() {
     }
   }));
   return items.sort((a, b) => (b.mtime || 0) - (a.mtime || 0));
+}
+
+/** Names of the saved projects that use a media file. */
+export function projectsUsing(name) {
+  const dir = path.join(DATA, 'projects');
+  if (!fs.existsSync(dir)) return [];
+  const needle = JSON.stringify(path.basename(name));
+  return fs.readdirSync(dir).filter((f) => f.endsWith('.qve.json') && fs.readFileSync(path.join(dir, f), 'utf8').includes(needle)).map((f) => f.slice(0, -'.qve.json'.length));
 }
 
 /** Move a clip to the macOS Trash (recoverable) and drop its cached previews. */

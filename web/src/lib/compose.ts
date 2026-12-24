@@ -6,7 +6,7 @@ import type { MediaItem } from './api';
 import { DEFAULT_PARAMS, GradeParams, bakeGrade } from './grade';
 import { Lut3D } from './lut';
 import {
-  Box, Clip, ClipAdjust, DEFAULT_ADJUST, Project, clipDur, clipEnd, fadeAt, layerBox, prevAdjacent, visibleAt,
+  Box, Clip, ClipAdjust, DEFAULT_ADJUST, Project, clipDur, clipEnd, fadeAt, isFilter, layerBox, prevAdjacent, visibleAt,
 } from './project';
 import { animOffset, applyKeyframes, sourceTimeAt } from './anim';
 import { activeWordAt, clipBox, rawSourceSize, renderTextCanvas } from './layout';
@@ -58,11 +58,14 @@ function clipLutKey(c: Clip, r: Renderer, getLut: ComposeState['getLut']): strin
   const a = Object.fromEntries(Object.entries({ ...DEFAULT_ADJUST, ...c.adjust }).map(([k, v]) => [k, typeof v === 'number' ? Math.round(v) : v])) as unknown as ClipAdjust;
   if (isDefaultAdjust({ ...a, sharpen: 0, vignette: 0 } as ClipAdjust) && !a.lut.id) return null;
   const { sharpen: _s, vignette: _v, ...rest } = a;
-  const key = 'adj:' + JSON.stringify(rest);
+  let key = 'adj:' + JSON.stringify(rest);
   if (!r.hasClipLut(key)) {
     let lut = lutCache.get(key);
     if (!lut) {
-      lut = bakeGrade(adjustParams(a), getLut(a.lut.id), 33);
+      const creative = getLut(a.lut.id);
+      // The filter is still loading: show the clip without it for now, under another key.
+      if (a.lut.id && !creative) { key += ':loading'; if (r.hasClipLut(key)) return key; }
+      lut = bakeGrade(adjustParams(a), creative, 33);
       lutCache.set(key, lut);
       if (lutCache.size > 64) lutCache.delete(lutCache.keys().next().value!);
     }
@@ -241,6 +244,13 @@ export function composeFrame(t: number, st0: ComposeState, r: Renderer, src: Sou
 
   for (const c of visible) {
     if (paired.has(c.id) && !pairs.has(c.id)) continue; // drawn with its successor
+    if (isFilter(c)) {
+      const intensity = fadeAt(c, t) * (c.opacity / 100);
+      const lut = clipLutKey(c, r, st.getLut);
+      if (lut) items.push({ type: 'filter', lut, intensity });
+      if (c.adjust.vignette) items.push({ type: 'effect', pass: { id: 'vignette', params: [c.adjust.vignette], time: 0, progress: 0, intensity } });
+      continue;
+    }
     if (c.kind === 'effect') {
       const e = c.effect;
       const def = e && effectById(e.id);

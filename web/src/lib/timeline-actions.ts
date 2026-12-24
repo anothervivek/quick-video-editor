@@ -8,7 +8,7 @@ import { seek, select } from './actions';
 import { applyKeyframes, localTimeOf, shiftKeyframes, sourceTimeAt, splitClip } from './anim';
 import {
   Clip, Keyframe, Marker, Project, Track, TrackType,
-  clipDur, clipEnd, collides, hasSource, insertTrack, newClip, newTrack, prevAdjacent, srcSpan, uid,
+  clipDur, clipEnd, collides, filterName, hasSource, insertTrack, isFilter, newClip, newTrack, prevAdjacent, srcSpan, uid,
 } from './project';
 import { stickerById } from './stickers';
 import { defaultParams, effectById } from './effects';
@@ -535,5 +535,5 @@ export function addEffectClip(id: string, at?: DropAt): string | null {
 }
 
 /** Name shown on an effect clip. */
-export const effectName = (c: Clip) => (c.effect && effectById(c.effect.id)?.name) || 'Effect';
+export const effectName = (c: Clip) => (isFilter(c) ? filterName(c) : effectById(c.effect?.id ?? '')?.name) || 'Effect';
 

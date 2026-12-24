@@ -1,7 +1,7 @@
 import { ReactNode, useMemo, useRef, useState } from 'react';
-import { editor, useEditor, setParams, savePreset, applyPreset, deletePreset, captureThumbSource, LeftTab } from '../lib/editor';
+import { addToProject, editor, projectMediaNames, useEditor, useProjectMedia, savePreset, applyPreset, deletePreset, LeftTab } from '../lib/editor';
+import { clearFilter, tapFilter, useActiveFilter } from '../lib/filters';
 import { importFiles, removeMedia, addMedia } from '../lib/actions';
-import { activeVideo } from '../lib/engine';
 import { api, MediaItem, MediaKind } from '../lib/api';
 import { dnd } from './Timeline';
 import { fmtTime } from './Controls';
@@ -19,6 +19,7 @@ import { MulticamPanel } from './multicam/MulticamPanel';
 import { ScriptPanel } from './review/ScriptPanel';
 import { ReviewPanel } from './review/ReviewPanel';
 import { LooksSection } from './library/LooksSection';
+import { LutPicker } from './library/LutPicker';
 import './LeftPanel.css';
 
 const RAIL: { value: LeftTab; label: string; icon: ReactNode }[] = [
@@ -72,7 +73,11 @@ export function LeftPanel() {
 }
 
 function MediaPanel() {
-  const media = useEditor((s) => s.media);
+  const mine = useProjectMedia();
+  const all = useEditor((s) => s.media);
+  const [others, setOthers] = useState(false); // showing the files of other projects
+  const rest = all.length - mine.length;
+  const media = useMemo(() => { if (!others) return mine; const names = projectMediaNames(); return all.filter((m) => !names.has(m.name)); }, [others, mine, all]);
   const used = useEditor((s) => s.project.clips);
   const uploads = useEditor((s) => s.uploads);
   const input = useRef<HTMLInputElement>(null);
@@ -82,6 +87,7 @@ function MediaPanel() {
   const [view, setView] = useState<'grid' | 'list'>(() => (localStorage.getItem('qve.media.view') === 'list' ? 'list' : 'grid'));
   const usedNames = useMemo(() => new Set(used.map((c) => c.media)), [used]);
   const shown = useMemo(() => sortMedia(media.filter((m) => filter === 'all' || m.kind === filter), sort), [media, filter, sort]);
+  const use = (m: MediaItem) => { if (!others) return addMedia(m); addToProject([m.name]); if (rest <= 1) setOthers(false); };
   const pickSort = (v: MediaSort) => { setSort(v); localStorage.setItem('qve.media.sort', v); };
   const pickView = (v: 'grid' | 'list') => { setView(v); localStorage.setItem('qve.media.view', v); };
 
@@ -93,6 +99,12 @@ function MediaPanel() {
         <input ref={input} type="file" multiple accept="video/*,image/*,audio/*,.mov,.mkv" hidden onChange={(e) => { importFiles([...(e.target.files ?? [])], 'media'); e.target.value = ''; }} />
       </PanelHead>
       <div className="panel-body">
+      {others && (
+        <div className="row space">
+          <span className="hint">Files from other projects. Press + to use one here.</span>
+          <button className="btn sm" onClick={() => setOthers(false)}>Back</button>
+        </div>
+      )}
       {media.length > 0 && (
         <div className="chips">
           {(['all', 'video', 'image', 'audio'] as const).map((k) => (
@@ -123,7 +135,7 @@ function MediaPanel() {
           <div className="bar"><div style={{ width: `${u.progress * 100}%` }} /></div>
         </div>
       ))}
-      {!media.length && !uploads.length && (
+      {!others && !media.length && !uploads.length && (
         <button className="drop-card" onClick={() => input.current?.click()}>
           <Plus width={18} height={18} />
           <b>Import videos, photos or music</b>
@@ -139,7 +151,7 @@ function MediaPanel() {
             onDragStart={(e) => { dnd.item = { type: 'media', media: m }; e.dataTransfer.effectAllowed = 'copy'; e.dataTransfer.setData('text/plain', m.name); }}
             onDragEnd={() => { dnd.item = null; }}
             onClick={() => setPicked(m.name)}
-            onDoubleClick={() => !m.error && addMedia(m)}
+            onDoubleClick={() => !m.error && use(m)}
             title={m.error || (m.kind === 'audio' ? `${fmtTime(m.duration)} · ${m.codec}` : `${m.width}×${m.height}${m.kind === 'video' ? ` · ${m.fps.toFixed(2)} fps · ${m.codec}` : ''}${m.hdr ? ' · HDR' : ''}`)}
           >
             <div className={'media-thumb ' + m.kind}>
@@ -151,18 +163,19 @@ function MediaPanel() {
               <span
                 role="button"
                 className="media-delete"
-                title="Move to Trash"
-                onClick={(e) => { e.stopPropagation(); if (confirm(`Move "${m.name}" to the Trash?${usedNames.has(m.name) ? ' Its clips will be removed from the timeline.' : ''}`)) removeMedia(m); }}
+                title={others ? 'Move to Trash' : 'Remove from this project'}
+                onClick={(e) => { e.stopPropagation(); removeMedia(m, usedNames.has(m.name)); }}
               ><Trash width={13} height={13} /></span>
               {!m.error && (
-                <span role="button" className="media-add" title="Add to the timeline" onClick={(e) => { e.stopPropagation(); addMedia(m); }}><Plus width={15} height={15} /></span>
+                <span role="button" className="media-add" title={others ? 'Use in this project' : 'Add to the timeline'} onClick={(e) => { e.stopPropagation(); use(m); }}><Plus width={15} height={15} /></span>
               )}
             </div>
             <span className="media-name">{m.name}{view === 'list' && <small>{mediaMeta(m)}</small>}</span>
           </button>
         ))}
       </div>
-      {media.length > 0 && <p className="hint inline">Press + or double-click to add a file to the end of the timeline, or drag it onto a track.</p>}
+      {!others && rest > 0 && <button className="link small media-others" onClick={() => setOthers(true)}>Files from other projects ({rest})</button>}
+      {!others && media.length > 0 && <p className="hint inline">Press + or double-click to add a file to the end of the timeline, or drag it onto a track.</p>}
       </div>
     </>
   );
@@ -188,16 +201,9 @@ function mediaMeta(m: MediaItem) {
 
 function FiltersPanel() {
   const luts = useEditor((s) => s.luts);
-  const info = useEditor((s) => s.lutInfo);
-  const lut = useEditor((s) => s.params.lut);
-  const hasClips = useEditor((s) => s.project.clips.some((c) => c.kind === 'video'));
-  const [query, setQuery] = useState('');
-  const [category, setCategory] = useState<string | null>(null);
+  const whole = useEditor((s) => s.params.lut.id); // older edits: one LUT on the whole edit
+  const layer = useActiveFilter();
   const input = useRef<HTMLInputElement>(null);
-
-  const categories = useMemo(() => [...new Set(luts.map((l) => l.category).filter(Boolean))], [luts]);
-  const shown = luts.filter((l) => (category === null || l.category === category) && l.name.toLowerCase().includes(query.toLowerCase()));
-  const pick = (id: string | null) => setParams((p) => ({ ...p, lut: { ...p.lut, id } }));
 
   return (
     <>
@@ -207,41 +213,12 @@ function FiltersPanel() {
         <input ref={input} type="file" multiple accept=".cube,.png,.jpg,.jpeg" hidden onChange={(e) => { importFiles([...(e.target.files ?? [])], 'lut'); e.target.value = ''; }} />
       </PanelHead>
       <div className="panel-body">
+      <p className="hint">Tap a filter to add it over the shot at the playhead, or drag it onto the timeline. Tap another to swap it, ⇧-click to stack.</p>
       <LooksSection />
-      <div className="looks-head"><h4>Your LUTs</h4><span className="dim small">On the whole edit</span></div>
-      {luts.length > 0 && <div className="search">
-        <Search width={14} height={14} />
-        <input placeholder="Search LUTs" value={query} onChange={(e) => setQuery(e.target.value)} />
-      </div>}
-
-
-      {categories.length > 0 && (
-        <div className="chips">
-          <button className={category === null ? 'on' : ''} onClick={() => setCategory(null)}>All</button>
-          {categories.map((c) => <button key={c} className={category === c ? 'on' : ''} onClick={() => setCategory(c)}>{c}</button>)}
-        </div>
-      )}
-
-      {luts.length > 0 && <div className="lut-grid">
-        <button className={'lut-card' + (lut.id === null ? ' on' : '')} onClick={() => pick(null)}>
-          <div className="lut-thumb">{info['']?.thumb && <img src={info[''].thumb} alt="" />}</div>
-          <span>None</span>
-        </button>
-        {shown.map((l) => {
-          const i = info[l.id];
-          return (
-            <button key={l.id} className={'lut-card' + (lut.id === l.id ? ' on' : '') + (i?.error ? ' bad' : '')} onClick={() => !i?.error && pick(l.id)} title={i?.error ?? i?.layout ?? ''}>
-              <div className="lut-thumb">{i?.thumb ? <img src={i.thumb} alt="" /> : <span className="dim small">{i?.error ? 'Unreadable' : '…'}</span>}</div>
-              <span>{l.name}</span>
-            </button>
-          );
-        })}
-      </div>}
+      <div className="looks-head"><h4>Your LUTs</h4></div>
+      {luts.length > 0 && <LutPicker drag value={layer ? layer.adjust.lut.id : whole} onPick={(id, e) => (id ? tapFilter({ lut: id }, e.shiftKey) : clearFilter())} />}
 
       {luts.length === 0 && <LutDropZone onBrowse={() => input.current?.click()} />}
-      {hasClips && luts.length > 0 && (
-        <button className="btn ghost sm full" onClick={() => captureThumbSource(activeVideo())}>Refresh thumbnails from the current frame</button>
-      )}
       <SavedLooks />
       </div>
     </>

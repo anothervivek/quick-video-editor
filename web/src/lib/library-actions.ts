@@ -105,45 +105,18 @@ export function clearTransitions() {
 
 // ---------------------------------------------------------------- effects on clips
 
-/** Add an effect (default params) to a clip's own effect stack. */
-/**
- * Tap an effect for a clip. Browsing replaces: the effect tapped last is
- * swapped for the new one; tapping an effect the clip has takes it off;
- * `stack` (⇧-click) adds it on top instead.
- */
-export function applyEffectToClip(clipId: string, effectId: string, opts: { stack?: boolean } = {}) {
+/** Put another effect in an effect layer. */
+export function swapLayerEffect(clipId: string, effectId: string) {
   const def = effectById(effectId);
-  const clip = editor.get().project.clips.find((c) => c.id === clipId);
-  if (!def || !clip) return;
-  // An effect layer: swap its effect.
-  if (clip.kind === 'effect') {
-    if (clip.effect?.id === effectId) return;
-    labelNext(`Effect layer: ${def.name}`);
-    setProject((p) => ({ ...p, clips: p.clips.map((c) => (c.id === clipId ? { ...c, effect: { id: effectId, params: defaultParams(def) } } : c)) }));
-    return;
-  }
-  const has = clip.effects.findIndex((e) => e.id === effectId);
-  if (has >= 0 && !opts.stack) {
-    labelNext(`Remove ${def.name}`);
-    setProject((p) => ({ ...p, clips: p.clips.map((c) => (c.id === clipId ? { ...c, effects: c.effects.filter((_, i) => i !== has) } : c)) }));
-    toast(`${def.name} removed`);
-    return;
-  }
-  const ref = { id: effectId, params: defaultParams(def) };
-  const swap = !opts.stack && clip.effects.length > 0;
-  const prev = swap ? effectById(clip.effects[clip.effects.length - 1].id)?.name : null;
-  labelNext(swap ? `Effect: ${prev} → ${def.name}` : `Add ${def.name}`);
-  setProject((p) => ({
-    ...p,
-    clips: p.clips.map((c) => (c.id === clipId ? { ...c, effects: swap ? [...c.effects.slice(0, -1), ref] : [...c.effects, ref] } : c)),
-  }));
-  if (!swap && clip.effects.length) toast(`${def.name} stacked on top (${clip.effects.length + 1} effects)`);
+  if (!def || editor.get().project.clips.find((c) => c.id === clipId)?.effect?.id === effectId) return;
+  labelNext(`Effect layer: ${def.name}`);
+  setProject((p) => ({ ...p, clips: p.clips.map((c) => (c.id === clipId ? { ...c, effect: { id: effectId, params: defaultParams(def) } } : c)) }));
 }
 
-/** Take effects off a clip: one by index, or all. */
-export function removeClipEffect(clipId: string, index?: number) {
-  labelNext(index === undefined ? 'Remove all effects' : 'Remove effect');
-  setProject((p) => ({ ...p, clips: p.clips.map((c) => (c.id === clipId ? { ...c, effects: index === undefined ? [] : c.effects.filter((_, i) => i !== index) } : c)) }));
+/** Set the params of an effect layer, e.g. a one-tap style. */
+export function setLayerParams(clipId: string, params: Record<string, number>) {
+  labelNext('Effect style');
+  setProject((p) => ({ ...p, clips: p.clips.map((c) => (c.id === clipId && c.effect ? { ...c, effect: { ...c.effect, params } } : c)) }));
 }
 
 // ---------------------------------------------------------------- audio

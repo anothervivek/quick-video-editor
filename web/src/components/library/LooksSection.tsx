@@ -1,47 +1,47 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
-import { captureThumbSource, getThumbSource, toast, useEditor } from '../../lib/editor';
-import { activeVideo } from '../../lib/engine';
+import { toast, useEditor } from '../../lib/editor';
+import { clearFilter, tapFilter, useActiveFilter } from '../../lib/filters';
+import { sampleFor, sampleThumb } from '../../lib/samples';
 import { useStore } from '../../lib/store';
-import { Slider } from '../Controls';
+import { dnd } from '../Timeline';
 import {
-  LOOKS, LOOK_GROUPS, LookParams, applyLook, deleteMyLook, gradeAsLook, installPack, loadMyLooks, lookCode, lookOf, lookTargets, lookThumb,
-  myLooks, packText, parseLookCode, saveMyLook, setLookAmount,
+  LOOKS, LOOK_GROUPS, LookParams, deleteMyLook, gradeAsLook, installPack, loadMyLooks, lookCode, lookOf, lookTargets, lookThumb,
+  myLooks, packText, parseLookCode, saveMyLook,
 } from '../../lib/color/looks';
 import { DEFAULT_ADJUST } from '../../lib/project';
 
-type Card = { id: string; name: string; p: LookParams; mine?: boolean };
+type Card = { id: string; name: string; p: LookParams; group?: string; mine?: boolean };
 
-// Thumbnails per thumbnail frame (thumbRev), shared by every mount; my looks are keyed by their settings.
+// Thumbnails, shared by every mount; my looks are keyed by their settings.
 const cache = new Map<string, string>();
-let cacheRev = -1;
 const canvas = document.createElement('canvas');
 const keyOf = (c: Card) => (c.mine ? 'm:' + JSON.stringify(c.p) : c.id);
 
-function useThumbs(rev: number, cards: Card[]): Record<string, string> {
+function useThumbs(cards: Card[]): Record<string, string> {
   const [, bump] = useState(0);
   const want = cards.map(keyOf).join('|');
   useEffect(() => {
-    if (cacheRev !== rev) { cache.clear(); cacheRev = rev; }
     let live = true;
     (async () => {
-      const src = getThumbSource();
-      canvas.width = src.width; canvas.height = src.height;
+      const plain = await sampleThumb('lake');
+      if (!live) return;
+      canvas.width = plain.width; canvas.height = plain.height;
       const ctx = canvas.getContext('2d')!;
-      if (!cache.has('')) { ctx.putImageData(src, 0, 0); cache.set('', canvas.toDataURL('image/jpeg', 0.8)); }
+      if (!cache.has('')) { ctx.putImageData(plain, 0, 0); cache.set('', canvas.toDataURL('image/jpeg', 0.8)); }
       let n = 0;
       for (const c of cards) {
         const k = keyOf(c);
         if (cache.has(k)) continue;
-        ctx.putImageData(lookThumb(src, c.p), 0, 0);
+        const thumb = lookThumb(await sampleThumb(sampleFor(c.id, c.group)), c.p);
+        ctx.putImageData(thumb, 0, 0);
         cache.set(k, canvas.toDataURL('image/jpeg', 0.8));
         if (++n % 8 === 0) { await new Promise((r) => setTimeout(r)); if (!live) return; bump((x) => x + 1); }
       }
       if (live) bump((x) => x + 1);
-    })();
+    })().catch(() => {});
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rev, want]);
+  }, [want]);
   return Object.fromEntries([['', cache.get('') ?? ''], ...cards.map((c) => [c.id, cache.get(keyOf(c)) ?? ''])]);
 }
 
@@ -53,9 +53,8 @@ function download(name: string, text: string) {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
-/** Built-in and saved looks: one tap on the selected clips (or the whole edit), Amount, codes and packs to share. */
+/** Built-in and saved looks: tap or drag one onto the timeline as a filter layer; codes and packs to share. */
 export function LooksSection() {
-  const rev = useEditor((s) => s.thumbRev);
   const selection = useEditor((s) => s.selection);
   const clips = useEditor((s) => s.project.clips);
   const mine = useStore(myLooks, (s) => s.list);
@@ -70,12 +69,12 @@ export function LooksSection() {
 
   const mineCards: Card[] = useMemo(() => mine.map((l) => ({ ...l, mine: true })), [mine]);
   const cards: Card[] = group === 'Mine' ? mineCards : group ? LOOKS.filter((l) => l.group === group) : [...mineCards, ...LOOKS];
-  const thumbs = useThumbs(rev, cards);
+  const thumbs = useThumbs(cards);
 
-  const { clips: targets, all } = useMemo(() => lookTargets(selection), [selection, clips]);
-  const looks = targets.map(lookOf);
-  const current = looks[0] && looks.every((l) => l?.id === looks[0]!.id) ? looks[0] : undefined;
-  const mixed = !current && looks.some(Boolean);
+  const layer = useActiveFilter();
+  // Older edits (and the assistant) keep looks on the clips themselves.
+  const targets = useMemo(() => (layer ? [layer] : lookTargets(selection).clips), [layer, selection, clips]);
+  const current = lookOf(targets[0]);
 
   const run = async (f: () => unknown) => { try { await f(); } catch (e) { toast((e as Error).message); } };
   const open = (p: typeof panel) => { setPanel(panel === p ? null : p); setText(p === 'save' ? (current?.name && current.id.startsWith('my-') ? current.name : '') : ''); };
@@ -90,7 +89,7 @@ export function LooksSection() {
   };
   const save = () => run(async () => {
     const p = visibleGrade();
-    if (!Object.keys(p).length) throw new Error('This clip has no color changes to save yet');
+    if (!Object.keys(p).length) throw new Error('There is no look here to save yet');
     const l = await saveMyLook(text || 'My look', p);
     setPanel(null);
     toast(`Saved "${l.name}" to My looks`);
@@ -98,8 +97,8 @@ export function LooksSection() {
   const paste = () => run(async () => {
     if (/QVE-LOOK1:/.test(text) && (text.match(/QVE-LOOK1:/g) ?? []).length === 1) {
       const look = parseLookCode(text);
-      const n = applyLook({ id: 'code', ...look }, 100);
-      toast(`${look.name} on ${n} clip${n === 1 ? '' : 's'}`);
+      tapFilter({ look: { id: 'code', ...look } });
+      toast(`Added ${look.name} to the timeline`);
     } else {
       const n = await installPack(text);
       setGroup('Mine');
@@ -115,10 +114,12 @@ export function LooksSection() {
   });
 
   const card = (l: Card) => (
-    <div key={l.id} className={'lut-card' + (current?.id === l.id ? ' on' : '')} role="button" tabIndex={0} aria-disabled={!targets.length}
-      onClick={() => targets.length && run(() => applyLook({ id: l.id, name: l.name, p: l.p }, current?.id === l.id ? current.amount : 100))}
-      onKeyDown={(e) => { if (e.key === 'Enter' && targets.length) run(() => applyLook({ id: l.id, name: l.name, p: l.p }, 100)); }} title={l.name}>
-      <div className="lut-thumb">{thumbs[l.id] ? <img src={thumbs[l.id]} alt="" /> : null}</div>
+    <div key={l.id} className={'lut-card' + (current?.id === l.id ? ' on' : '')} role="button" tabIndex={0} title={l.name} draggable
+      onDragStart={(e) => { dnd.item = { type: 'filter', filter: { look: { id: l.id, name: l.name, p: l.p } } }; e.dataTransfer.effectAllowed = 'copy'; e.dataTransfer.setData('text/plain', l.name); }}
+      onDragEnd={() => { dnd.item = null; }}
+      onClick={(e) => tapFilter({ look: { id: l.id, name: l.name, p: l.p } }, e.shiftKey)}
+      onKeyDown={(e) => { if (e.key === 'Enter') tapFilter({ look: { id: l.id, name: l.name, p: l.p } }, e.shiftKey); }}>
+      <div className="lut-thumb">{thumbs[l.id] ? <img src={thumbs[l.id]} alt="" draggable={false} /> : null}</div>
       <span>{l.name}</span>
       {l.mine && <button className="look-del" title={`Delete "${l.name}"`} onClick={(e) => { e.stopPropagation(); run(() => deleteMyLook(l.id)); }}>×</button>}
     </div>
@@ -133,8 +134,6 @@ export function LooksSection() {
     >
       <div className="looks-head">
         <h4>Looks</h4>
-        <button className="icon-btn look-frame" title="Show the looks on the frame under the playhead" onClick={() => { const v = activeVideo(); if (v) captureThumbSource(v); else toast('Move the playhead over a video clip first'); }}><RefreshCw size={12} /></button>
-        <span className="dim small">{!targets.length ? 'Add a clip to try them' : all ? 'On every clip · select clips for just those' : `On ${targets.length} selected clip${targets.length === 1 ? '' : 's'}`}</span>
       </div>
       <div className="chips scroll">
         <button className={group === null ? 'on' : ''} onClick={() => setGroup(null)}>All</button>
@@ -143,21 +142,15 @@ export function LooksSection() {
       </div>
       <div className="lut-grid">
         {group !== 'Mine' && (
-          <div className={'lut-card' + (!current && !mixed ? ' on' : '')} role="button" tabIndex={0} aria-disabled={!targets.length} onClick={() => targets.length && run(() => applyLook(null))}>
+          <div className={'lut-card' + (!current && !targets[0]?.adjust?.lut.id ? ' on' : '')} role="button" tabIndex={0} title="Take the filter off" onClick={clearFilter}>
             <div className="lut-thumb">{thumbs[''] && <img src={thumbs['']} alt="" />}</div>
-            <span>Original</span>
+            <span>None</span>
           </div>
         )}
         {cards.map(card)}
       </div>
-      {current && (
-        <div className="looks-amount">
-          <Slider label={`${current.name} amount`} value={current.amount} min={0} max={100} defaultValue={100} format={(v) => `${Math.round(v)}%`} onChange={(v) => setLookAmount(Math.max(1, v))} />
-        </div>
-      )}
-      {mixed && <p className="hint inline">The clips have different looks. Pick one to give them all the same look.</p>}
       <div className="looks-share">
-        <button className={'btn sm ghost' + (panel === 'save' ? ' on' : '')} disabled={!targets.length} onClick={() => open('save')} title="Keep this clip's color as one of your looks">Save look</button>
+        <button className={'btn sm ghost' + (panel === 'save' ? ' on' : '')} disabled={!targets.length} onClick={() => open('save')} title="Keep this color as one of your looks">Save look</button>
         <button className="btn sm ghost" disabled={!targets.length} onClick={copyCode} title="A short text code anyone can paste into Quick Video Editor">Copy code</button>
         <button className={'btn sm ghost' + (panel === 'paste' ? ' on' : '')} onClick={() => open('paste')} title="Paste a look code, or install a look pack">Add looks</button>
       </div>

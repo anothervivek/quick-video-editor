@@ -5,7 +5,7 @@
 import { editor, redo, undo, Snapshot } from './editor';
 import { createStore, useStore } from './store';
 import { GradeParams } from './grade';
-import { Clip, Project } from './project';
+import { Clip, Project, filterName, isFilter } from './project';
 import { stickerById } from './stickers';
 import { effectById } from './effects';
 
@@ -21,6 +21,7 @@ export interface HistoryEntry {
 export function clipName(c: Clip, p?: Project): string {
   if (c.kind === 'text') return `“${(c.text?.content.split('\n')[0] || 'Text').slice(0, 24)}”`;
   if (c.kind === 'sticker') return stickerById(c.sticker ?? '')?.name ?? 'sticker';
+  if (isFilter(c)) return filterName(c);
   if (c.kind === 'effect') return effectById(c.effect?.id ?? '')?.name ?? 'effect';
   if (c.kind === 'compound') return p?.compounds?.[c.nest ?? '']?.name ?? 'compound clip';
   return c.media ?? c.kind;

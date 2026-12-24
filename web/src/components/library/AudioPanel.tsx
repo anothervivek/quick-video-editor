@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useBusyTask } from '../../lib/busy';
 import { Mic, Music, Pause, Play, Plus, Search, Square, Upload, AudioLines } from 'lucide-react';
-import { editor, toast, useEditor } from '../../lib/editor';
+import { useProjectMedia, editor, toast, useEditor } from '../../lib/editor';
 import * as engine from '../../lib/engine';
 import { MediaItem } from '../../lib/api';
 import { addAudioAt, extractClipAudio, importAudioFiles, listSfx, saveVoiceover, SfxEntry, sfxUrl, useSfx } from '../../lib/library-actions';
@@ -90,7 +90,7 @@ function SoundRow({ id, name, meta, url, onAdd, drag }: { id: string; name: stri
 }
 
 function YourMusic() {
-  const media = useEditor((s) => s.media);
+  const media = useProjectMedia();
   const [query, setQuery] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const audio = useMemo(() => media.filter((m) => m.kind === 'audio' && !m.error && !/\(SFX( \d+)?\)\.m4a$/.test(m.name)), [media]);

@@ -6,7 +6,7 @@ import express from 'express';
 import { fileURLToPath } from 'node:url';
 import { ROOT, DATA, DIRS, SESSION_FILE, LOOKS_FILE, ensureDirs, safeJoin, uniquePath } from './paths.js';
 import { listLuts, watchLuts, LUT_EXT } from './luts.js';
-import { listMedia, thumbnail, filmstrip, ensurePreview, trashMedia, waveform, registerProxies, MEDIA_EXT, STRIP_FRAMES } from './media.js';
+import { listMedia, projectsUsing, thumbnail, filmstrip, ensurePreview, trashMedia, waveform, registerProxies, MEDIA_EXT, STRIP_FRAMES } from './media.js';
 import { startExport } from './export.js';
 import { getJob, cancelJob } from './jobs.js';
 import { startStabilize, stabilizeStatus } from './stabilize.js';
@@ -98,6 +98,7 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1',
   app.get('/api/media/:name/filmstrip', h(async (req, res) => res.sendFile(await filmstrip(req.params.name))));
   app.get('/api/media/:name/waveform', h(async (req, res) => res.json(await waveform(req.params.name))));
   app.post('/api/media/:name/prepare', h(async (req, res) => res.json({ url: await ensurePreview(req.params.name) })));
+  app.get('/api/media/:name/projects', h(async (req, res) => res.json(projectsUsing(req.params.name))));
   app.delete('/api/media/:name', h(async (req, res) => {
     await trashMedia(req.params.name);
     res.json({ ok: true });

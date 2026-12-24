@@ -7,7 +7,7 @@
 // Renderer.
 
 import { api } from './api';
-import { editor, toast, captureThumbSource, getLut } from './editor';
+import { editor, toast, getLut } from './editor';
 import { Clip, Project, clipEnd, hasSource, projectDuration, transitionPads, visibleAt } from './project';
 import type { Renderer } from './renderer';
 import { stabUrl } from './stabilize';
@@ -81,7 +81,6 @@ let master: Bus | null = null;
 const buses = new Map<string, Bus>();
 let raf = 0;
 let dirty = true;
-let thumbTaken = false;
 const clock = { playing: false, base: 0, t0: 0 };
 
 const host = document.createElement('div');
@@ -460,7 +459,6 @@ const preview: SourceProvider = {
     const el = slots.get(c.id)?.el as HTMLVideoElement | undefined;
     if (el && el.readyState >= 2 && el.videoWidth) {
       r.upload(c.id, el, el.videoWidth, el.videoHeight);
-      if (!thumbTaken) { thumbTaken = true; captureThumbSource(el); }
     }
     return r.hasTexture(c.id) ? c.id : null;
   },

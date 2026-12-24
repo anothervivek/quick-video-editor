@@ -6,6 +6,7 @@ import { Section, Slider } from '../Controls';
 import { KfSlider, KeyframeStrip } from './keyframes';
 import { CurvesSection, HslSection, WheelsSection } from '../color/GradeControls';
 import { OneClickColor } from '../color/OneClickColor';
+import { LutPicker } from '../library/LutPicker';
 import { PanelScopes } from '../color/ScopesPanel';
 
 type Num = 'brightness' | 'contrast' | 'saturation' | 'exposure' | 'temperature' | 'tint' | 'highlights' | 'shadows' | 'vibrance' | 'hue' | 'sharpen' | 'fade' | 'vignette' | 'whites' | 'blacks';
@@ -89,35 +90,14 @@ export function AdjustTab({ clip }: { clip: Clip }) {
   );
 }
 
-/** A readable card label from a LUT file name: no extension, separators as spaces, no decoration characters. */
-function lutLabel(name: string) {
-  const t = name.replace(/\.(cube|3dl|png|jpe?g)$/i, '').replace(/[_]+/g, ' ').replace(/[✿★☆♥❤]/g, '').replace(/\s+/g, ' ').trim();
-  return t || name;
-}
-
 /** A filter (LUT) for this clip only. */
 function ClipFilter({ clip }: { clip: Clip }) {
   const luts = useEditor((s) => s.luts);
-  const info = useEditor((s) => s.lutInfo);
   const a = clip.adjust ?? DEFAULT_ADJUST;
   const set = (lut: Partial<ClipAdjust['lut']>) => updateClip(clip.id, { adjust: { ...a, lut: { ...a.lut, ...lut } } }, `adjust:${clip.id}`);
   return (
     <Section id="adj-filter" title="Filter" dirty={!!a.lut.id} onReset={() => set({ id: null, intensity: 100 })} right={a.lut.id ? <span className="dim small ellipsis">{luts.find((l) => l.id === a.lut.id)?.name}</span> : undefined}>
-      <div className="clip-luts">
-        <button className={'clip-lut' + (!a.lut.id ? ' on' : '')} onClick={() => set({ id: null })} title="No filter">
-          <span className="clip-lut-thumb">{info['']?.thumb && <img src={info[''].thumb} alt="" />}</span>
-          <span className="clip-lut-name">None</span>
-        </button>
-        {luts.map((l) => {
-          const i = info[l.id];
-          return (
-            <button key={l.id} className={'clip-lut' + (a.lut.id === l.id ? ' on' : '') + (i?.error ? ' bad' : '')} disabled={!!i?.error} onClick={() => set({ id: l.id })} title={l.name}>
-              <span className="clip-lut-thumb">{i?.thumb && <img src={i.thumb} alt="" />}</span>
-              <span className="clip-lut-name">{lutLabel(l.name)}</span>
-            </button>
-          );
-        })}
-      </div>
+      {luts.length > 0 && <div className="clip-luts"><LutPicker value={a.lut.id} onPick={(id) => set({ id })} /></div>}
       {!luts.length && <p className="hint">No filters yet. Add LUT files in Filters on the left.</p>}
       {a.lut.id && <Slider label="Strength" value={a.lut.intensity} min={0} max={100} defaultValue={100} onChange={(intensity) => set({ intensity })} format={(v) => `${Math.round(v)}%`} />}
     </Section>

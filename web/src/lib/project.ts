@@ -236,6 +236,12 @@ export interface Canvas {
 
 export interface Project {
   name?: string; // shown in the top bar, used for saved project files
+  /**
+   * Files imported into this project (names in media/); what the Media panel shows,
+   * with the ones its clips use. Undo steps of a project share this one array and
+   * lib/editor.ts changes it in place, so undoing an edit never loses an import.
+   */
+  media?: string[];
   canvas: Canvas;
   tracks: Track[];
   clips: Clip[];
@@ -490,6 +496,28 @@ export function newClip(kind: ClipKind, track: string, start: number, dur: numbe
   };
 }
 
+/** Effect id of a filter layer: its look or LUT is in the clip's `adjust` (lib/filters.ts). */
+export const FILTER = 'filter';
+export const isFilter = (c: Clip) => c.kind === 'effect' && c.effect?.id === FILTER;
+
+/** A readable label from a LUT file name: no extension, separators as spaces, no decoration characters. */
+export function lutLabel(name: string) {
+  const t = name.replace(/\.(cube|3dl|png|jpe?g)$/i, '').replace(/[_]+/g, ' ').replace(/[✿★☆♥❤]/g, '').replace(/\s+/g, ' ').trim();
+  return t || name;
+}
+
+export function filterName(c: Pick<Clip, 'adjust'>): string {
+  const look = (c.adjust as ClipAdjust & { look?: { name: string } }).look;
+  return look?.name ?? (c.adjust.lut.id ? lutLabel(c.adjust.lut.id.split('/').pop()!) : 'Filter');
+}
+
+/** Every media file the edit uses: clips (compounds and offline ones too), multicam sources, the background picture. */
+export function usedMedia(p: Partial<Project>): Set<string> {
+  const clips = [...(p.clips ?? []), ...Object.values(p.compounds ?? {}).flatMap((q) => q?.clips ?? []), ...(p.offline ?? [])];
+  const names = [...clips.map((c) => c.media), ...(p.multicams ?? []).flatMap((g) => g.sources.map((s) => s.media)), p.canvas?.bgImage];
+  return new Set(names.filter((n): n is string => !!n));
+}
+
 /** Fill in anything missing from a saved project. */
 export function normalizeProject(raw: Partial<Project> | undefined): Project {
   const canvas = { ...DEFAULT_CANVAS, ...raw?.canvas };
@@ -500,7 +528,8 @@ export function normalizeProject(raw: Partial<Project> | undefined): Project {
     compounds[id] = { id, name: String(seq.name || 'Compound clip'), ...normalizeTracks(seq.tracks, seq.clips) };
   }
   return {
-    ...(raw?.name ? { name: String(raw.name) } : {}), canvas, tracks, clips, markers: raw?.markers ?? [], masterVolume: raw?.masterVolume ?? 0,
+    ...(raw?.name ? { name: String(raw.name) } : {}), media: [...new Set([...(Array.isArray(raw?.media) ? raw.media.map(String) : []), ...usedMedia(raw ?? {})])],
+    canvas, tracks, clips, markers: raw?.markers ?? [], masterVolume: raw?.masterVolume ?? 0,
     ...(Object.keys(compounds).length ? { compounds } : {}),
     ...(Array.isArray(raw?.offline) && raw!.offline.length ? { offline: raw!.offline } : {}),
     ...(raw?.multicams?.length ? { multicams: raw.multicams } : {}),

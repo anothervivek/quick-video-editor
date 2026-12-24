@@ -1,7 +1,7 @@
 // One-click color for clips: Auto color, Match color, Copy / Paste color.
 // Plain exported functions (the UI and the MCP tools call the same ones).
 
-import { editor, getLut, labelNext, setProject, toast } from '../editor';
+import { editor, ensureLuts, getLut, labelNext, setProject, toast } from '../editor';
 import { Clip, ClipAdjust, DEFAULT_ADJUST, clipDur } from '../project';
 import { applyKeyframes, sourceTimeAt } from '../anim';
 import { adjustParams } from '../compose';
@@ -76,6 +76,7 @@ function showCompare() {
  * saturation fix, written into each clip's Adjust settings.
  */
 export async function autoColor(ids: string[] = editor.get().selection, opts: { strength?: number; compare?: boolean } = {}): Promise<{ id: string; result: AutoColorResult }[]> {
+  await ensureLuts();
   const clips = ids.map(clipById).filter(gradable);
   if (!clips.length) throw new Error('Select a video or photo clip first');
   const out: { id: string; result: AutoColorResult }[] = [];
@@ -96,6 +97,7 @@ export async function autoColor(ids: string[] = editor.get().selection, opts: { 
 
 /** The reference picture for Match color: the clip as it looks in the edit (its own grade applied) at a moment. */
 export async function referenceSamples(refId: string, time?: number): Promise<Samples> {
+  await ensureLuts();
   const ref = clipById(refId);
   if (!gradable(ref)) throw new Error('The reference must be a video or photo clip');
   const t = time ?? editor.get().time;
@@ -111,6 +113,7 @@ export async function referenceSamples(refId: string, time?: number): Promise<Sa
  * the playhead is over it, else its middle).
  */
 export async function matchColor(ids: string[], refId: string, opts: { time?: number; compare?: boolean } = {}): Promise<{ id: string; result: MatchColorResult }[]> {
+  await ensureLuts();
   const clips = ids.filter((id) => id !== refId).map(clipById).filter(gradable);
   if (!clips.length) throw new Error('Select the clips to fix (other than the reference)');
   const ref = await referenceSamples(refId, opts.time);
@@ -132,6 +135,7 @@ export async function matchColor(ids: string[], refId: string, opts: { time?: nu
 
 /** Color statistics of a clip as it looks in the edit (for checks and AI tools). */
 export async function clipColorStats(id: string, time?: number): Promise<ColorStats> {
+  await ensureLuts();
   return colorStats(await referenceSamples(id, time));
 }
 

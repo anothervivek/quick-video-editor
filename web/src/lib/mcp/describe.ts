@@ -1,8 +1,8 @@
 // Compact views of the project for assistants: JSON summaries and a readable
 // timeline description. Only non-default clip settings are included.
 
-import { editor } from '../editor';
-import { Clip, DEFAULT_CLIP_AUDIO, Project, aspectOf, clipDur, clipEnd, projectDuration } from '../project';
+import { editor, projectMediaNames } from '../editor';
+import { Clip, DEFAULT_CLIP_AUDIO, Project, aspectOf, clipDur, clipEnd, filterName, isFilter, projectDuration } from '../project';
 import { effectById } from '../effects';
 import { transitionById } from '../transitions';
 import { mainTrack } from '../timeline-actions';
@@ -32,7 +32,8 @@ export function clipSummary(c: Clip): Record<string, unknown> {
   if (c.media) { o.media = c.media; if (c.kind !== 'image') { o.in = r3(c.in); o.out = r3(c.out); } }
   if (c.text) { o.text = c.text.content; if (c.text.preset) o.look = c.text.preset; }
   if (c.sticker) o.sticker = c.sticker.startsWith('qs:') ? 'shape' : c.sticker;
-  if (c.effect) o.effect = c.effect.id;
+  if (isFilter(c)) o.filter = filterName(c);
+  else if (c.effect) o.effect = c.effect.id;
   if (c.x !== 0.5 || c.y !== 0.5) { o.x = r3(c.x); o.y = r3(c.y); }
   if (c.scale !== 100) o.scale = r3(c.scale);
   if (c.rotation) o.rotation = c.rotation;
@@ -106,6 +107,7 @@ function clipLine(c: Clip): string {
   else if (c.kind === 'image') what = `image ${c.media}`;
   else if (c.kind === 'sticker') what = c.sticker?.startsWith('qs:') ? 'shape' : `sticker ${c.sticker}`;
   else if (c.kind === 'compound') what = `compound clip (${c.nest})`;
+  else if (isFilter(c)) what = `filter layer ${filterName(c)}`;
   else if (c.kind === 'effect') what = `effect layer ${effectById(c.effect?.id ?? '')?.name ?? c.effect?.id}`;
   const extra: string[] = [];
   if (c.disabled) extra.push('DISABLED');
@@ -150,9 +152,12 @@ export function describeTimeline(p: Project = editor.get().project): string {
 
 export function mediaSummary() {
   const s = editor.get();
-  return s.media.map((m) => ({
+  const mine = projectMediaNames();
+  // This project's files first; the others came in with other projects (usable too).
+  return [...s.media].sort((a, b) => +mine.has(b.name) - +mine.has(a.name)).map((m) => ({
     name: m.name, kind: m.kind, duration: r3(m.duration), ...(m.kind !== 'audio' ? { w: m.width, h: m.height } : {}),
     ...(m.kind === 'video' ? { fps: Math.round(m.fps * 100) / 100, hasAudio: m.hasAudio } : {}),
+    ...(mine.has(m.name) ? {} : { otherProject: true }),
     onTimeline: s.project.clips.filter((c) => c.media === m.name).length,
     ...(m.error ? { error: m.error } : {}),
   }));

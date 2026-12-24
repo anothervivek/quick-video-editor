@@ -2,7 +2,7 @@
 
 import { askAboutDuplicates, findDuplicates } from './review/duplicates';
 import { api, uploadFile, MediaItem } from './api';
-import { editor, toast, setProject, refreshMedia, looksLikeLut } from './editor';
+import { addToProject, dropFromProject, editor, projectMediaNames, toast, setProject, refreshMedia, looksLikeLut } from './editor';
 import * as engine from './engine';
 import { splitClip } from './anim';
 import { TextClipSpec, textClipsFor } from './text-styles';
@@ -76,7 +76,16 @@ export async function importFiles(files: File[], target: 'auto' | 'media' | 'lut
 
   // Same bytes already in the library (or twice in this drop)? Ask first.
   if (media.length) {
-    const dups = await findDuplicates(media).catch(() => []);
+    let dups = await findDuplicates(media).catch(() => []);
+    // On disk from another project: use that file here, nothing to ask.
+    const mine = projectMediaNames();
+    const elsewhere = dups.filter((d) => !d.inBatch && !mine.has(d.existing));
+    if (elsewhere.length) {
+      const files = new Set(elsewhere.map((d) => d.file));
+      media = media.filter((f) => !files.has(f));
+      dups = dups.filter((d) => !files.has(d.file));
+      reused.push(...elsewhere.map((d) => d.existing));
+    }
     if (dups.length) {
       const skip = await askAboutDuplicates(dups, media.length);
       if (skip === null) return;
@@ -107,6 +116,7 @@ export async function importFiles(files: File[], target: 'auto' | 'media' | 'lut
   }
   if (media.length || reused.length) {
     const items = await refreshMedia();
+    addToProject(reused);
     editor.set({ leftTab: 'media' });
     // An empty timeline gets the imports straight away, in order.
     if (!editor.get().project.clips.length) {
@@ -118,9 +128,17 @@ export async function importFiles(files: File[], target: 'auto' | 'media' | 'lut
   }
 }
 
-export async function removeMedia(item: MediaItem) {
-  const used = editor.get().project.clips.some((c) => c.media === item.name);
+/** Take a file out of the open project. It goes to the Trash too, unless another saved project uses it. */
+export async function removeMedia(item: MediaItem, used = editor.get().project.clips.some((c) => c.media === item.name)) {
+  const mine = projectMediaNames().has(item.name);
+  const users: string[] = await fetch(`/api/media/${encodeURIComponent(item.name)}/projects`).then((r) => (r.ok ? r.json() : []), () => []);
+  const others = users.filter((n) => !mine || n !== editor.get().project.name);
+  const keep = others.length > 0;
+  if (keep && !mine) return toast(`"${others[0]}" uses this file, so it stays`);
+  if (!confirm(`${mine ? `Remove "${item.name}" from this project?` : `Move "${item.name}" to the Trash?`}${used ? ' Its clips will be removed from the timeline.' : ''}${keep ? ' The file stays: another project uses it.' : mine ? ' The file goes to the Trash.' : ''}`)) return;
   if (used) setProject((p) => ({ ...p, clips: p.clips.filter((c) => c.media !== item.name) }));
+  dropFromProject(item.name);
+  if (keep) return;
   engine.forgetMedia(item.name);
   try {
     await api.trashMedia(item.name);
@@ -196,6 +214,7 @@ export function addMedia(item: MediaItem, at?: { track: string | null; start: nu
     clip = { ...probe, track, start };
     return { ...p, clips: [...p.clips, clip] };
   });
+  addToProject([item.name]);
   if (clip) select([(clip as Clip).id]);
 }
 
