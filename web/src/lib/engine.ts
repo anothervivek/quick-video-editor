@@ -3,22 +3,24 @@
 // A wall-clock master drives the timeline. Every video/audio clip gets its own
 // hidden media element that is kept in sync with the clock (seeked when it
 // drifts), and its sound runs through Web Audio so volume can exceed 100%.
-// Each animation frame the visible layers are uploaded and composited by the
-// Renderer.
+// The visible layers are uploaded and composited by the Renderer when the time
+// or the edit changes or a new picture arrives; a paused, untouched editor does
+// nothing. Media elements exist only for clips at (or lately at) the playhead.
 
 import { api } from './api';
 import { editor, toast, getLut } from './editor';
-import { Clip, Project, clipEnd, hasSource, projectDuration, transitionPads, visibleAt } from './project';
+import { Clip, Project, hasSource, projectDuration } from './project';
 import type { Renderer } from './renderer';
 import { stabUrl } from './stabilize';
 import { revUrl } from './reverse';
-import { fxUrl, FxCopy } from './audiofx';
+import { fxUrl, onFxProgress, FxCopy } from './audiofx';
 import { masterGain, previewLevels, trackGain } from './audio/mix';
 import './audio';
-import { smoothSource } from './ai/smooth';
+import { smoothSource, smoothStore } from './ai/smooth';
 import { proxyUrlFor } from './proxy';
 import { sourceTimeAt, speedAt } from './anim';
-import { SourceProvider, composeFrame } from './compose';
+import { SourceProvider, composeFrame, timing } from './compose';
+import { settings } from './settings';
 import { flattenProject } from './compound';
 
 let PREVIEW_MAX = 1920; // longest preview side, device px
@@ -26,7 +28,7 @@ let PREVIEW_MAX = 1920; // longest preview side, device px
 /** Preview quality: the longest side of the preview render, device px. */
 export function setPreviewMax(px: number) {
   PREVIEW_MAX = Math.max(160, Math.round(px));
-  dirty = true;
+  invalidate();
 }
 export function previewMax() {
   return PREVIEW_MAX;
@@ -36,7 +38,7 @@ export function previewMax() {
 let previewOverride: ((p: Project) => Project) | null = null;
 export function setPreviewOverride(fn: ((p: Project) => Project) | null) {
   previewOverride = fn;
-  dirty = true;
+  invalidate();
 }
 
 /** A media element's way into the mix: gain -> balance (left/right gains) -> its track's bus. */
@@ -57,6 +59,7 @@ interface Slot extends Chain {
   // quarter frame early so seeks land inside a frame, not on the boundary between two)
   /** Processed sound (effects) played instead of the element's own; it starts at `from` s of the source window. */
   snd: (Chain & { src: string; from: number; len: number; el: HTMLAudioElement }) | null;
+  used: number; // the last sync() that needed it
 }
 
 /** A track's (or the master's) fader with a stereo meter tap. */
@@ -66,7 +69,7 @@ interface Bus { input: GainNode; meters: [AnalyserNode, AnalyserNode] }
 let matteProvider: SourceProvider['matte'] | undefined;
 export function setMatteProvider(fn: SourceProvider['matte']) {
   matteProvider = fn;
-  dirty = true;
+  invalidate();
 }
 export function getMatteProvider() {
   return matteProvider;
@@ -80,7 +83,13 @@ let audioCtx: AudioContext | null = null;
 let master: Bus | null = null;
 const buses = new Map<string, Bus>();
 let raf = 0;
-let dirty = true;
+let dirty = true; // something changed since the last picture
+let used = 0; // counts sync() runs, for the least recently used elements
+
+const PREROLL = 1.5; // s before a clip starts that its element is made and parked
+const KEEP = 6; // elements kept after the playhead left their clip (stepping back is instant)
+const KEEP_TEXTURES = 96 << 20; // bytes of textures kept after their last use
+const HOLD_MS = 300; // how long the last picture stays while the next clip's first one loads
 const clock = { playing: false, base: 0, t0: 0 };
 
 const host = document.createElement('div');
@@ -91,25 +100,37 @@ document.body.appendChild(host);
 
 export function attach(r: Renderer) {
   renderer = r;
-  dirty = true;
-  cancelAnimationFrame(raf);
-  const loop = (now: number) => { tick(now); raf = requestAnimationFrame(loop); };
-  raf = requestAnimationFrame(loop);
+  r.onRestored = invalidate; // the graphics card was reset: everything is uploaded again
+  invalidate();
 }
 
 export function detach() {
   cancelAnimationFrame(raf);
+  raf = 0;
+  if (renderer) renderer.onRestored = null;
   renderer = null;
+}
+
+/** The frame loop runs while playing or while something is left to draw, and stops in between. */
+function loop(now: number) {
+  raf = 0;
+  tick(now);
+  if (renderer && !raf && (clock.playing || dirty)) raf = requestAnimationFrame(loop);
 }
 
 /** Something changed that needs a redraw (grade, geometry, layers). */
 export function invalidate() {
   dirty = true;
+  if (renderer && !raf) raf = requestAnimationFrame(loop);
 }
 
-editor.subscribe(() => { dirty = true; });
+editor.subscribe(invalidate);
+// Copies a clip plays instead of its file (smooth slow motion, sound effects) and the proxy setting.
+smoothStore.subscribe(invalidate);
+settings.subscribe(invalidate);
+onFxProgress(invalidate);
 // Assets that load in the background (SVG stickers) need a redraw when they arrive.
-window.addEventListener('qve:asset-loaded', () => { dirty = true; });
+window.addEventListener('qve:asset-loaded', invalidate);
 
 // ---------------------------------------------------------------- transport
 
@@ -137,7 +158,7 @@ export function pause() {
 /** Called after the store's time was changed by a seek. */
 export function seeked(t: number) {
   if (clock.playing) Object.assign(clock, { base: t, t0: performance.now() });
-  dirty = true;
+  invalidate();
 }
 
 let hoverTime: number | null = null;
@@ -145,14 +166,14 @@ let hoverTime: number | null = null;
 export function previewAt(t: number | null) {
   if (t === hoverTime) return;
   hoverTime = t;
-  dirty = true;
+  invalidate();
 }
 
 /** The first video element under the playhead (for LUT thumbnails). */
 export function activeVideo(): HTMLVideoElement | null {
   const s = editor.get();
-  for (const c of visibleAt(s.project, s.time).reverse()) {
-    const el = slots.get(c.id)?.el;
+  for (const { clip } of timing(s.project).shown.filter((x) => s.time >= x.from && s.time < x.to).reverse()) {
+    const el = slots.get(clip.id)?.el;
     if (el instanceof HTMLVideoElement && el.readyState >= 2) return el;
   }
   return null;
@@ -166,7 +187,7 @@ function mediaUrl(name: string): string | null {
   if (!cached) {
     editor.set((s) => ({ preparing: s.preparing + 1 }));
     urls.set(name, api.prepare(name)
-      .then(({ url }) => { urls.set(name, url); dirty = true; return url; })
+      .then(({ url }) => { urls.set(name, url); invalidate(); return url; })
       .catch((err) => { toast(`${name}: ${(err as Error).message}`); return null; })
       .finally(() => editor.set((s) => ({ preparing: Math.max(0, s.preparing - 1) }))));
   }
@@ -312,13 +333,25 @@ function slotFor(c: Clip): Slot | null {
   el.crossOrigin = 'anonymous';
   if (el instanceof HTMLVideoElement) el.playsInline = true;
   el.src = url;
-  el.addEventListener('seeked', () => { dirty = true; });
-  el.addEventListener('loadeddata', () => { dirty = true; });
+  el.addEventListener('seeked', invalidate);
+  el.addEventListener('loadeddata', invalidate);
+  if (el instanceof HTMLVideoElement) watchFrames(el);
   host.appendChild(el);
-  const slot: Slot = { clip: c.id, src, reversed: !!rev, offset: smooth ? smooth.offset - 0.25 / smooth.fps : 0, el, gain: null, l: null, r: null, out: null, bus: null, snd: null };
+  const slot: Slot = { clip: c.id, src, reversed: !!rev, offset: smooth ? smooth.offset - 0.25 / smooth.fps : 0, el, gain: null, l: null, r: null, out: null, bus: null, snd: null, used };
   connect(slot, c.track);
   slots.set(c.id, slot);
   return slot;
+}
+
+/** Draw when a playing video shows a new frame (between the project's own frames too). */
+let fresh = false;
+function watchFrames(el: HTMLVideoElement) {
+  const next = () => {
+    fresh = true;
+    if (!clock.playing) invalidate(); // the picture a seek landed on
+    if (el.isConnected) el.requestVideoFrameCallback(next);
+  };
+  el.requestVideoFrameCallback?.(next);
 }
 
 function dispose(slot: Slot) {
@@ -334,8 +367,9 @@ function imageFor(name: string): HTMLImageElement | null {
   if (!img) {
     const url = mediaUrl(name);
     if (!url) return null;
+    if (images.size >= 40) images.delete(images.keys().next().value!); // the oldest: loaded again when it shows
     img = new Image();
-    img.onload = () => { dirty = true; };
+    img.onload = invalidate;
     img.src = url;
     images.set(name, img);
   }
@@ -361,12 +395,38 @@ function tick(now: number) {
     t = hoverTime;
   }
 
+  if (!clock.playing && !dirty) return;
   sync(t);
-  if ((clock.playing || dirty) && renderer) {
-    dirty = false;
-    render(t);
-  }
+  if (!renderer || renderer.lost) return;
+  // While playing: once per project frame (what the export shows) and whenever a video has a new picture.
+  const frame = Math.floor(t * (p.canvas.fps || 30) + 1e-6);
+  if (!dirty && !fresh && frame === lastFrame) return;
+  if (stillLoading(t, now)) { dirty = true; return; }
+  dirty = false;
+  fresh = false;
+  lastFrame = frame;
+  render(t);
 }
+let lastFrame = -1;
+
+/** A picture at the playhead is about to arrive: keep the last frame a moment instead of flashing the background. */
+let holdSince = 0;
+function stillLoading(t: number, now: number): boolean {
+  const r = renderer!;
+  const missing = r.hasDrawn && timing(flattenProject(editor.get().project)).shown.some(({ clip: c, from, to }) => {
+    if (t < from || t >= to || !c.media) return false;
+    if (c.kind === 'image') return !r.hasTexture('img:' + c.media) && !imageFor(c.media) && images.has(c.media);
+    const el = slots.get(c.id)?.el;
+    return c.kind === 'video' && !!el && !r.hasTexture(c.id) && el.readyState < 2 && !el.error;
+  });
+  if (!missing) { holdSince = 0; return false; }
+  holdSince ||= now;
+  return now - holdSince < HOLD_MS;
+}
+
+/** Ids of every clip of the project (inside compounds too), to drop what belonged to deleted ones. */
+let idsOf: Project | null = null;
+let ids = new Set<string>();
 
 /** Keep every media element where the timeline says it should be. */
 function sync(t: number) {
@@ -374,25 +434,24 @@ function sync(t: number) {
   // Clips inside compound clips play too (at timeline time); disabled clips don't.
   const p = flattenProject(s.project);
   const fps = p.canvas.fps || 30;
-  const live = new Set<string>();
-  const trackOf = new Map(p.tracks.map((tr) => [tr.id, tr]));
-  const anyTransitions = p.clips.some((c) => c.transition);
+  used++;
+  if (idsOf !== s.project) {
+    idsOf = s.project;
+    ids = new Set([...s.project.clips, ...p.clips].map((c) => c.id));
+    const plays = new Set(p.clips.map((c) => c.id));
+    for (const slot of [...slots.values()]) if (!plays.has(slot.clip)) dispose(slot);
+  }
+  // Near the end of a looping edit the first clips get ready again.
+  const wrap = clock.playing && s.loop ? projectDuration(p) - t : Infinity;
 
-  for (const c of p.clips) {
-    if (!hasSource(c)) continue;
-    live.add(c.id);
-    const pad = anyTransitions ? transitionPads(p, c) : { before: 0, after: 0 };
-    const end = clipEnd(c);
-    const active = t >= c.start - pad.before && t < end + pad.after;
-    const upcoming = !active && clock.playing && c.start - pad.before > t && c.start - pad.before - t < 1.5;
-    const slot = slots.get(c.id);
-    if (!active && !upcoming) {
-      if (slot && !slot.el.paused) slot.el.pause();
-      if (slot?.snd && !slot.snd.el.paused) slot.snd.el.pause();
-      continue;
-    }
+  for (const x of timing(p).all) {
+    const c = x.clip;
+    const active = t >= x.from && t < x.to;
+    const upcoming = !active && clock.playing && ((x.from > t && x.from - t < PREROLL) || wrap + x.from < PREROLL);
+    if ((!active && !upcoming) || !hasSource(c)) continue;
     const sl = slotFor(c);
     if (!sl) continue;
+    sl.used = used;
     const el = sl.el;
     const mediaDur = s.media.find((m) => m.name === c.media)?.duration || el.duration || 0;
     const toEl = (src: number) => {
@@ -401,7 +460,7 @@ function sync(t: number) {
     };
     // Reversed but the reversed copy isn't ready: step through the original frame by frame.
     const scrubOnly = c.freeze || (c.reverse && !sl.reversed);
-    const local = active ? t - c.start : -pad.before;
+    const local = active ? t - c.start : x.from - c.start;
     const target = toEl(sourceTimeAt(c, local));
     connect(sl, c.track);
     // Processed sound plays in step with the element and takes over its audio once loaded.
@@ -448,9 +507,15 @@ function sync(t: number) {
       if (snd) park(snd.el, Math.max(0, sndTarget));
     }
   }
-  for (const slot of [...slots.values()]) if (!live.has(slot.clip)) dispose(slot);
+  // Elements the playhead left: quiet, and only the latest few stay (each holds a decoder and its frames).
+  const idle = [...slots.values()].filter((sl) => sl.used !== used);
+  for (const sl of idle) {
+    if (!sl.el.paused) sl.el.pause();
+    if (sl.snd && !sl.snd.el.paused) sl.snd.el.pause();
+  }
+  if (idle.length > KEEP) idle.sort((a, b) => b.used - a.used).slice(KEEP).forEach(dispose);
   // Faders: tracks (mute / solo are applied per clip) and the master.
-  for (const [id, bus] of buses) bus.input.gain.value = trackGain(trackOf.get(id));
+  for (const [id, bus] of buses) bus.input.gain.value = trackGain(p.tracks.find((tr) => tr.id === id));
   if (master) master.input.gain.value = s.previewMuted ? 0 : masterGain(p);
 }
 
@@ -481,6 +546,8 @@ export function elementFor(clipId: string): HTMLMediaElement | null {
   return slots.get(clipId)?.el ?? null;
 }
 
+let texturesOf: Project | null = null; // the project version the textures were last checked against
+
 function render(t: number) {
   const r = renderer!;
   const s = editor.get();
@@ -488,13 +555,16 @@ function render(t: number) {
   r.setCanvas(p.canvas.w, p.canvas.h, PREVIEW_MAX, p.canvas.background);
   r.setTransparent(p.canvas.bgMode === 'transparent'); // shown over a checkerboard (Viewer.css)
   const frame = composeFrame(t, { project: p, media: s.media, getLut }, r, preview);
-  // Free textures of clips that no longer exist (clips inside compounds included).
-  const ids = new Set([...p.clips, ...flattenProject(p).clips].map((c) => c.id));
-  for (const key of r.textureKeys()) {
-    const id = key.startsWith('txt:') ? key.slice(4) : key.startsWith('matte:') ? key.slice(6) : key.startsWith('nest:') ? key.slice(5).split('>')[0] : null;
-    if (id && !ids.has(id)) r.dropTexture(key);
-  }
   r.draw(frame);
+  // Free textures of clips that no longer exist (clips inside compounds included).
+  if (texturesOf !== idsOf) {
+    texturesOf = idsOf;
+    for (const key of r.textureKeys()) {
+      const id = key.startsWith('txt:') ? key.slice(4) : key.startsWith('matte:') ? key.slice(6) : key.startsWith('nest:') ? key.slice(5).split('>')[0] : null;
+      if (id && !ids.has(id)) r.dropTexture(key);
+    }
+  }
+  r.trimTextures(KEEP_TEXTURES);
 }
 
 /** Forget a media file's cached preview (after it was removed). */
