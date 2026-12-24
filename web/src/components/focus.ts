@@ -50,7 +50,8 @@ export function useDialog(ref: RefObject<HTMLElement>, onClose?: () => void) {
   const close = useRef(onClose);
   close.current = onClose;
   useLayoutEffect(() => {
-    const box = ref.current!;
+    const box = ref.current;
+    if (!box) return;
     const me = {};
     // An autoFocus field has the focus by now.
     const before = (box.contains(document.activeElement) ? cameFrom : document.activeElement) as HTMLElement | null;

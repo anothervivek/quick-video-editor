@@ -100,6 +100,22 @@ test('sliders: arrow keys after Tab, typed values are limited, double-click rese
   assert.notEqual(await time(), t);
 });
 
+test('curve editor: takes the focus, Escape closes it and nothing else', async () => {
+  await reset(page);
+  await select(0);
+  await state(() => {
+    const q = window.__qveDebug;
+    q.setProject((p) => ({ ...p, clips: p.clips.map((c, i) => (i ? c : { ...c, kf: { scale: [{ t: 0, v: 100, ease: 'inout' }, { t: 2, v: 140, ease: 'linear' }] } })) }));
+  });
+  await page.locator('.kf-curve-btn').click();
+  assert.ok(await state(() => !!document.activeElement.closest('.curve-modal')));
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('.curve-modal').count(), 0);
+  assert.equal(await state(() => window.__qveDebug.editor.get().selection.length), 1, 'the clip stays selected');
+  assert.ok(await state(() => document.activeElement.matches('.kf-curve-btn')));
+  await state(() => window.__qve.undo());
+});
+
 test('playing does not redraw the panels', async () => {
   await reset(page);
   await select(0);

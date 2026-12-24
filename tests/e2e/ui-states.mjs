@@ -87,6 +87,11 @@ export function states(ids) {
   for (const [kind, subs] of Object.entries(media)) for (const s of subs) add(`clip-${kind}-${s}`, pick(ids[kind], s));
   add('clip-effect', pick(ids.effect));
   add('clip-filter', pick(ids.filter));
+  add('clip-keyframes', pick(ids.video, 'basic'), (page) => page.evaluate((id) => {
+    const q = window.__qveDebug;
+    q.setProject((p) => ({ ...p, clips: p.clips.map((c) => (c.id === id ? { ...c, kf: { scale: [{ t: 0, v: 100, ease: 'inout' }, { t: 2, v: 140, ease: 'linear' }] } } : c)) }));
+  }, ids.video));
+  add('curve-editor', pick(ids.video, 'basic'), click('.kf-curve-btn'));
   add('clip-multi', (page) => page.evaluate((l) => window.__qveDebug.actions.select(l), [ids.video, ids.video2, ids.text]));
   add('clip-transition', ed({ selection: [], selectedTransition: ids.video2 }));
   add('clip-none', ed({ selection: [] }));
@@ -99,6 +104,7 @@ export function states(ids) {
   for (const t of SETTINGS_TABS) add('settings-' + t, (page) => page.evaluate((t) => window.__qveDebug.appState.openSettings(t), t));
   add('help', ed({ helpOpen: true }));
   add('home', (page) => page.evaluate(() => window.__qve.home()));
+  add('home-projects', (page) => page.evaluate(() => window.__qveFile.saveAs()), async (page) => { await page.keyboard.press('Enter'); await page.waitForSelector('.modal', { state: 'detached' }); await page.evaluate(() => window.__qve.home()); await page.waitForSelector('.home-card'); }, click('.home-more'));
   add('versions', (page) => page.evaluate(async () => { await window.__qveDebug.versions.snapshotNow('manual'); window.__qveFile.versions(); }));
   add('relink', (page) => page.evaluate(() => window.__qveFile.relink()));
   add('recovery', (page) => page.evaluate(() => window.__qveDebug.versions.recovery.set({ info: { unclean: true, startedAt: Date.now(), session: { savedAt: Date.now(), clips: 12, duration: 93, name: 'Beach day' } } })));
