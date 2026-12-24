@@ -23,7 +23,7 @@ export interface EffectParam { key: string; label: string; min: number; max: num
 export interface EffectDef {
   id: string;
   name: string;
-  category: 'Basic' | 'Blur' | 'Retro' | 'Glitch' | 'Light' | 'Motion' | 'Distort' | 'Color' | 'Frame';
+  category: 'Basic' | 'Photo' | 'Blur' | 'Retro' | 'Glitch' | 'Light' | 'Motion' | 'Distort' | 'Color' | 'Frame';
   params: EffectParam[];
   glsl: string;
   /** Gaussian blur of the input bound as `blurred(uv)`: sigma as a fraction of the canvas height. */
@@ -130,6 +130,147 @@ export const EFFECTS: EffectDef[] = [
       vec4 o = mix(c, b, m);
       vec3 rgb = unpre(o); rgb = mix(vec3(luma(rgb)), rgb, 1.0 + 0.25 * uIntensity * uP[0] / 100.0); // toy-like color pop
       return pre(rgb, o.a); }`,
+  },
+
+  // ---- Photo: one-slider photo tools (local contrast, glow, film looks). Each is
+  // a single shader on the clip; the blurred copy gives the "local" part.
+  {
+    id: 'details', name: 'Details', category: 'Photo', swatch: ['#567', '#cde'], thumbParams: { structure: 80 },
+    params: [{ key: 'structure', label: 'Structure', min: 0, max: 100, def: 40 }, { key: 'sharpen', label: 'Sharpen', min: 0, max: 100, def: 20 }],
+    blur: () => 0.006,
+    // Structure: boost luma detail against a soft copy (no color fringes). Sharpen: a fine unsharp mask on luma.
+    glsl: `vec4 effect(vec2 uv) { vec4 c = src(uv); vec3 rgb = unpre(c); vec3 b = unpre(blurred(uv)); float k = uIntensity;
+      float l = luma(rgb), lb = luma(b);
+      vec2 px = 0.7 * unitUV() / 1080.0;
+      float ln = (luma(unpre(src(uv + vec2(px.x, 0.0)))) + luma(unpre(src(uv - vec2(px.x, 0.0)))) + luma(unpre(src(uv + vec2(0.0, px.y)))) + luma(unpre(src(uv - vec2(0.0, px.y))))) * 0.25;
+      float d = (l - lb) * uP[0] / 100.0 * 2.2 + (l - ln) * uP[1] / 100.0 * 3.0;
+      d *= 1.0 - 0.6 * abs(l * 2.0 - 1.0); // gentler in deep shadows and bright highlights
+      return pre(rgb + d * k, c.a); }`,
+  },
+  {
+    id: 'hdr', name: 'HDR', category: 'Photo', swatch: ['#246', '#fc6'], thumbParams: { strength: 85 },
+    params: [{ key: 'strength', label: 'Strength', min: 0, max: 100, def: 55 }, { key: 'saturation', label: 'Saturation', min: -100, max: 100, def: 25 }],
+    blur: () => 0.025,
+    // Local tone mapping: shadows lift and highlights come down by area (blurred luma), detail is boosted.
+    glsl: `vec4 effect(vec2 uv) { vec4 c = src(uv); vec3 rgb = unpre(c); float k = uP[0] / 100.0 * uIntensity;
+      float l = luma(rgb), lb = luma(unpre(blurred(uv)));
+      float target = mix(lb, 0.5 + (lb - 0.5) * 0.45, k); // flatten the big areas
+      float nl = clamp(target + (l - lb) * (1.0 + 2.2 * k), 0.0, 1.0);
+      vec3 o = rgb * (nl + 1e-3) / (l + 1e-3);
+      o = mix(vec3(luma(o)), o, 1.0 + uP[1] / 100.0 * uIntensity);
+      return pre(mix(rgb, o, min(1.0, k * 1.6)), c.a); }`,
+  },
+  {
+    id: 'soft-glow', name: 'Soft glow', category: 'Photo', swatch: ['#fdb', '#fff'], thumbParams: { glow: 80 },
+    params: [{ key: 'glow', label: 'Glow', min: 0, max: 100, def: 45 }, { key: 'warmth', label: 'Warmth', min: -100, max: 100, def: 25 }],
+    blur: () => 0.012,
+    // Dreamy portrait glow: soft-light a blurred copy over the picture, a touch of warmth.
+    glsl: `vec4 effect(vec2 uv) { vec4 c = src(uv); vec3 rgb = unpre(c); vec3 b = unpre(blurred(uv)); float k = uP[0] / 100.0 * uIntensity;
+      vec3 o = mix(rgb, b, 0.3 * k); // soften
+      o = screen(o, b * b * 0.75 * k); // bright areas bloom
+      o = mix(vec3(luma(o)), o, 1.0 - 0.15 * k);
+      float w = uP[1] / 100.0 * k; o *= vec3(1.0 + 0.08 * w, 1.0 + 0.02 * w, 1.0 - 0.08 * w);
+      return pre(o, c.a); }`,
+  },
+  {
+    id: 'drama', name: 'Drama', category: 'Photo', swatch: ['#222', '#9ab'], thumbParams: { strength: 85 },
+    params: [{ key: 'strength', label: 'Strength', min: 0, max: 100, def: 55 }, { key: 'saturation', label: 'Saturation', min: -100, max: 100, def: -40 }],
+    blur: () => 0.015,
+    // Gritty, moody local contrast with pulled-back color.
+    glsl: `vec4 effect(vec2 uv) { vec4 c = src(uv); vec3 rgb = unpre(c); float k = uP[0] / 100.0 * uIntensity;
+      float l = luma(rgb), lb = luma(unpre(blurred(uv)));
+      float nl = clamp(l + (l - lb) * 3.5 * k, 0.0, 1.0);
+      nl = mix(nl, nl * nl * (3.0 - 2.0 * nl), 0.5 * k);
+      vec3 o = rgb * (nl + 1e-3) / (l + 1e-3);
+      o = mix(vec3(luma(o)), o, max(0.0, 1.0 + uP[1] / 100.0 * uIntensity));
+      return pre(o, c.a); }`,
+  },
+  {
+    id: 'grainy-film', name: 'Grainy film', category: 'Photo', swatch: ['#665', '#cb9'], thumbParams: { grain: 70 },
+    params: [{ key: 'grain', label: 'Grain', min: 0, max: 100, def: 40 }, { key: 'fade', label: 'Fade', min: 0, max: 100, def: 25 }],
+    // Film tone (soft S-curve, lifted blacks, slightly warm) plus moving grain.
+    glsl: `vec4 effect(vec2 uv) { vec4 c = src(uv); vec3 rgb = unpre(c); float k = uIntensity;
+      vec3 s = rgb * rgb * (3.0 - 2.0 * rgb); vec3 o = mix(rgb, s, 0.35 * k);
+      float f = uP[1] / 100.0 * k; o = o * (1.0 - 0.16 * f) + vec3(0.12, 0.11, 0.09) * f;
+      vec2 p = uv * uRes / uUnit * 700.0; float fr = floor(uTime * 24.0);
+      float n = noise2(p + fr * vec2(37.1, 17.3)) + noise2(p * 2.3 + fr * vec2(11.7, 29.1)) * 0.6 - 0.8;
+      float l = luma(o); o += n * 0.22 * uP[0] / 100.0 * k * (0.3 + 2.8 * l * (1.0 - l));
+      return pre(o, c.a); }`,
+  },
+  {
+    id: 'retro', name: 'Retro', category: 'Photo', swatch: ['#a63', '#fd8'], thumbParams: { leak: 80, scratches: 60 },
+    params: [{ key: 'leak', label: 'Light leak', min: 0, max: 100, def: 50 }, { key: 'scratches', label: 'Scratches', min: 0, max: 100, def: 30 }, { key: 'age', label: 'Age', min: 0, max: 100, def: 45 }],
+    // Aged print: faded warm color, a drifting light leak from a corner, dust and scratches.
+    glsl: `vec4 effect(vec2 uv) { vec4 c = src(uv); vec3 rgb = unpre(c); float k = uIntensity;
+      float age = uP[2] / 100.0 * k;
+      vec3 o = mix(rgb, vec3(luma(rgb)), 0.35 * age); o = o * (1.0 - 0.2 * age) + vec3(0.14, 0.1, 0.05) * age;
+      o *= vec3(1.0 + 0.06 * age, 1.0, 1.0 - 0.1 * age);
+      vec2 lc = vec2(1.05 + 0.08 * sin(uTime * 0.3), -0.1 + 0.08 * cos(uTime * 0.23));
+      float lk = exp(-2.0 * length((uv - lc) * vec2(aspect(), 1.0))) * uP[0] / 100.0 * k;
+      o = screen(o, vec3(1.0, 0.5, 0.18) * lk * 1.9);
+      float fr = floor(uTime * 12.0);
+      float x = uv.x * 160.0 + hash12(vec2(fr, 3.0)) * 50.0;
+      float line = step(0.985, hash12(vec2(floor(x), fr))) * smoothstep(0.5, 0.0, abs(fract(x) - 0.5)) * hash12(vec2(floor(uv.y * 6.0), fr + floor(x)));
+      float dust = step(0.9993, hash12(floor(uv * uRes / uUnit * 400.0) + fr * 13.0));
+      o = mix(o, vec3(0.95, 0.92, 0.85), (line * 0.5 + dust) * uP[1] / 100.0 * k);
+      return pre(o, c.a); }`,
+  },
+  {
+    id: 'grunge', name: 'Grunge', category: 'Photo', swatch: ['#543', '#987'], thumbParams: { texture: 80 },
+    params: [{ key: 'texture', label: 'Texture', min: 0, max: 100, def: 50 }, { key: 'tone', label: 'Tone', min: 0, max: 100, def: 30 }],
+    // A worn texture (multiplied blotches and specks), toned color and harder contrast. The texture holds still.
+    glsl: `vec4 effect(vec2 uv) { vec4 c = src(uv); vec3 rgb = unpre(c); float k = uIntensity;
+      vec2 p = uv * vec2(aspect(), 1.0);
+      float t = fbm(p * 6.0 + 7.0) * 0.7 + fbm(p * 28.0) * 0.3;
+      float specks = smoothstep(0.82, 0.9, noise2(p * 140.0));
+      float tex = uP[0] / 100.0 * k;
+      vec3 o = rgb * mix(1.0, 0.55 + 0.75 * t, tex) * (1.0 - specks * 0.35 * tex);
+      vec3 tint = hue2rgb(uP[1] / 100.0 * 0.6 + 0.02);
+      o = mix(o, luma(o) * (0.6 + 0.8 * tint), 0.45 * k);
+      o = (o - 0.5) * (1.0 + 0.35 * k) + 0.5;
+      return pre(o, c.a); }`,
+  },
+  {
+    id: 'noir', name: 'Noir', category: 'Photo', swatch: ['#000', '#bbb'], thumbParams: { grain: 50, wash: 40 },
+    params: [{ key: 'grain', label: 'Grain', min: 0, max: 100, def: 30 }, { key: 'wash', label: 'Wash', min: 0, max: 100, def: 20 }],
+    blur: () => 0.01,
+    // Black and white with deep blacks, a silvery highlight wash, grain and a dark edge.
+    glsl: `vec4 effect(vec2 uv) { vec4 c = src(uv); vec3 rgb = unpre(c); float k = uIntensity;
+      float l = dot(rgb, vec3(0.3, 0.6, 0.1)); float lb = luma(unpre(blurred(uv)));
+      l = clamp(l + (l - lb) * 1.2 * k, 0.0, 1.0);
+      float s = l * l * (3.0 - 2.0 * l); l = mix(l, s * s * (3.0 - 2.0 * s), 0.6 * k);
+      l = mix(l, screen(vec3(l), vec3(lb * lb)).x, uP[1] / 100.0 * k * 0.6);
+      vec2 p = uv * uRes / uUnit * 760.0; float fr = floor(uTime * 24.0);
+      l += (noise2(p + fr * vec2(37.1, 17.3)) - 0.5) * 0.25 * uP[0] / 100.0 * k;
+      vec2 d = (uv - 0.5) * 2.0; l *= 1.0 - smoothstep(0.5, 1.5, length(d)) * 0.7 * k;
+      vec3 o = mix(rgb, vec3(l), k);
+      return pre(o, c.a); }`,
+  },
+  {
+    id: 'lens-blur', name: 'Lens blur', category: 'Photo', swatch: ['#357', '#adf'], thumbParams: { amount: 100 },
+    params: [AMOUNT(60), { key: 'x', label: 'Focus X', min: 0, max: 100, def: 50, unit: '%' }, { key: 'y', label: 'Focus Y', min: 0, max: 100, def: 45, unit: '%' }, { key: 'size', label: 'Focus size', min: 5, max: 90, def: 35, unit: '%' }],
+    blur: (p, k) => 0.035 * (p[0] / 100) * k,
+    // A round area in focus, the rest falls off into a soft blur (portrait-mode look), with slightly brighter bokeh.
+    glsl: `vec4 effect(vec2 uv) { vec4 c = src(uv), b = blurred(uv);
+      vec2 d = (uv - vec2(uP[1], uP[2]) / 100.0) * vec2(aspect(), 1.0);
+      float r = uP[3] / 100.0 * 0.6;
+      float m = smoothstep(r, r + 0.35, length(d));
+      vec3 bb = unpre(b); bb += max(vec3(0.0), bb - 0.7) * 0.6;
+      return mix(c, pre(bb, b.a), m); }`,
+  },
+  {
+    id: 'vintage', name: 'Vintage', category: 'Photo', swatch: ['#a85', '#edb'], thumbParams: { strength: 85 },
+    params: [{ key: 'strength', label: 'Strength', min: 0, max: 100, def: 60 }, { key: 'vignette', label: 'Vignette', min: 0, max: 100, def: 45 }],
+    blur: () => 0.003,
+    // Old print: a little soft, yellowed, faded, with a dark edge.
+    glsl: `vec4 effect(vec2 uv) { vec4 c = src(uv); vec3 rgb = unpre(c); vec3 b = unpre(blurred(uv)); float k = uP[0] / 100.0 * uIntensity;
+      vec3 o = mix(rgb, b, 0.5 * k);
+      o = mix(o, vec3(luma(o)), 0.3 * k);
+      o = vec3(o.r * (1.0 + 0.1 * k) + 0.03 * k, o.g * (1.0 + 0.03 * k) + 0.02 * k, o.b * (1.0 - 0.18 * k) + 0.04 * k);
+      o = o * (1.0 - 0.12 * k) + 0.07 * k;
+      vec2 d = (uv - 0.5) * 2.0; float v = 1.0 - smoothstep(0.4, 1.45, length(d * vec2(1.0, 0.9))) * 0.85;
+      o *= mix(1.0, v, uP[1] / 100.0 * uIntensity);
+      return pre(o, c.a); }`,
   },
 
   // ---- Color
