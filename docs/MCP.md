@@ -1,6 +1,6 @@
 # AI assistants (MCP)
 
-Quick Video Editor is an [MCP](https://modelcontextprotocol.io) server. Claude Desktop, Claude Code or any other MCP client can drive the editor that is open on your Mac: it sees the timeline, looks at frames, edits, runs the on-device AI tools and exports. You watch every change happen, a small **"Claude is editing…"** pill shows what it is doing, and every tool call is a single undo step (⌘Z).
+Quick Video Editor is an [MCP](https://modelcontextprotocol.io) server. Claude Desktop, Claude Code or any other MCP client can drive the editor that is open on your computer: it sees the timeline, looks at frames, edits, runs the on-device AI tools and exports. You watch every change happen, a small **"Claude is editing…"** pill shows what it is doing, and every tool call is a single undo step (⌘Z).
 
 > "Cut the silences, add captions, put a lower third with my name, make it 9:16 and export for TikTok."
 
@@ -11,11 +11,11 @@ Open **Settings (⌘,) › AI assistants**. It shows the server status, connecte
 ### Claude Desktop
 Click **Add to Claude Desktop**, then restart Claude Desktop. The button:
 - runs only when you click it;
-- backs up `~/Library/Application Support/Claude/claude_desktop_config.json` next to it first (`.backup-<time>`);
+- backs up `~/Library/Application Support/Claude/claude_desktop_config.json` (Windows: `%APPDATA%\Claude\`) next to it first (`.backup-<time>`);
 - adds or updates only the `quick-video-editor` entry under `mcpServers`, keeping every other server and setting;
 - refuses to touch a config file that isn't valid JSON.
 
-Or paste the snippet from Settings yourself. For the installed app it looks like this:
+Or paste the snippet from Settings yourself. For the installed app on a Mac it looks like this (Settings shows the right paths on Windows):
 
 ```json
 {
@@ -56,7 +56,7 @@ Claude ──stdio──▶ mcp-stdio.mjs ──HTTP + token──▶ /mcp on th
 - **`server/mcp/index.js`**: the MCP server (`@modelcontextprotocol/sdk`, Streamable HTTP at `/mcp`, stateful sessions). It owns the token, the discovery file, resources, prompts, the Claude Desktop installer and the `/api/mcp/*` routes the Settings page uses. `import_media` runs here because it copies files on disk.
 - **`server/mcp/bridge.js`**: forwards tool calls to the editor window over an SSE stream (`/api/mcp/bridge`) and takes back results and progress. If no window is open it opens one (desktop app) or the browser (`npm start`), waits up to 45 s, and fails the call clearly if the window closes mid-call. The newest window wins.
 - **`server/mcp-stdio.mjs`**: a dependency-free stdio↔HTTP bridge. It reads the discovery file, opens Quick Video Editor if it isn't running and waits for it, then proxies messages. If the app restarts or the token changes it rediscovers the app, quietly starts a new session and retries.
-- **`server/mcp/discovery.mjs`**: the discovery file `~/Library/Application Support/Quick Video Editor/mcp.json` (`{url, port, token, pid, …}`, mode 0600), written on start and removed on quit.
+- **`server/mcp/discovery.mjs`**: the discovery file `~/Library/Application Support/Quick Video Editor/mcp.json` (Windows: `%APPDATA%\Quick Video Editor\mcp.json`) (`{url, port, token, pid, …}`, mode 0600), written on start and removed on quit.
 - **`web/src/lib/mcp/`**: the tools themselves, in the page, calling the same functions the UI uses. `registry.ts` validates arguments against each tool's JSON Schema and wraps every editing tool in one undo step; `jobs.ts` runs long tasks (captions, reframe, stabilize, tracking, export) as jobs with progress; `bridge.ts` connects to the server once media and the session have loaded; `activity.ts` feeds the editing pill and the Settings log.
 
 Long tasks report progress (`notifications/progress`) when the client sends a progress token. Tools that start a job accept `wait_seconds`; if the job isn't done by then they return a job id to poll with `get_job_status` (or `get_export_status`).
@@ -106,7 +106,7 @@ Each tool call appears in the History panel as one named step ("Claude: Ripple t
 
 ## Security
 
-The server is for assistants on this Mac only.
+The server is for assistants on this computer only.
 - It listens on `127.0.0.1` and accepts only `Host: 127.0.0.1|localhost|[::1]:<port>`, which blocks DNS rebinding.
 - `/mcp` needs `Authorization: Bearer <token>`. The token is 32 random bytes in `<files folder>/.mcp-token` (mode 0600), compared in constant time. **Regenerate token** in Settings replaces it and closes every session; the stdio bridge picks up the new one by itself, HTTP clients need the new header.
 - Requests from a web page are refused: a browser `Origin` other than the app's own gets 403, and no CORS headers are ever sent, so other sites can't call the server or read its answers.
@@ -119,7 +119,7 @@ The server is for assistants on this Mac only.
 | Variable | Effect |
 | --- | --- |
 | `QVE_MCP_DISCOVERY` | Use another discovery file (the app and the bridge must agree). Also turns publishing on in snapshot runs. |
-| `QVE_MCP_LAUNCH` | Command the stdio bridge runs to start the app when it isn't running (default `open -a "Quick Video Editor"`, or the bundle the bridge runs from). |
+| `QVE_MCP_LAUNCH` | Command the stdio bridge runs to start the app when it isn't running (default `open -a "Quick Video Editor"`, or the bundle the bridge runs from; on Windows the installed program). |
 | `QVE_MCP_WAIT` | Seconds the bridge waits for the app to start (default 90). |
 | `QVE_CLAUDE_DESKTOP_CONFIG` | Claude Desktop config file the **Add to Claude Desktop** button edits (for testing). |
 

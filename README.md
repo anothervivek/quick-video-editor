@@ -5,13 +5,14 @@
 <h1 align="center">Quick Video Editor</h1>
 
 <p align="center">
-  <b>A fast, friendly video editor for macOS, with pro tools and on-device AI.</b><br/>
+  <b>A fast, friendly video editor for macOS and Windows, with pro tools and on-device AI.</b><br/>
   Multi-track timeline · auto captions · text-based editing · color grading · multicam · AI assistant support (MCP)
 </p>
 
 <p align="center">
   <img alt="macOS" src="https://img.shields.io/badge/macOS-Apple%20silicon-111?logo=apple" />
-  <img alt="Runs locally" src="https://img.shields.io/badge/runs-100%25%20on%20your%20Mac-1fb6c1" />
+  <img alt="Windows" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-111" />
+  <img alt="Runs locally" src="https://img.shields.io/badge/runs-100%25%20on%20your%20computer-1fb6c1" />
   <img alt="MCP" src="https://img.shields.io/badge/MCP-124%20tools-7c3aed" />
 </p>
 
@@ -24,7 +25,7 @@
   <img src="docs/images/hero.jpg" alt="Quick Video Editor: timeline, player and inspector" />
 </p>
 
-Quick Video Editor is simple enough for a first short and deep enough for a client cut. Your footage never leaves your Mac: captions, background removal, reframing and voice cleanup run locally.
+Quick Video Editor is simple enough for a first short and deep enough for a client cut. Your footage never leaves your computer: captions, background removal, reframing and voice cleanup run locally.
 
 ## Highlights
 
@@ -52,25 +53,38 @@ Quick Video Editor is simple enough for a first short and deep enough for a clie
 
 ## Install
 
+### Mac
+
 1. [Download the DMG](https://github.com/anothervivek/quick-video-editor/releases/latest/download/Quick-Video-Editor-mac-arm64.dmg), open it and drag **Quick Video Editor** into **Applications**.
 2. The first time, **right-click the app › Open** and confirm (the app isn't notarized by Apple yet). If macOS says it is damaged, run `xattr -dr com.apple.quarantine "/Applications/Quick Video Editor.app"` once in Terminal.
 
+### Windows
+
+Windows 10 or 11, 64-bit. The installer isn't on the releases page yet; [build it from source](#build-from-source) for now.
+
+1. Run **Quick-Video-Editor-Setup-…exe**. It installs for your account only and needs no administrator rights.
+2. The app isn't signed, so SmartScreen may say *Windows protected your PC*. If you built the installer yourself or got it from this repository, choose **More info › Run anyway**.
+
+Shortcuts are the same with **Ctrl** instead of ⌘ and **Alt** instead of ⌥. Press **Alt** or **F10** for the menu.
+
 ## Build from source
 
-Requires a Mac with Apple silicon and Node.js 20 or newer.
+Requires a Mac with Apple silicon or a 64-bit Windows PC, and Node.js 22 or newer.
 
 ```bash
 git clone https://github.com/anothervivek/quick-video-editor.git
 cd quick-video-editor
 npm install       # once
 npm run app       # build the UI and open the desktop app
-npm run dist      # package Quick Video Editor.app (+ .dmg) into release/
+npm run dist      # package the app for this system into release/ (.dmg, or .exe on Windows)
+npm test          # server and unit tests
+npm run test:e2e  # tests in the real app
 npm start         # or: run in the browser with hot reload, http://localhost:5317
 ```
 
-ffmpeg and ffprobe are bundled (`ffmpeg-static`, `@ffprobe-installer/ffprobe`), so nothing else needs installing. Set `FFMPEG_PATH` / `FFPROBE_PATH` to use other builds; stabilization needs one with vid.stab.
+ffmpeg and ffprobe are bundled (`ffmpeg-static`, `@ffprobe-installer/ffprobe`), so nothing else needs installing. Set `FFMPEG_PATH` / `FFPROBE_PATH` to use other builds; stabilization needs one with vid.stab. Build the Windows installer on Windows: only there is the Visual C++ runtime for captions added. `QVE_SOFTWARE_ENCODER=1` turns hardware encoding off.
 
-The desktop app keeps your files in **~/Documents/Quick Video Editor** (File › Show Files in Finder). `npm start` uses the folders inside this project.
+The desktop app keeps your files in **~/Documents/Quick Video Editor** (File › Show Files in Finder), on Windows in **Videos\Quick Video Editor**. `npm start` uses the folders inside this project.
 
 ## Layout
 - **Left rail:** Media, Audio, Text, Stickers, Effects, Transitions, Captions, Transcript, Multicam, Script, Review, Filters. Click a card to add it at the playhead, or drag it onto the timeline. Filters and effects become layers on the timeline: they change everything below them while they play, a tap on another card swaps the layer, and ⇧-click stacks one more. Effect and transition cards preview live on hover. The Media panel shows this project's files; a new project starts empty.
@@ -91,14 +105,14 @@ The desktop app keeps your files in **~/Documents/Quick Video Editor** (File ›
 | Library | 49 effects with 76 one-tap styles, 68 color looks, a searchable LUT library that stays light with thousands of LUTs, 22 transitions, ~200 stickers, 36 text looks, 28 animated text templates, 18 sound effects, voiceover recording, extract audio |
 | Text-based editing | Edit the video by editing its transcript: delete words to cut them, remove filler words and long pauses in one click, search, tag speakers, export TXT / Markdown / SRT / VTT |
 | Multicam | Sync camera angles and a separate mic by their sound, then switch angles live while it plays (keys 1–9), frame-exact |
-| AI (on your Mac) | Auto captions (any spoken language, or translated to English) with 16 looks and karaoke modes, remove background, object cutout, auto reframe, motion tracking, remove silences, cut filler words, split scenes, beat markers, voice isolation |
+| AI (on your computer) | Auto captions (any spoken language, or translated to English) with 16 looks and karaoke modes, remove background, object cutout, auto reframe, motion tracking, remove silences, cut filler words, split scenes, beat markers, voice isolation |
 | Export | Send the timeline to Final Cut Pro, Premiere Pro or DaVinci Resolve (FCPXML / XML); presets for TikTok, Reels, Shorts, YouTube, Instagram, X; MP4 H.264/HEVC, MOV ProRes, GIF, MP3/WAV; transparent video (ProRes 4444, WebM) and PNG sequences on a transparent canvas; audio stems per track; 480p–4K; export queue (keep editing while it renders); range export; YouTube chapters from markers; captions as SRT |
 | Record | Screen, window and camera recording (camera as a bubble over the screen), with microphone, countdown and pause; lands straight on the timeline |
 | Safety | Version history with previews (autosaves, safety copies before big changes, restore or restore as a copy), crash recovery, relink missing media |
 | Review | Timestamped review comments pinned to the timeline (an AI assistant can resolve them), edit check before export (black gaps, flash frames, reused footage, black frames, cuts mid-word, repeated words), brief / script saved with the project and a rough cut built from it, safe zones for TikTok / Reels / Shorts, duplicate detection on import |
 | App | Home screen with recent projects, settings (⌘,) with custom shortcuts, lightweight previews for 4K footage, guided tour, About and feedback |
 
-The AI models download once on first use into `.cache/models` (Whisper base ≈135 MB, MIT; MediaPipe segmenters and detectors, Apache-2.0; RNNoise voice isolation, BSD). Your videos never leave the Mac.
+The AI models download once on first use into `.cache/models` (Whisper base ≈135 MB, MIT; MediaPipe segmenters and detectors, Apache-2.0; RNNoise voice isolation, BSD). Your videos never leave the computer.
 
 ## AI assistants (MCP)
 Quick Video Editor is an MCP server, so Claude Desktop, Claude Code or any MCP client can edit with you in the open editor: ask for "cut the silences, add captions, put a lower third with my name, make it 9:16 and export for TikTok" and watch it happen. Assistants can inspect the timeline, look at rendered frames, import media, edit, edit by transcript, sync multicam, grade color (and check it with scope numbers), mix audio, run the on-device AI tools, restore versions and export. Assistants can also read your brief, work through review comments and build a rough cut from a script. Every tool call is one undo step, destructive ones also leave a safety version, and a pill in the top bar shows which assistant is editing.
@@ -123,7 +137,7 @@ It runs vid.stab in two passes: the camera shake is analyzed once per file (abou
 | `media/` | Imported videos, photos (`.png .jpg .webp`) and audio (`.mp3 .wav .m4a .aac .flac .ogg .aiff`) of all projects. |
 | `presets/` | Saved looks (JSON). |
 | `exports/` | Exported videos and LUTs. |
-| `.cache/` | Thumbnails, preview proxies, waveforms and stabilized copies (safe to delete). |
+| `.cache/` | Thumbnails, preview proxies, waveforms and stabilized copies. The longest unused ones are removed when it gets too big (safe to delete). |
 
 ## Editing
 - **Tracks are layers.** The top track is drawn on top. Video tracks hold video and photos, text tracks hold titles, and audio tracks hold music. Reorder tracks with the arrows on the track header, and hide or mute any track.
