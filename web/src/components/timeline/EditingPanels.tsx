@@ -9,6 +9,7 @@ import { TwoUpSide, useTwoUp } from '../../lib/trim-tools';
 import { api } from '../../lib/api';
 import { sourceTimeAt } from '../../lib/anim';
 import { fmtTime } from '../Controls';
+import { useDialog } from '../focus';
 import { shortcutLabel } from '../../lib/keymap';
 import './editing.css';
 import { keys } from '../../lib/platform';
@@ -83,20 +84,21 @@ function PaletteBox() {
   const recentCount = useMemo(() => (q ? 0 : recentIds().filter((id) => list.some((c) => c.id === id)).length), [q, list]);
   const listRef = useRef<HTMLDivElement>(null);
   const close = () => togglePalette(false);
+  const box = useRef<HTMLDivElement>(null);
+  useDialog(box, close);
   const run = (c: Command) => { close(); setTimeout(() => runCommand(c.id, list)); };
   useEffect(() => setI(0), [q]);
   useLayoutEffect(() => { listRef.current?.querySelector('.on')?.scrollIntoView({ block: 'nearest' }); }, [i]);
   const onKey = (e: React.KeyboardEvent) => {
     e.stopPropagation();
-    if (e.key === 'Escape') { e.preventDefault(); close(); }
-    else if (e.key === 'ArrowDown') { e.preventDefault(); setI((v) => Math.min(results.length - 1, v + 1)); }
+    if (e.key === 'ArrowDown') { e.preventDefault(); setI((v) => Math.min(results.length - 1, v + 1)); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setI((v) => Math.max(0, v - 1)); }
     else if (e.key === 'Enter') { e.preventDefault(); const c = results[i]; if (c) run(c); }
     else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); close(); }
   };
   return createPortal(
     <div className="modal-backdrop ed-palette-back" onPointerDown={(e) => { if (e.target === e.currentTarget) close(); }}>
-      <div className="ed-palette" role="dialog" aria-label="Command palette" onKeyDown={onKey}>
+      <div ref={box} className="ed-palette" role="dialog" aria-modal="true" aria-label="Command palette" tabIndex={-1} onKeyDown={onKey}>
         <div className="ed-palette-search">
           <Search size={15} strokeWidth={2} />
           <input autoFocus placeholder="Search commands, effects, transitions, templates…" value={q} onChange={(e) => setQ(e.target.value)} spellCheck={false} />
