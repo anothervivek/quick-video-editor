@@ -29,7 +29,7 @@ jobs:
               release/*.exe
               release/*.zip
           - name: Mac
-            os: macos-14
+            os: macos-15 # Apple silicon
             artifacts: |
               release/*.dmg
               release/*.zip
@@ -56,20 +56,28 @@ jobs:
 
       - run: npm run check
       - run: npm run build
+        id: build
+
+      # Once it builds, everything below runs even when an earlier test failed, so one
+      # run shows every problem. Any failure still fails the job.
       - name: Unit tests
         run: npm test
       - name: Unit tests with the software encoder
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node --test --test-timeout=600000 tests/unit/platform-server.test.mjs
         env:
           QVE_SOFTWARE_ENCODER: '1'
       - name: Tests in the real app
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: npm run test:e2e:only
 
       - name: Package
+        id: package
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: npx electron-builder --publish never
 
       - name: Install it (Windows)
-        if: runner.os == 'Windows'
+        if: ${{ !cancelled() && steps.package.outcome == 'success' && runner.os == 'Windows' }}
         shell: pwsh
         run: |
           $setup = Get-Item release/*Setup*.exe
@@ -78,12 +86,14 @@ jobs:
           if (-not (Test-Path $exe)) { throw "not installed at $exe" }
           "QVE_TEST_APP=$exe" >> $env:GITHUB_ENV
       - name: Find it (Mac)
-        if: runner.os == 'macOS'
+        if: ${{ !cancelled() && steps.package.outcome == 'success' && runner.os == 'macOS' }}
         run: echo "QVE_TEST_APP=$PWD/release/mac-arm64/Quick Video Editor.app/Contents/MacOS/Quick Video Editor" >> "$GITHUB_ENV"
       - name: Tests in the packaged app
+        if: ${{ !cancelled() && steps.package.outcome == 'success' && env.QVE_TEST_APP != '' }}
         run: node --test --test-concurrency=1 --test-timeout=600000 tests/e2e/smoke.test.mjs tests/e2e/platform-shell.test.mjs
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         with:
           name: Quick Video Editor (${{ matrix.name }})
           path: ${{ matrix.artifacts }}
