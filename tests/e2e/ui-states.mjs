@@ -2,6 +2,16 @@
 // screenshots. Each state opens itself through the app's own stores or by
 // clicking, and `reset` puts everything away again.
 
+/** QVE_UI_PLATFORM=win: reopen the page as it looks on Windows (labels, shortcuts, title bar rules). */
+export async function asPlatform(page, platform = process.env.QVE_UI_PLATFORM) {
+  if (!platform) return;
+  const url = new URL(page.url());
+  url.searchParams.set('platform', platform);
+  const media = await page.evaluate(() => window.__qveDebug.editor.get().media.length);
+  await page.goto(url.href);
+  await page.waitForFunction((n) => window.__qveDebug?.editor.get().media.length >= n && document.querySelector('.app'), media);
+}
+
 /** Fill the timeline with one clip of every kind. Returns their ids by name. */
 export async function fillProject(page) {
   return page.evaluate(async () => {
@@ -128,7 +138,12 @@ export function states(ids) {
   add('menu-file', click('.file-menu .icon-btn'));
   add('menu-ratio', click('.transport .ratio-menu > button'));
   add('menu-view', click('.view-menu > button'));
-  add('menu-more', async (page) => { const b = page.locator('.more-menu > button'); if (await b.count()) await b.click(); });
+  add('menu-more', async (page) => { const b = page.locator('.transport .more-menu > button'); if (await b.count()) await b.click(); });
+  const tools = async (page) => { const b = page.locator('.tlx-bar .more-menu > button'); if (await b.count()) await b.click(); };
+  add('menu-tools', ed({ selection: [] }), tools);
+  add('menu-tools-clip', pick(ids.video), tools);
+  add('speed', pick(ids.video), click('.tlx-bar [aria-label="Speed"]'));
+  add('palette', (page) => page.evaluate(() => window.__qveDebug.keymap.runAction('palette')));
   add('menu-exposure', async (page) => { const b = page.locator('.transport .exposure-menu > button'); if (await b.count()) await b.click(); });
   add('scopes', (page) => page.evaluate(() => window.__qveDebug.keymap.runAction('scopes')));
   add('split-view', ed({ split: 0.5 }));
@@ -162,7 +177,7 @@ export function audit(page) {
       }
       return box;
     };
-    const inTimeline = (el) => !!el.closest('.timeline');
+    const inTimeline = (el) => !!el.closest('.timeline') && !el.closest('.tlx-bar');
     const canvas = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
     canvas.canvas.width = canvas.canvas.height = 1;
     const rgba = (c) => { canvas.clearRect(0, 0, 1, 1); canvas.fillStyle = '#000'; canvas.fillStyle = c; canvas.fillRect(0, 0, 1, 1); const d = canvas.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };
@@ -182,6 +197,16 @@ export function audit(page) {
 
     if (document.documentElement.scrollWidth > W || document.documentElement.scrollHeight > H || scrollX || scrollY) bad.push('the page scrolls');
     for (const el of document.querySelectorAll('.topbar, .transport, .panel-head, .scopes-head, .home-head, .modal header')) if (el.scrollWidth > el.clientWidth + 1) bad.push(`does not fit its bar (${el.scrollWidth} of ${el.clientWidth}px): ${el.className || el.tagName}`);
+    // The controls of a bar stand beside each other, inside it.
+    for (const bar of document.querySelectorAll('.tlx-bar, .transport, .topbar')) {
+      const b = bar.getBoundingClientRect();
+      const all = [...bar.querySelectorAll('button, input, .timecode, canvas')].filter((el) => visible(el) && !el.closest('.menu')).map((el) => [el, el.getBoundingClientRect()]);
+      for (const [el, r] of all) if (r.left < b.left || r.right > b.right) bad.push(`runs out of its bar: ${name(el)} [${Math.round(r.left)} ${Math.round(r.right)}]`);
+      for (let i = 1; i < all.length; i++) for (let k = 0; k < i; k++) {
+        const [p, q] = [all[k][1], all[i][1]];
+        if (!all[k][0].contains(all[i][0]) && Math.min(p.right, q.right) - Math.max(p.left, q.left) > 0.5 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 0.5) bad.push(`on top of each other: ${name(all[k][0])} and ${name(all[i][0])}`);
+      }
+    }
     for (const el of document.querySelectorAll('body *')) {
       if (inTimeline(el) || !visible(el) || el.closest('.media-host, .hidden-video, .tour-spot')) continue;
       const s = getComputedStyle(el);
