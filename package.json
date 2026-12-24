@@ -4,6 +4,7 @@
   "private": true,
   "version": "0.7.0",
   "description": "Desktop video editor: multi-track timeline, LUT color grading and stabilization",
+  "author": "anothervivek",
   "type": "module",
   "main": "electron/main.mjs",
   "scripts": {
@@ -13,7 +14,7 @@
     "build": "vite build",
     "dist": "vite build && electron-builder --publish never",
     "check": "tsc --noEmit -p .",
-    "test": "node --test \"tests/unit/*.test.mjs\"",
+    "test": "node --test --test-timeout=600000 \"tests/unit/*.test.mjs\"",
     "test:e2e": "vite build && npm run test:e2e:only",
     "test:e2e:only": "node --test --test-concurrency=1 --test-timeout=600000 \"tests/e2e/*.test.mjs\"",
     "test:perf": "vite build && node tests/e2e/perf.mjs",
@@ -85,6 +86,8 @@
       "server/mcp-stdio.mjs",
       "server/mcp/discovery.mjs"
     ],
+    "npmRebuild": false,
+    "afterPack": "./scripts/after-pack.mjs",
     "mac": {
       "target": [
         {
@@ -130,7 +133,8 @@
       ],
       "files": [
         "!node_modules/onnxruntime-node/bin/napi-v*/darwin/**",
-        "!node_modules/onnxruntime-node/bin/napi-v*/win32/arm64/**"
+        "!node_modules/onnxruntime-node/bin/napi-v*/win32/arm64/**",
+        "!node_modules/onnxruntime-node/bin/napi-v*/win32/x64/{DirectML,dxcompiler,dxil}.dll"
       ],
       "icon": "build/icon.ico",
       "artifactName": "Quick-Video-Editor-${version}-windows-${arch}.${ext}"
