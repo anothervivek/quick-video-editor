@@ -18,6 +18,7 @@ import { groupClips, ungroupClips } from './groups';
 import { breakCompound, closeCompound, makeCompound, openCompound } from './compound';
 import { app as appState, openSettings } from './appState';
 import { TIGHTEN_LEVELS, tightenSpeech } from './transcript/transcript';
+import { LOOKS, applyLook } from './color/looks';
 
 export type CommandCategory = 'Action' | 'Tool' | 'Edit' | 'Effect' | 'Transition' | 'Template' | 'Text' | 'Sticker' | 'Panel' | 'App';
 
@@ -58,6 +59,7 @@ export function allCommands(): Command[] {
 
   // Editing commands with their own logic first (so they win over the bare shortcut entries).
   for (const l of TIGHTEN_LEVELS) add({ id: 'edit:tighten:' + l.value, label: `Tighten speech: ${l.label} (${l.value} s gaps)`, category: 'Edit', hint: 'remove silences silent gaps between words pauses jump cut trim', run: () => { toast('Tightening speech…'); tightenSpeech(l.value).then(toast, (e) => toast((e as Error).message)); } });
+  for (const l of LOOKS) add({ id: 'look:' + l.id, label: `Look: ${l.name}`, category: 'Effect', hint: `color filter grade ${l.group.toLowerCase()} preset lut`, run: () => { try { applyLook(l.id); } catch (e) { toast((e as Error).message); } } });
   add({ id: 'edit:group', label: 'Group clips', category: 'Edit', keys: keyLabel('group'), hint: 'combine link', run: () => groupClips() });
   add({ id: 'edit:ungroup', label: 'Ungroup', category: 'Edit', keys: keyLabel('ungroup'), run: () => ungroupClips() });
   add({ id: 'edit:compound', label: 'Make compound clip', category: 'Edit', keys: keyLabel('compound'), hint: 'nest nested sequence precompose', run: () => makeCompound() });

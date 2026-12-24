@@ -36,6 +36,8 @@ export interface EditorState {
 
   luts: LutEntry[];
   lutInfo: Record<string, LutInfo>;
+  /** Bumped when the thumbnail frame changes (filter and look cards redraw). */
+  thumbRev: number;
   lutsVersion: number;
   presets: Preset[];
 
@@ -85,6 +87,7 @@ export const editor = createStore<EditorState>({
   future: [],
   luts: [],
   lutInfo: {},
+  thumbRev: 0,
   lutsVersion: 0,
   presets: [],
   leftTab: 'media',
@@ -304,7 +307,13 @@ export function captureThumbSource(v: HTMLVideoElement | null) {
   const ctx = c.getContext('2d', { willReadFrequently: true })!;
   ctx.drawImage(v, 0, 0, w, h);
   thumbSource = ctx.getImageData(0, 0, w, h);
+  editor.set((s) => ({ thumbRev: s.thumbRev + 1 }));
   renderLutThumbs();
+}
+
+/** The small frame filter and look thumbnails are drawn from (a color swatch before any clip loads). */
+export function getThumbSource(): ImageData {
+  return thumbSource ?? sampleImage(168, 96);
 }
 
 const thumbCanvas = document.createElement('canvas');

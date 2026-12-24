@@ -18,6 +18,7 @@ import { TranscriptPanel } from './transcript/TranscriptPanel';
 import { MulticamPanel } from './multicam/MulticamPanel';
 import { ScriptPanel } from './review/ScriptPanel';
 import { ReviewPanel } from './review/ReviewPanel';
+import { LooksSection } from './library/LooksSection';
 import './LeftPanel.css';
 
 const RAIL: { value: LeftTab; label: string; icon: ReactNode }[] = [
@@ -206,11 +207,12 @@ function FiltersPanel() {
         <input ref={input} type="file" multiple accept=".cube,.png,.jpg,.jpeg" hidden onChange={(e) => { importFiles([...(e.target.files ?? [])], 'lut'); e.target.value = ''; }} />
       </PanelHead>
       <div className="panel-body">
-      <p className="hint">A filter (LUT) colors every clip in the edit. Fine-tune it in the <b>Color</b> tab on the right.</p>
-      <div className="search">
+      <LooksSection />
+      <div className="looks-head"><h4>Your LUTs</h4><span className="dim small">On the whole edit</span></div>
+      {luts.length > 0 && <div className="search">
         <Search width={14} height={14} />
-        <input placeholder="Search filters" value={query} onChange={(e) => setQuery(e.target.value)} />
-      </div>
+        <input placeholder="Search LUTs" value={query} onChange={(e) => setQuery(e.target.value)} />
+      </div>}
 
 
       {categories.length > 0 && (
@@ -220,7 +222,7 @@ function FiltersPanel() {
         </div>
       )}
 
-      <div className="lut-grid">
+      {luts.length > 0 && <div className="lut-grid">
         <button className={'lut-card' + (lut.id === null ? ' on' : '')} onClick={() => pick(null)}>
           <div className="lut-thumb">{info['']?.thumb && <img src={info[''].thumb} alt="" />}</div>
           <span>None</span>
@@ -234,7 +236,7 @@ function FiltersPanel() {
             </button>
           );
         })}
-      </div>
+      </div>}
 
       {luts.length === 0 && <LutDropZone onBrowse={() => input.current?.click()} />}
       {hasClips && luts.length > 0 && (

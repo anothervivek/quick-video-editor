@@ -7,6 +7,7 @@ import { seek } from '../actions';
 import {
   autoColor, clipColorStats, copyColor, matchColor, measurePreview, pasteColor, resetColor, setExposureOverlay, setScopePrefs, toggleScopes,
 } from '../color';
+import { LOOKS, applyLook, parseLookCode } from '../color/looks';
 import { bool, defineTools, fail, ids, num, obj, reply, str, text } from './registry';
 import { findClip, findClips, r3 } from './describe';
 
@@ -112,6 +113,29 @@ defineTools([
       if (a.kind) setScopePrefs({ kinds: [a.kind] });
       if (a.overlay) setExposureOverlay(a.overlay, a.zebra);
       return text('Done');
+    },
+  },
+  {
+    name: 'list_looks', title: 'List color looks', readOnly: true,
+    input: obj({}),
+    description: 'The built-in color looks (Filters tab): id, name and group (Cinematic, Film, Vintage, Moody, Portrait, Vivid, B&W). Apply one with apply_look.',
+    run: () => reply(`${LOOKS.length} looks`, LOOKS.map((l) => ({ id: l.id, name: l.name, group: l.group }))),
+  },
+  {
+    name: 'apply_look', title: 'Apply a color look', label: (a) => (a.look === 'none' ? 'Remove look' : `Look: ${a.look ?? 'shared code'}`),
+    input: obj({
+      look: str('Look id from list_looks, or "none" to take the look off', ['none', ...LOOKS.map((l) => l.id)]),
+      code: str('Instead of look: a shared look code (starts with QVE-LOOK1:)'),
+      amount: num('Strength 0..100 (default 100)', { min: 0, max: 100 }),
+      clip_ids: ids('Video or photo clips (default: every one in the edit)'),
+    }),
+    description: 'Put a color look on clips. It stacks on the clips\' own corrections (auto color, exposure fixes stay); switching looks replaces the previous one. Same as tapping a look in the Filters tab.',
+    run: (a) => {
+      if (!a.look && !a.code) fail('Give look (an id from list_looks) or code');
+      if (a.clip_ids) a.clip_ids.forEach(gradable);
+      const target = a.code ? { id: 'code', ...parseLookCode(a.code) } : a.look === 'none' ? null : a.look;
+      const n = applyLook(target, a.amount ?? 100, a.clip_ids ?? []);
+      return text(target ? `Look on ${n} clip${n === 1 ? '' : 's'}` : `Look removed from ${n} clip${n === 1 ? '' : 's'}`);
     },
   },
 ]);
