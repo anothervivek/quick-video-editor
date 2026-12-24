@@ -1,9 +1,11 @@
 // Frame-input export ("export what you see"). The browser renders every output
-// frame with the preview's compositor and POSTs the raw RGBA pixels; ffmpeg only
-// converts them to YUV, encodes them and mixes the audio (audio.js).
+// frame with the preview's compositor and POSTs the raw pixels; ffmpeg encodes
+// them and mixes the audio (audio.js). Pixels are RGBA, or for 8-bit 4:2:0
+// outputs (h264, hevc, webm without alpha) NV12 the browser already converted to
+// BT.709 limited range on the GPU (canvas.pix = 'nv12'): nothing left to convert.
 //
-//   POST /api/render-export             {canvas:{w,h,fps}, duration, audio, output} -> job
-//   POST /api/render-export/:id/frames  body: N whole frames (w*h*4 bytes each, top row first)
+//   POST /api/render-export             {canvas:{w,h,fps,pix?}, duration, audio, output} -> job
+//   POST /api/render-export/:id/frames  body: N whole frames (job.frame.bytes each, top row first)
 //   POST /api/render-export/:id/finish  closes the video input; the job is 'done' when ffmpeg exits
 //   GET  /api/export/:id, POST /api/export/:id/cancel (jobs.js)
 //
@@ -13,9 +15,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
 import { DIRS, uniquePath } from './paths.js';
-import { FFMPEG, track } from './bin.js';
+import { FFMPEG, spawnTool } from './bin.js';
 import { addJob, findJob, publicJob } from './jobs.js';
 import { buildAudio } from './audio.js';
 import { videoCodecArgs } from './export.js';
@@ -38,6 +39,9 @@ const FORMATS = {
   mp3: { ext: '.mp3', video: false },
   wav: { ext: '.wav', video: false },
 };
+/** Outputs that are 4:2:0 8-bit anyway, so their frames can arrive as NV12. */
+const NV12_OK = new Set(['h264', 'hevc', 'webm']);
+const HELD_BYTES = 8 << 20; // received but not yet taken by ffmpeg
 const IDLE_MS = 10 * 60 * 1000; // a job that gets no frames for this long is dropped
 const BT709 = ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv'];
 const TO_YUV = 'scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int';
@@ -48,9 +52,9 @@ const TAG_709 = 'setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt70
 
 /** Run one ffmpeg pass for the job; resolves on exit 0, rejects with its last error lines. */
 function runPass(job, args, { stdin = false, onTime } = {}) {
-  const proc = track(spawn(FFMPEG, ['-hide_banner', '-v', 'error', '-nostats', '-progress', 'pipe:1', '-y', ...args], {
+  const proc = spawnTool(FFMPEG, ['-hide_banner', '-v', 'error', '-nostats', '-progress', 'pipe:1', '-y', ...args], {
     stdio: [stdin ? 'pipe' : 'ignore', 'pipe', 'pipe'],
-  }));
+  });
   job.proc = proc;
   let stderr = '';
   proc.stderr.on('data', (d) => { stderr = (stderr + d).slice(-8000); });
@@ -86,7 +90,8 @@ export async function startRenderExport(body) {
   if (spec.sequence) fs.mkdirSync(outPath, { recursive: true });
   // Keep the alpha channel when the edit has a transparent canvas (else the frames are opaque).
   const alpha = !!spec.alpha && !!output.alpha;
-  const frameBytes = spec.video ? W * H * 4 : 0;
+  const nv12 = body?.canvas?.pix === 'nv12' && NV12_OK.has(format) && !alpha && W % 2 === 0 && H % 2 === 0;
+  const frameBytes = !spec.video ? 0 : nv12 ? (W * H * 3) / 2 : W * H * 4;
   const expectedFrames = spec.video ? Math.max(1, Math.round(duration * fps)) : 0;
   const withAudio = format !== 'gif' && (!spec.video || !output.mute);
   const audio = withAudio
@@ -97,9 +102,9 @@ export async function startRenderExport(body) {
   const job = addJob({
     id: crypto.randomUUID(), kind: 'render', format, status: 'running', phase: spec.video ? 'frames' : 'encoding',
     progress: 0, outPath, fileName: path.basename(outPath), error: null, startedAt: Date.now(),
-    frame: spec.video ? { w: W, h: H, fps, bytes: frameBytes } : null,
+    frame: spec.video ? { w: W, h: H, fps, bytes: frameBytes, pix: nv12 ? 'nv12' : 'rgba' } : null,
     expectedFrames, framesWritten: 0, encoder: format === 'h264' || format === 'hevc' ? encoderLabel(encoder) : spec.video ? format : null,
-    proc: null, _stdin: null, _chain: Promise.resolve(), _bytes: 0, _timer: null, _tmp: null,
+    proc: null, _stdin: null, _chain: Promise.resolve(), _bytes: 0, _timer: null, _tmp: null, _settled: null,
   });
 
   const stopTimer = () => { clearTimeout(job._timer); job._timer = null; };
@@ -117,7 +122,9 @@ export async function startRenderExport(body) {
     }
   };
 
-  const videoIn = ['-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${W}x${H}`, '-framerate', String(fps), '-thread_queue_size', '64', '-i', 'pipe:0'];
+  // Frames ffmpeg may hold while the encoder is behind: about 128 MB, not a fixed count (64 frames of 4K is 2 GB).
+  const queued = Math.max(2, Math.min(64, Math.floor((128 << 20) / Math.max(1, frameBytes))));
+  const videoIn = ['-f', 'rawvideo', '-pix_fmt', nv12 ? 'nv12' : 'rgba', '-s', `${W}x${H}`, '-framerate', String(fps), '-thread_queue_size', String(queued), '-i', 'pipe:0'];
   const even = 'crop=trunc(iw/2)*2:trunc(ih/2)*2';
   const audioMap = (codec) => (audio.label ? ['-map', audio.label, ...codec] : ['-an']);
 
@@ -156,7 +163,7 @@ export async function startRenderExport(body) {
     }];
   } else if (format === 'prores4444' || format === 'webm') {
     const prores = format === 'prores4444';
-    const toYuv = alpha ? `${TO_YUV},format=${prores ? 'yuva444p10le' : 'yuva420p'}` : `${TO_YUV},format=${prores ? 'yuv444p10le' : 'yuv420p'}`;
+    const toYuv = nv12 ? 'format=yuv420p' : alpha ? `${TO_YUV},format=${prores ? 'yuva444p10le' : 'yuva420p'}` : `${TO_YUV},format=${prores ? 'yuv444p10le' : 'yuv420p'}`;
     const vCodec = prores
       ? ['-c:v', 'prores_ks', '-profile:v', '4', '-vendor', 'apl0', ...(alpha ? ['-alpha_bits', '16'] : []), '-qscale:v', output.quality === 'high' ? '6' : '11']
       : ['-c:v', 'libvpx-vp9', '-b:v', '0', '-crf', output.quality === 'high' ? '24' : '32', '-row-mt', '1', '-deadline', 'good', '-cpu-used', '4', ...(alpha ? ['-auto-alt-ref', '0'] : [])];
@@ -169,12 +176,13 @@ export async function startRenderExport(body) {
         '-t', f4(duration), ...BT709, ...(prores ? [] : ['-metadata:s:v:0', `alpha_mode=${alpha ? 1 : 0}`]), outPath],
     }];
   } else if (spec.video) {
-    const pixFmt = format === 'prores' ? 'yuv422p10le' : 'yuv420p';
+    // NV12 frames go to the encoder untouched (hardware encoders take NV12 as is).
+    const toYuv = nv12 ? 'format=nv12|yuv420p' : `${even},${TO_YUV},format=${format === 'prores' ? 'yuv422p10le' : 'yuv420p'}`;
     const aCodec = format === 'prores' ? ['-c:a', 'pcm_s16le'] : ['-c:a', 'aac', '-b:a', output.quality === 'high' ? '320k' : '256k'];
     passes = [{
       stdin: true,
       args: [...videoIn, ...audio.inputs.flat(),
-        '-filter_complex', [`[0:v]${even},${TO_YUV},format=${pixFmt},${TAG_709}[vout]`, ...audio.filters].join(';'),
+        '-filter_complex', [`[0:v]${toYuv},${TAG_709}[vout]`, ...audio.filters].join(';'),
         '-map', '[vout]', ...audioMap(aCodec),
         ...videoCodecArgs(format, output.quality, W - (W % 2), H - (H % 2), fps, encoder, output.bitrate),
         '-t', f4(duration), ...BT709,
@@ -190,7 +198,7 @@ export async function startRenderExport(body) {
     }];
   }
 
-  (async () => {
+  job._settled = (async () => {
     try {
       for (const pass of passes) {
         if (job.status !== 'running') break;
@@ -240,7 +248,8 @@ function pump(job, req) {
     if (job.status !== 'running' || !stdin || stdin.destroyed) { req.resume(); return reject(notRunning(job)); }
     let bytes = 0;
     let settled = false;
-    let lastWrite = Promise.resolve();
+    let writing = 0;
+    let ended = false;
     const finish = (err) => {
       if (settled) return;
       settled = true;
@@ -251,12 +260,17 @@ function pump(job, req) {
     stdin.on('close', onClose);
     req.on('data', (chunk) => {
       bytes += chunk.length;
-      lastWrite = new Promise((done) => {
-        const ok = stdin.write(chunk, () => done());
-        if (!ok) { req.pause(); stdin.once('drain', () => req.resume()); }
+      writing++;
+      // A few MB may wait for the pipe, so receiving and writing overlap; past that the browser is held back.
+      stdin.write(chunk, (err) => {
+        if (err) return; // the pipe closed: onClose reports it
+        writing--;
+        if (stdin.writableLength < HELD_BYTES / 2) req.resume();
+        if (ended && !writing) finish();
       });
+      if (stdin.writableLength > HELD_BYTES) req.pause();
     });
-    req.on('end', () => lastWrite.then(() => finish()));
+    req.on('end', () => { ended = true; if (!writing) finish(); });
     const interrupted = () => {
       if (settled) return;
       // What arrived is already in ffmpeg. A partial frame would shift every
@@ -284,7 +298,11 @@ export async function postFrames(id, req) {
   // Uploads are written one after another, in the order they arrive.
   const turn = job._chain.then(() => pump(job, req));
   job._chain = turn.catch(() => {});
-  const bytes = await turn;
+  const bytes = await turn.catch(async (err) => {
+    // The encoder's pipe closes a moment before ffmpeg has said why: wait for its reason.
+    if (!job._stdin || job._stdin.destroyed) await Promise.race([job._settled, new Promise((r) => setTimeout(r, 3000).unref())]);
+    throw job.status === 'running' ? err : notRunning(job);
+  });
   job._bytes += bytes;
   if (job._bytes % job.frame.bytes) abort(job, 'Frames must be whole: the stream is out of step.');
   job.framesWritten = Math.floor(job._bytes / job.frame.bytes);

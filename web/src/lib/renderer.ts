@@ -317,6 +317,96 @@ void main() {
   outColor = vec4(c, 1.0);
 }`;
 
+/**
+ * Decoded planar YUV (from /api/frames) -> RGB, the same arithmetic as ffmpeg's
+ * accurate conversion: chroma scaled up with a bicubic (Keys, a = -0.6) filter,
+ * centre sited, then the clip's matrix and range. Rows are written bottom-up,
+ * like the other source textures.
+ */
+const YUV_FRAG = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp usampler2D;
+out vec4 outColor;
+uniform usampler2D uY;
+uniform usampler2D uCb;
+uniform usampler2D uCr;
+uniform bool uSub; // 4:2:0 (else 4:4:4)
+uniform float uUnitV; // 1 / the largest code value
+uniform vec3 uOffs;
+uniform mat3 uMat;
+void main() {
+  ivec2 size = textureSize(uY, 0);
+  ivec2 p = ivec2(int(gl_FragCoord.x), size.y - 1 - int(gl_FragCoord.y));
+  vec3 v = vec3(float(texelFetch(uY, p, 0).r), 0.0, 0.0);
+  if (uSub) {
+    const float NEAR = 0.871875, NEXT = 0.240625, FAR = -0.084375, LAST = -0.028125; // distances .25 .75 1.25 1.75
+    ivec2 odd = p & 1, c0 = (p >> 1) - 2 + odd, top = textureSize(uCb, 0) - 1;
+    vec4 wx = odd.x == 1 ? vec4(FAR, NEAR, NEXT, LAST) : vec4(LAST, NEXT, NEAR, FAR);
+    vec4 wy = odd.y == 1 ? vec4(FAR, NEAR, NEXT, LAST) : vec4(LAST, NEXT, NEAR, FAR);
+    for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) {
+      ivec2 c = clamp(c0 + ivec2(i, j), ivec2(0), top);
+      v.yz += wx[i] * wy[j] * vec2(float(texelFetch(uCb, c, 0).r), float(texelFetch(uCr, c, 0).r));
+    }
+  } else v.yz = vec2(float(texelFetch(uCb, p, 0).r), float(texelFetch(uCr, p, 0).r));
+  outColor = vec4(uMat * (v * uUnitV - uOffs), 1.0);
+}`;
+
+/** Kr, Kb per matrix name of /api/frames' X-Color header. */
+const LUMA: Record<string, [number, number]> = { bt709: [0.2126, 0.0722], bt601: [0.299, 0.114], bt2020: [0.2627, 0.0593], smpte240m: [0.212, 0.087] };
+
+/** YUV (0..1 code values) -> RGB: offsets and matrix (column-major) for a matrix, range and bit depth. */
+function yuvToRgb(matrix: string, full: boolean, bits: number) {
+  const [kr, kb] = LUMA[matrix] ?? LUMA.bt709, kg = 1 - kr - kb;
+  const max = (1 << bits) - 1, step = 1 << (bits - 8);
+  const y = full ? 1 : max / (219 * step), c = full ? 1 : max / (224 * step);
+  const offs = [full ? 0 : (16 * step) / max, (128 * step) / max, (128 * step) / max];
+  const mat = [y, y, y, 0, (-2 * (1 - kb) * kb * c) / kg, 2 * (1 - kb) * c, 2 * (1 - kr) * c, (-2 * (1 - kr) * kr * c) / kg, 0];
+  return { offs, mat };
+}
+
+/**
+ * The finished picture as the encoder takes it, packed four bytes to a pixel so
+ * the read-back is one tight block: NV12 (BT.709, limited range, chroma halved
+ * the way ffmpeg does it: pairs across, bicubic down) or RGBA. The picture sits
+ * at uAt in a uOut frame; around it is the letterbox color.
+ */
+const PACK_FRAG = `#version 300 es
+precision highp float;
+precision highp int;
+out vec4 outColor;
+uniform sampler2D uPic;
+uniform ivec2 uOut;
+uniform ivec2 uAt;
+uniform int uCols; // width of the packed target
+uniform bool uNv12;
+uniform vec4 uBar;
+vec4 px(int x, int y) {
+  ivec2 p = ivec2(x, clamp(y, 0, uOut.y - 1)) - uAt;
+  ivec2 s = textureSize(uPic, 0);
+  return p.x < 0 || p.y < 0 || p.x >= s.x || p.y >= s.y ? uBar : texelFetch(uPic, p, 0);
+}
+float luma(int i) { return 16.0 + 219.0 * dot(px(i % uOut.x, i / uOut.x).rgb, vec3(0.2126, 0.7152, 0.0722)); }
+vec2 chroma(int i) {
+  int w = uOut.x / 2, x = (i % w) * 2, y = (i / w) * 2;
+  const float W[4] = float[](-0.0140625, -0.0421875, 0.1203125, 0.4359375);
+  vec3 c = vec3(0.0);
+  for (int j = 0; j < 4; j++) {
+    int a = y - 3 + j, b = y + 4 - j;
+    c += W[j] * (px(x, a).rgb + px(x + 1, a).rgb + px(x, b).rgb + px(x + 1, b).rgb);
+  }
+  c *= 0.5;
+  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  return 128.0 + 224.0 * vec2((c.b - l) / 1.8556, (c.r - l) / 1.5748);
+}
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  if (!uNv12) { outColor = px(p.x, p.y); return; }
+  int i = (p.y * uCols + p.x) * 4, n = uOut.x * uOut.y;
+  if (i < n) outColor = vec4(luma(i), luma(i + 1), luma(i + 2), luma(i + 3)) / 255.0;
+  else { int c = (i - n) / 2; outColor = vec4(chroma(c), chroma(c + 1)) / 255.0; }
+}`;
+
 export const BLEND_MODES: { value: BlendMode; label: string }[] = [
   { value: 'normal', label: 'Normal' },
   { value: 'multiply', label: 'Multiply' },
@@ -379,31 +469,38 @@ export interface FrameDesc { items: FrameItem[]; bg?: FrameBackground }
 
 // ---------------------------------------------------------------- renderer
 
-interface Tex { tex: WebGLTexture; w: number; h: number }
+interface Tex { tex: WebGLTexture; w: number; h: number; raw?: boolean; used?: number }
 interface Target { fbo: WebGLFramebuffer; tex: WebGLTexture; w: number; h: number; hf?: boolean }
 interface Pooled { t: Target; busy: boolean; last: number }
 interface Prog { p: WebGLProgram; u: Record<string, WebGLUniformLocation | null> }
 
+/** A decoded source frame from /api/frames that isn't RGBA. */
+export interface YuvFrame { format: 'yuv420p' | 'yuv420p10le' | 'yuv444p'; matrix: string; full: boolean }
+
+/** How the exporter wants finished frames: size, where the picture sits in them, and the pixel format. */
+export interface ReadLayout { w: number; h: number; x: number; y: number; nv12: boolean; bar: [number, number, number, number] }
+
 export class Renderer {
   readonly gl: WebGL2RenderingContext;
-  private place: Prog;
-  private blendP: Prog;
-  private finalP: Prog;
+  private place!: Prog;
+  private blendP!: Prog;
+  private finalP!: Prog;
   /** Scratch targets of any size (clip-local textures, blur pyramids), reused across frames. */
   private pool: Pooled[] = [];
   private poolClock = 0;
   private halfFloat = false;
   private passes = new Map<string, Prog | null>();
-  private lutTex: WebGLTexture;
+  private lutTex!: WebGLTexture;
+  private lut: Lut3D = { size: 2, data: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0, 0, 0, 1, 1, 0, 1, 0, 1, 1, 1, 1, 1]) };
   private lutSize = 2;
   private clipLuts = new Map<string, { tex: WebGLTexture; size: number }>();
   private textures = new Map<string, Tex>();
-  private targets: Record<'compA' | 'compB' | 'layerA' | 'layerB' | 'tmp' | 'tmp2' | 'tr' | 'out', Target>;
+  private targets!: Record<'compA' | 'compB' | 'layerA' | 'layerB' | 'tmp' | 'tmp2' | 'tr' | 'out', Target>;
   private finish: Finish = { vignette: 0, vignetteSize: 0.5, noise: 0, unsharp: 0 };
   private projW = 1920;
   private projH = 1080;
   private bg: [number, number, number] = [0, 0, 0];
-  private blank: WebGLTexture;
+  private blank!: WebGLTexture;
   split = -1; // 0..1 of the width, -1 = off
   bypass = false;
   /** Transparent canvas: the composite starts empty (alpha 0) instead of the background color. */
@@ -411,10 +508,33 @@ export class Renderer {
   /** Output straight color + alpha (alpha exports, PNG stills, the preview over a checkerboard). */
   private alphaOut = false;
 
+  private disposed = false;
+  /** The graphics context came back after a loss (everything is rebuilt): draw again. */
+  onRestored: (() => void) | null = null;
+
   constructor(readonly canvas: HTMLCanvasElement | OffscreenCanvas) {
     const gl = canvas.getContext('webgl2', { antialias: false, premultipliedAlpha: false, preserveDrawingBuffer: true }) as WebGL2RenderingContext | null;
     if (!gl) throw new Error('WebGL2 is not available in this browser');
     this.gl = gl;
+    this.setup();
+    // A GPU reset (driver update, sleep, too much memory) loses every texture and program.
+    canvas.addEventListener('webglcontextlost', (e) => { if (!this.disposed) e.preventDefault(); });
+    canvas.addEventListener('webglcontextrestored', () => {
+      if (this.disposed) return;
+      this.forget();
+      this.setup();
+      this.onRestored?.();
+    });
+  }
+
+  /** The graphics context is gone (until it is restored, if ever). */
+  get lost() {
+    return this.gl.isContextLost();
+  }
+
+  /** Programs, the look LUT and the render targets (at start, and again after a lost context). */
+  private setup() {
+    const gl = this.gl;
     this.place = this.program(PLACE_VERT, PLACE_FRAG);
     this.blendP = this.program(FULL_VERT, BLEND_FRAG);
     this.finalP = this.program(FULL_VERT, FINAL_FRAG);
@@ -422,13 +542,27 @@ export class Renderer {
     this.halfFloat = !!gl.getExtension('EXT_color_buffer_float');
 
     this.lutTex = this.new3D();
-    this.setLut({ size: 2, data: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0, 0, 0, 1, 1, 0, 1, 0, 1, 1, 1, 1, 1]) });
+    this.setLut(this.lut);
     this.blank = this.newTexture();
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
 
     const t = () => this.newTarget(2, 2);
     this.targets = { compA: t(), compB: t(), layerA: t(), layerB: t(), tmp: t(), tmp2: t(), tr: t(), out: t() };
-    this.resize(2, 2);
+    const { width, height } = this.canvas;
+    this.resize(Math.max(2, width), Math.max(2, height));
+  }
+
+  /** Drop every handle that belonged to a lost context. */
+  private forget() {
+    this.pool = [];
+    this.passes.clear();
+    this.clipLuts.clear();
+    this.textures.clear();
+    this.nested.clear();
+    this.yuv = null;
+    this.reads = null;
+    this.scopeRead = null;
+    this.lastComp = null;
   }
 
   // ------------------------------------------------------------ GL plumbing
@@ -480,6 +614,13 @@ export class Renderer {
     return prog;
   }
 
+  /** Programs only the exporter needs, compiled on first use. */
+  private program1(id: string, frag: string): Prog {
+    let p = this.passes.get('one:' + id);
+    if (!p) { p = this.program(FULL_VERT, frag); this.passes.set('one:' + id, p); }
+    return p;
+  }
+
   private newTexture() {
     const gl = this.gl;
     const t = gl.createTexture()!;
@@ -520,8 +661,8 @@ export class Renderer {
   }
 
   private resize(w: number, h: number) {
-    this.canvas.width = w;
-    this.canvas.height = h;
+    if (this.canvas.width !== w) this.canvas.width = w;
+    if (this.canvas.height !== h) this.canvas.height = h;
     for (const t of Object.values(this.targets)) this.sizeTarget(t, w, h);
   }
 
@@ -615,6 +756,7 @@ export class Renderer {
   }
 
   setLut(lut: Lut3D) {
+    this.lut = lut;
     this.upload3D(this.lutTex, lut);
     this.lutSize = lut.size;
   }
@@ -664,7 +806,7 @@ export class Renderer {
     const gl = this.gl;
     let t = this.textures.get(key);
     if (!t) { t = { tex: this.newTexture(), w, h }; this.textures.set(key, t); }
-    t.w = w; t.h = h;
+    t.w = w; t.h = h; t.raw = false; t.used = this.drawn;
     gl.bindTexture(gl.TEXTURE_2D, t.tex);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
@@ -680,10 +822,81 @@ export class Renderer {
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
-    if (t.w === w && t.h === h && (t as Tex & { raw?: boolean }).raw) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    if (t.w === w && t.h === h && t.raw) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
     else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
-    t.w = w; t.h = h;
-    (t as Tex & { raw?: boolean }).raw = true;
+    Object.assign(t, { w, h, raw: true, used: this.drawn });
+  }
+
+  /** Scratch plane textures for uploadYuv, and the target it draws through. */
+  private yuv: { y: WebGLTexture; cb: WebGLTexture; cr: WebGLTexture; fbo: WebGLFramebuffer; size: string } | null = null;
+
+  /** Upload a planar YUV frame (top row first) under `key`, converted to RGB on the GPU. */
+  uploadYuv(key: string, data: Uint8Array, w: number, h: number, src: YuvFrame) {
+    const gl = this.gl;
+    const ten = src.format === 'yuv420p10le', sub = src.format !== 'yuv444p';
+    const cw = sub ? w >> 1 : w, ch = sub ? h >> 1 : h;
+    const plane = () => {
+      const t = this.newTexture();
+      for (const f of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, f, gl.NEAREST); // integer textures
+      return t;
+    };
+    const Y = (this.yuv ??= { y: plane(), cb: plane(), cr: plane(), fbo: gl.createFramebuffer()!, size: '' });
+    const size = `${src.format} ${w}x${h}`, fresh = Y.size !== size;
+    Y.size = size;
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    const px: ArrayBufferView = ten ? new Uint16Array(data.buffer, data.byteOffset, data.byteLength >> 1) : data;
+    const type = ten ? gl.UNSIGNED_SHORT : gl.UNSIGNED_BYTE;
+    ([[Y.y, w, h, 0], [Y.cb, cw, ch, w * h], [Y.cr, cw, ch, w * h + cw * ch]] as const).forEach(([tex, pw, ph, at], i) => {
+      gl.activeTexture(gl.TEXTURE0 + i);
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      if (fresh) gl.texImage2D(gl.TEXTURE_2D, 0, ten ? gl.R16UI : gl.R8UI, pw, ph, 0, gl.RED_INTEGER, type, px, at);
+      else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, pw, ph, gl.RED_INTEGER, type, px, at);
+    });
+
+    let t = this.textures.get(key);
+    if (!t || !t.raw || t.w !== w || t.h !== h) {
+      if (t) gl.deleteTexture(t.tex);
+      gl.activeTexture(gl.TEXTURE3);
+      t = { tex: this.newTexture(), w, h, raw: true };
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      this.textures.set(key, t);
+    }
+    t.used = this.drawn;
+    const P = this.program1('yuv', YUV_FRAG);
+    const { offs, mat } = yuvToRgb(src.matrix, src.full, ten ? 10 : 8);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, Y.fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.tex, 0);
+    gl.viewport(0, 0, w, h);
+    gl.disable(gl.BLEND);
+    gl.useProgram(P.p);
+    gl.uniform1i(P.u.uY, 0);
+    gl.uniform1i(P.u.uCb, 1);
+    gl.uniform1i(P.u.uCr, 2);
+    gl.uniform1i(P.u.uSub, sub ? 1 : 0);
+    gl.uniform1f(P.u.uUnitV, 1 / (ten ? 1023 : 255));
+    gl.uniform3fv(P.u.uOffs, offs);
+    gl.uniformMatrix3fv(P.u.uMat, false, mat);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.activeTexture(gl.TEXTURE0);
+  }
+
+  /** Counts draw() calls: textures remember the last one that used them. */
+  private drawn = 0;
+  get hasDrawn() {
+    return this.drawn > 0;
+  }
+
+  /** Free the textures the last frame didn't use, oldest first, until the rest of them fit in `spare` bytes. */
+  trimTextures(spare: number) {
+    let all = 0;
+    for (const t of this.textures.values()) all += t.w * t.h * 4;
+    if (all <= spare) return;
+    const idle = [...this.textures].filter(([, t]) => (t.used ?? 0) < this.drawn - 1).sort((a, b) => (b[1].used ?? 0) - (a[1].used ?? 0));
+    let sum = 0;
+    for (const [key, t] of idle) if ((sum += t.w * t.h * 4) > spare) this.dropTexture(key);
   }
 
   dropTexture(key: string) {
@@ -724,7 +937,7 @@ export class Renderer {
       this.keepAlpha = false;
     }
     this.copy(comp, t);
-    this.textures.set(key, { tex: t.tex, w: W, h: H });
+    this.textures.set(key, { tex: t.tex, w: W, h: H, used: this.drawn });
   }
 
   textureKeys() {
@@ -756,6 +969,7 @@ export class Renderer {
     const gl = this.gl;
     const t = this.textures.get(l.key);
     if (!t) return null;
+    t.used = this.drawn;
     const effects = (l.effects ?? []).filter((fx) => this.pass('fx', fx.id));
     const canvasM = this.boxMatrix(l.box);
     const k = target.w / this.projW;
@@ -819,6 +1033,7 @@ export class Renderer {
     gl.uniform1f(u.uClipLutSize, clip ? clip.size : this.lutSize);
     gl.uniform1i(u.uUseClipLut, clip ? 1 : 0);
     const matte = src && l.matte ? this.textures.get(l.matte) : undefined;
+    if (matte) matte.used = this.drawn;
     gl.activeTexture(gl.TEXTURE3);
     gl.bindTexture(gl.TEXTURE_2D, matte ? matte.tex : this.blank);
     gl.uniform1i(u.uMatte, 3);
@@ -1053,6 +1268,7 @@ export class Renderer {
    */
   draw(frame: FrameDesc, toScreen = true) {
     const gl = this.gl;
+    if (this.lost) return;
     const W = this.canvas.width;
     const splitPx = this.bypass ? 1e9 : this.split >= 0 ? this.split * W : -1;
     const T = this.targets;
@@ -1079,6 +1295,7 @@ export class Renderer {
     gl.uniform1i(F.u.uOverlay, toScreen ? Renderer.overlay.mode : 0);
     gl.uniform1f(F.u.uZebra, Renderer.overlay.zebra);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    this.drawn++;
     this.lastComp = comp;
     this.lastSplit = splitPx;
     if (toScreen) Renderer.afterScreenDraw?.(this);
@@ -1202,7 +1419,70 @@ export class Renderer {
     return buf;
   }
 
+  // ------------------------------------------------------------ asynchronous read-back (export)
+
+  /** Read-backs on their way from the GPU, oldest first, and buffers to reuse. */
+  private reads: { busy: { pbo: WebGLBuffer; sync: WebGLSync }[]; free: WebGLBuffer[] } | null = null;
+
+  /** Start reading the last draw(frame, false) back in the encoder's layout; takeRead hands it over later. */
+  startRead(o: ReadLayout) {
+    const gl = this.gl;
+    const cols = o.nv12 ? o.w / 2 : o.w, rows = o.nv12 ? Math.ceil(o.h * 0.75) : o.h;
+    let from = this.targets.out, pack: Target | null = null;
+    if (o.nv12 || o.w !== from.w || o.h !== from.h) {
+      pack = this.acquire(cols, rows);
+      const P = this.program1('pack', PACK_FRAG);
+      this.bindTarget(pack);
+      gl.disable(gl.BLEND);
+      gl.useProgram(P.p);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, from.tex);
+      gl.uniform1i(P.u.uPic, 0);
+      gl.uniform2i(P.u.uOut, o.w, o.h);
+      gl.uniform2i(P.u.uAt, o.x, o.y);
+      gl.uniform1i(P.u.uCols, cols);
+      gl.uniform1i(P.u.uNv12, o.nv12 ? 1 : 0);
+      gl.uniform4fv(P.u.uBar, o.bar);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      from = pack;
+    }
+    const bytes = cols * rows * 4;
+    const R = (this.reads ??= { busy: [], free: [] });
+    const pbo = R.free.pop() ?? gl.createBuffer()!;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, from.fbo);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo);
+    gl.bufferData(gl.PIXEL_PACK_BUFFER, bytes, gl.STREAM_READ);
+    gl.readPixels(0, 0, cols, rows, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.release(pack);
+    R.busy.push({ pbo, sync: gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)! });
+    gl.flush();
+  }
+
+  /** Read-backs that haven't been taken yet. */
+  get readsPending() {
+    return this.reads?.busy.length ?? 0;
+  }
+
+  /** Copy the oldest read-back into `out` if the GPU has finished it (returns false if not yet). */
+  takeRead(out: Uint8Array): boolean {
+    const gl = this.gl, R = this.reads;
+    if (!R?.busy.length) return false;
+    const { pbo, sync } = R.busy[0];
+    const st = gl.clientWaitSync(sync, 0, 0);
+    if (st !== gl.ALREADY_SIGNALED && st !== gl.CONDITION_SATISFIED) return false;
+    R.busy.shift();
+    gl.deleteSync(sync);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo);
+    gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, out);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    R.free.push(pbo);
+    return true;
+  }
+
   dispose() {
+    this.disposed = true;
     const ext = this.gl.getExtension('WEBGL_lose_context');
     ext?.loseContext();
   }

@@ -94,19 +94,19 @@ export const TRANSITIONS: TransitionDef[] = [
   },
   {
     id: 'wipe-left', name: 'Wipe left', category: 'Wipe',
-    glsl: t(`vec4 transition(vec2 uv) { float e = 0.03; float p = easeIO(uProgress); float m = smoothstep(p * (1.0 + e) - e, p * (1.0 + e), 1.0 - uv.x); return mix(from(uv), to(uv), m); }`),
+    glsl: t(`vec4 transition(vec2 uv) { float e = 0.03; float p = easeIO(uProgress); float m = smoothstep(p * (1.0 + e) - e, p * (1.0 + e), 1.0 - uv.x); return mix(to(uv), from(uv), m); }`),
   },
   {
     id: 'wipe-right', name: 'Wipe right', category: 'Wipe',
-    glsl: t(`vec4 transition(vec2 uv) { float e = 0.03; float p = easeIO(uProgress); float m = smoothstep(p * (1.0 + e) - e, p * (1.0 + e), uv.x); return mix(from(uv), to(uv), m); }`),
+    glsl: t(`vec4 transition(vec2 uv) { float e = 0.03; float p = easeIO(uProgress); float m = smoothstep(p * (1.0 + e) - e, p * (1.0 + e), uv.x); return mix(to(uv), from(uv), m); }`),
   },
   {
     id: 'wipe-down', name: 'Wipe down', category: 'Wipe',
-    glsl: t(`vec4 transition(vec2 uv) { float e = 0.03; float p = easeIO(uProgress); float m = smoothstep(p * (1.0 + e) - e, p * (1.0 + e), uv.y); return mix(from(uv), to(uv), m); }`),
+    glsl: t(`vec4 transition(vec2 uv) { float e = 0.03; float p = easeIO(uProgress); float m = smoothstep(p * (1.0 + e) - e, p * (1.0 + e), uv.y); return mix(to(uv), from(uv), m); }`),
   },
   {
     id: 'diagonal', name: 'Diagonal wipe', category: 'Wipe',
-    glsl: t(`vec4 transition(vec2 uv) { float d = (uv.x + uv.y) / 2.0; float e = 0.05; float p = easeIO(uProgress); float m = smoothstep(p * (1.0 + e) - e, p * (1.0 + e), d); return mix(from(uv), to(uv), m); }`),
+    glsl: t(`vec4 transition(vec2 uv) { float d = (uv.x + uv.y) / 2.0; float e = 0.05; float p = easeIO(uProgress); float m = smoothstep(p * (1.0 + e) - e, p * (1.0 + e), d); return mix(to(uv), from(uv), m); }`),
   },
   {
     id: 'circle', name: 'Circle open', category: 'Shape',
@@ -230,7 +230,7 @@ export const TRANSITIONS: TransitionDef[] = [
   },
   {
     id: 'wipe-up', name: 'Wipe up', category: 'Wipe',
-    glsl: t(`vec4 transition(vec2 uv) { float e = 0.03; float p = easeIO(uProgress); float m = smoothstep(p * (1.0 + e) - e, p * (1.0 + e), 1.0 - uv.y); return mix(from(uv), to(uv), m); }`),
+    glsl: t(`vec4 transition(vec2 uv) { float e = 0.03; float p = easeIO(uProgress); float m = smoothstep(p * (1.0 + e) - e, p * (1.0 + e), 1.0 - uv.y); return mix(to(uv), from(uv), m); }`),
   },
   {
     id: 'clock', name: 'Clock wipe', category: 'Wipe',

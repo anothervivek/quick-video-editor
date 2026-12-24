@@ -85,6 +85,7 @@ export async function copyArgs({ w, h, rate, crf = 18, software = false }) {
 export async function warmEncoders() {
   for (const codec of ['h264', 'hevc']) {
     const encoder = await pickEncoder(codec);
+    if (encoder) await pickEncoder(codec, 3840, 2160);
     if (encoder) console.log(`  ${codec} encoder: ${NAMES[familyOf(encoder)]}`);
     else console.warn(`No hardware ${codec} encoder; exports will use the software encoder`);
   }

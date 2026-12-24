@@ -6,7 +6,7 @@ import type { MediaItem } from './api';
 import { DEFAULT_PARAMS, GradeParams, bakeGrade } from './grade';
 import { Lut3D } from './lut';
 import {
-  Box, Clip, ClipAdjust, DEFAULT_ADJUST, Project, clipDur, clipEnd, fadeAt, isFilter, layerBox, prevAdjacent, visibleAt,
+  Box, Clip, ClipAdjust, DEFAULT_ADJUST, Project, clipDur, clipEnd, fadeAt, isFilter, layerBox,
 } from './project';
 import { animOffset, applyKeyframes, sourceTimeAt } from './anim';
 import { activeWordAt, clipBox, rawSourceSize, renderTextCanvas } from './layout';
@@ -219,6 +219,51 @@ function nestedPicture(c: Clip, t: number, st: ComposeState, r: Renderer, src: S
   return 'nest:' + c.id;
 }
 
+// ---------------------------------------------------------------- timing
+
+/** When a clip plays and shows, transition pads included. */
+export interface Timed { clip: Clip; from: number; to: number; end: number; prev?: Clip }
+interface Timing { all: Timed[]; shown: Timed[] }
+
+const timings = new WeakMap<Project, Timing>();
+const NEAR = 1 / 120; // clips closer than this are adjacent (as in project.ts)
+
+/**
+ * When every clip of a project plays, worked out once per project version
+ * (projects are never changed in place). `shown` holds the visual clips in
+ * drawing order, bottom track first: the same clips as project.ts visibleAt.
+ */
+export function timing(p: Project): Timing {
+  let hit = timings.get(p);
+  if (hit) return hit;
+  const byTrack = new Map<string, Timed[]>();
+  const all = p.clips.map((clip): Timed => {
+    const end = clipEnd(clip), t: Timed = { clip, from: clip.start, to: end, end };
+    const row = byTrack.get(clip.track);
+    if (row) row.push(t); else byTrack.set(clip.track, [t]);
+    return t;
+  });
+  for (const row of byTrack.values()) {
+    if (!row.some((t) => t.clip.transition)) continue;
+    for (const t of row) {
+      t.prev = row.find((o) => o !== t && Math.abs(o.end - t.clip.start) < NEAR)?.clip;
+      const next = row.find((o) => o !== t && Math.abs(o.clip.start - t.end) < NEAR)?.clip;
+      if (t.clip.transition && t.prev) t.from -= t.clip.transition.dur / 2;
+      if (next?.transition) t.to += next.transition.dur / 2;
+    }
+  }
+  const shown: Timed[] = [];
+  for (let i = p.tracks.length - 1; i >= 0; i--) {
+    const tr = p.tracks[i];
+    if (tr.type !== 'audio' && !tr.hidden) shown.push(...(byTrack.get(tr.id) ?? []));
+  }
+  hit = { all, shown };
+  timings.set(p, hit);
+  return hit;
+}
+
+const showingAt = (p: Project, t: number) => timing(p).shown.filter((x) => t >= x.from && t < x.to);
+
 // ---------------------------------------------------------------- frame
 
 /** Everything visible at timeline time t (disabled clips are skipped). */
@@ -226,15 +271,13 @@ export function composeFrame(t: number, st0: ComposeState, r: Renderer, src: Sou
   const p = playable(st0.project);
   const st = p === st0.project ? st0 : { ...st0, project: p };
   const items: FrameItem[] = [];
-  const visible = visibleAt(p, t);
+  const visible = showingAt(p, t);
 
   // Clips in an active transition are drawn as a pair.
   const pairs = new Map<string, { from: Clip; to: Clip; progress: number }>(); // keyed by the incoming clip
   const paired = new Set<string>();
-  for (const c of visible) {
-    if (!c.transition) continue;
-    const prev = prevAdjacent(p, c);
-    if (!prev) continue;
+  for (const { clip: c, prev } of visible) {
+    if (!c.transition || !prev) continue;
     const d = c.transition.dur;
     const t0 = c.start - d / 2;
     if (t < t0 || t >= t0 + d) continue;
@@ -242,7 +285,7 @@ export function composeFrame(t: number, st0: ComposeState, r: Renderer, src: Sou
     paired.add(prev.id);
   }
 
-  for (const c of visible) {
+  for (const { clip: c } of visible) {
     if (paired.has(c.id) && !pairs.has(c.id)) continue; // drawn with its successor
     if (isFilter(c)) {
       const intensity = fadeAt(c, t) * (c.opacity / 100);
@@ -300,7 +343,7 @@ function background(t: number, st: ComposeState, r: Renderer, src: SourceProvide
     return { mode: 'image', blur: 0, layer: { key, box, opacity: 1, blend: 'normal', graded: false, flipH: false, flipV: false } };
   }
   // Blur: the lowest video/photo under the playhead, cover-fitted and blurred.
-  const base = visibleAt(p, t).find((c) => (c.kind === 'video' || c.kind === 'image') && t >= c.start && t < clipEnd(c));
+  const base = showingAt(p, t).map((x) => x.clip).find((c) => (c.kind === 'video' || c.kind === 'image') && t >= c.start && t < clipEnd(c));
   if (!base) return undefined;
   const res = resolveLayer(base, t, st, r, src);
   if (!res) return undefined;
