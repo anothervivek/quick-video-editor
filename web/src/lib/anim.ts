@@ -145,6 +145,9 @@ export function sourceTimeAt(c: Clip, local: number): number {
   return c.reverse ? c.out - u * span : c.in + u * span;
 }
 
+/** Halfway between two source frames the later one shows, in the preview and the export: added (in frames) before rounding. */
+export const TIE = 0.02;
+
 /** Timeline seconds after the clip start at which the source reaches `src` (inverse of sourceTimeAt, constant speed only). */
 export function localTimeOf(c: Clip, src: number): number {
   const span = c.out - c.in;

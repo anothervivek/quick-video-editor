@@ -101,6 +101,42 @@ test('the picture comes back after the graphics context is lost', async () => {
   assert.ok(r.now > 20, `brightness ${r.now}, was ${r.was}`);
 });
 
+test('a player used again starts clean: its own picture, speed and sound', async () => {
+  const r = await page.evaluate(async () => {
+    const q = __qveDebug, P = q.project, wait = (ms) => new Promise((x) => setTimeout(x, ms));
+    const show = async (media, patch) => {
+      const tr = q.editor.get().project.tracks.find((t) => t.type === 'media');
+      const c = P.newClip('video', tr.id, 0, 3, { media, in: 0, out: 3, ...patch });
+      q.setProject((p) => ({ ...p, clips: [c] }));
+      q.actions.seek(0.5);
+      await wait(700);
+      q.engine.play();
+      let loud = 0;
+      for (let i = 0; i < 16; i++) { await wait(50); loud = Math.max(loud, ...(q.engine.meterLevels('master') ?? [0])); }
+      const el = q.engine.elementFor(c.id), t = q.editor.get().time;
+      const out = { el, src: el.currentSrc, w: el.videoWidth, rate: el.playbackRate, off: Math.abs(el.currentTime - t * (patch.speed ?? 1)), loud };
+      q.engine.pause();
+      return out;
+    };
+    const none = async () => { q.setProject((p) => ({ ...p, clips: [] })); await wait(200); };
+    await none();
+    const x = await show('landscape.mp4', { speed: 2, out: 6, volume: 0 });
+    await none();
+    const y = await show('vertical.mp4', {});
+    await none();
+    const z = await show('landscape.mp4', {});
+    const all = [x, y, z].map(({ el, src, ...o }) => ({ ...o, src: src.slice(-60) }));
+    return { all, same: x.el === y.el && y.el === z.el, light: __light() };
+  });
+  const [x, y, z] = r.all, note = JSON.stringify(r);
+  assert.ok(r.same, 'one element for all three ' + note);
+  assert.deepEqual([x.w, y.w, z.w], [1920, 1080, 1920], note);
+  assert.deepEqual([x.rate, y.rate, z.rate], [2, 1, 1], note);
+  assert.ok(x.off < 0.3 && y.off < 0.15 && z.off < 0.15, note);
+  assert.ok(x.loud < 0.01 && y.loud > 0.03 && z.loud > 0.03, note);
+  assert.ok(r.light > 20, note);
+});
+
 test('no errors along the way', () => {
   assert.deepEqual(a.errors.filter((e) => !/photo\.jpg\/thumb|status of 500|CONTEXT_LOST|context lost/i.test(e)), []);
 });
