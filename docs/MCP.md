@@ -90,7 +90,7 @@ The server instructions tell the assistant about this. Turning the switch off se
 
 **Sync and multicam**: `sync_by_audio`, `create_multicam`, `switch_angle`, `set_multicam_audio`, `list_multicams`
 
-**Color**: `auto_color`, `match_color`, `copy_color`, `reset_color`, `measure_color` (scope numbers for a clip or the preview), `show_scopes`. Wheels, curves and HSL are set with `set_clip_properties` (`adjust.wheels`, `adjust.curves`, `adjust.hsl`; partial values merge)
+**Color**: `list_looks`, `apply_look` (49 built-in looks or a shared look code, stacked on the clip's own corrections, with an amount), `auto_color`, `match_color`, `copy_color`, `reset_color`, `measure_color` (scope numbers for a clip or the preview), `show_scopes`. Wheels, curves and HSL are set with `set_clip_properties` (`adjust.wheels`, `adjust.curves`, `adjust.hsl`; partial values merge)
 
 **Versions and missing media**: `list_versions`, `save_version`, `restore_version`, `list_missing_media`, `relink_media`. Before any destructive assistant edit the app keeps a safety version (reason `assistant`). Screen and camera recording has no tool on purpose: it captures the person's screen, so they start it themselves.
 

@@ -480,6 +480,46 @@ export const AUDIO_PRESETS = [
     normalize: null,
   },
   {
+    id: 'vlog', name: 'Vlog voice', role: 'dialogue', hint: 'Bright and loud for phones',
+    fx: [['cut', { hp: 90 }], ['denoise', { amount: 30 }], ['eq', { f2: 300, g2: -2, f4: 4000, g4: 4, f6: 11000, g6: 3 }], ['comp', { threshold: -24, ratio: 4, makeup: 5 }], ['deess', { amount: 35 }], ['limit', { ceiling: -1 }]],
+    normalize: -14,
+  },
+  {
+    id: 'echoey-room', name: 'Echoey room fix', role: 'dialogue', hint: 'Less room echo and boom',
+    fx: [['isolate', { amount: 60 }], ['gate', { threshold: -42, reduction: 12, attack: 3, release: 160 }], ['eq', EQ_PRESETS[6].params], ['comp', { threshold: -22, ratio: 3, makeup: 3 }]],
+    normalize: -16,
+  },
+  {
+    id: 'asmr', name: 'Close & soft', role: 'dialogue', hint: 'Intimate, detailed, gentle',
+    fx: [['cut', { hp: 60 }], ['denoise', { amount: 45 }], ['eq', { f1: 120, g1: 2, f5: 7000, g5: 3, f6: 12000, g6: 4 }], ['comp', { threshold: -30, ratio: 2, attack: 15, release: 250, makeup: 6 }]],
+    normalize: -18,
+  },
+  {
+    id: 'deep-voice', name: 'Deep voice', role: 'dialogue', hint: 'Lower and fuller',
+    fx: [['pitch', { semitones: -3 }], ['eq', { f1: 120, g1: 3, f2: 350, g2: -2 }], ['comp', { threshold: -24, ratio: 3, makeup: 3 }]],
+    normalize: -16,
+  },
+  {
+    id: 'chipmunk', name: 'Chipmunk', role: 'dialogue', hint: 'High and squeaky',
+    fx: [['pitch', { semitones: 7 }], ['cut', { hp: 150 }]],
+    normalize: -16,
+  },
+  {
+    id: 'megaphone', name: 'Megaphone', role: 'dialogue', hint: 'Distant loudspeaker',
+    fx: [['cut', { hp: 600, lp: 3800, slope: 24 }], ['eq', { f3: 1800, g3: 8, q3: 1.2 }], ['comp', { threshold: -30, ratio: 8, makeup: 8 }], ['reverb', { size: 0.6, mix: 12, tone: 70 }]],
+    normalize: -16,
+  },
+  {
+    id: 'echo', name: 'Echo', role: 'sfx', hint: 'Repeats that trail off',
+    fx: [['delay', { time: 380, feedback: 45, mix: 35 }]],
+    normalize: null,
+  },
+  {
+    id: 'underwater', name: 'Underwater', role: 'sfx', hint: 'Muffled and far away',
+    fx: [['cut', { hp: 0, lp: 600, slope: 24 }], ['reverb', { size: 1.6, mix: 30, tone: 15 }]],
+    normalize: null,
+  },
+  {
     id: 'ambience', name: 'Background ambience', role: 'ambience', hint: 'Wide, low and out of the way',
     fx: [['cut', { hp: 60 }], ['stereo', { width: 140 }]],
     normalize: -28, duck: { on: true, amount: 6 },
