@@ -76,6 +76,27 @@ test('transcript: fillers come out of the video, and back with undo', async () =
   assert.equal((await a.project()).clips.length, 1);
 });
 
+test('transcript: cut words and only some of them put back stay on whole frames', async () => {
+  const off = () => a.page.evaluate(() => {
+    const q = window.__qveDebug, p = q.editor.get().project;
+    return p.clips.flatMap((c) => [c.start, q.project.clipEnd(c)]).filter((t) => Math.abs(t * p.canvas.fps - Math.round(t * p.canvas.fps)) > 1e-3);
+  });
+  for (const speed of [1, 1.37]) {
+    await a.reset();
+    await say('landscape.mp4', 'Hello there um this is the first line uh of our nice little test today', 0.313);
+    const id = await a.add('landscape.mp4');
+    await a.tool('set_clip_properties', { clip_ids: [id], properties: { speed } });
+    await a.tool('trim_clip', { clip_id: id, end: 8 });
+    await a.tool('cut_words', { phrase: 'is the first line' });
+    assert.deepEqual(await off(), [], `cut at speed ${speed}`);
+    for (const phrase of ['the first', 'is', 'line']) {
+      await a.tool('restore_words', { phrase });
+      assert.deepEqual(await off(), [], `"${phrase}" back at speed ${speed}`);
+    }
+    assert.equal((await a.project()).clips.length, 1, 'all back in one piece');
+  }
+});
+
 test('rough cut: lines in script order, missing ones reported', async () => {
   await a.reset();
   await say('landscape.mp4', 'Hello there um this is the first line uh of our nice little test today');

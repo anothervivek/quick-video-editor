@@ -10,7 +10,7 @@ import * as actions from '../actions';
 import { addMedia, seek, select, TEXT_PRESETS, TEXT_DURATION } from '../actions';
 import { getPath } from '../anim';
 import {
-  ASPECT_PRESETS, Clip, DEFAULT_ADJUST, DEFAULT_CHROMA, DEFAULT_MASK, DEFAULT_TEXT, Keyframe, Project, TextStyle, canvasFor, clipDur, clipEnd, collides, fpsOf, freeStart,
+  ASPECT_PRESETS, Clip, DEFAULT_ADJUST, DEFAULT_CHROMA, DEFAULT_MASK, DEFAULT_TEXT, Keyframe, Project, TextStyle, canvasFor, clipDur, clipEnd, collides, fpsOf, frameCeil, frameFloor, freeStart,
   insertTrack, newClip, newTrack, projectDuration, toFrame, trackAccepts, aspectOf,
 } from '../project';
 import {
@@ -260,7 +260,9 @@ defineTools([
       if (t!.locked) fail(`Track ${track} is locked`);
       const dur = clipDur(c), start = onFrame(a.start);
       if (collides(p0, track, start, start + dur, new Set([c.id]))) {
-        const free = freeStart(p0, track, start, dur, new Set([c.id]));
+        const near = freeStart(p0, track, start, dur, new Set([c.id]));
+        // Next to a clip that ends between frames, only the frame after or before it is free.
+        const free = near === null ? null : [toFrame, frameCeil, frameFloor].map((f) => f(near, fpsOf(p0))).find((s) => s >= 0 && !collides(p0, track, s, s + dur, new Set([c.id]))) ?? null;
         fail(`That overlaps another clip on the track${free !== null ? `; the nearest free start is ${free.toFixed(2)} s` : ''}. Use another track, or delete/trim the clip in the way.`);
       }
       setProject((q) => clampTransitions(applyLinkage(q, { ...q, clips: q.clips.map((x) => (x.id === c.id ? { ...x, start, track } : x)) })));

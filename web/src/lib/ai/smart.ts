@@ -4,7 +4,7 @@
 
 import { editor, setProject } from '../editor';
 import { select } from '../actions';
-import { Clip, Marker, Project, clipDur, clipEnd, uid } from '../project';
+import { Clip, Marker, Project, clipDur, clipEnd, fpsOf, toFrame, uid } from '../project';
 import { localTimeOf, splitClip } from '../anim';
 import { aiApi, transcribe } from './api';
 import { isFiller } from './captions';
@@ -28,9 +28,12 @@ function localOf(c: Clip, src: number) {
   return Math.max(0, Math.min(clipDur(c), localTimeOf(c, Math.max(c.in, Math.min(c.out, src)))));
 }
 
-/** Split a clip at clip-local times. Returns the pieces, left to right (the first keeps the clip's id). */
-export function splitAtLocal(c: Clip, locals: number[]): Clip[] {
-  const cuts = [...new Set(locals.map((t) => Math.round(t * 1000) / 1000))]
+/** The clip-local time of the whole timeline frame nearest to a clip-local time. */
+const localFrame = (c: Clip, local: number, fps: number) => toFrame(c.start + local, fps) - c.start;
+
+/** Split a clip at clip-local times, on whole frames. Returns the pieces, left to right (the first keeps the clip's id). */
+export function splitAtLocal(c: Clip, locals: number[], fps: number): Clip[] {
+  const cuts = [...new Set(locals.map((t) => localFrame(c, t, fps)))]
     .filter((t) => t > MIN_PIECE && t < clipDur(c) - MIN_PIECE)
     .sort((a, b) => a - b);
   const pieces: Clip[] = [];
@@ -49,16 +52,20 @@ export function splitAtLocal(c: Clip, locals: number[]): Clip[] {
 /**
  * Remove source-time ranges from a clip and close the gaps: the remaining
  * pieces are packed together and later clips on the same track move left.
+ * Cuts land on whole frames, so other clips can be placed right against them.
  * Returns the removed timeline duration.
  */
 export function cutRanges(clipId: string, ranges: { t0: number; t1: number }[], key?: string): number {
   const c0 = editor.get().project.clips.find((x) => x.id === clipId);
   if (!c0) return 0;
   if (c0.reverse) throw new Error('Turn off Reverse on this clip first');
+  const fps = fpsOf(editor.get().project);
   // Ranges -> merged clip-local intervals.
   const loc = ranges
     .map((r) => [localOf(c0, r.t0), localOf(c0, r.t1)] as [number, number])
     .filter(([a, b]) => b - a > 0.02)
+    .map(([a, b]) => [localFrame(c0, a, fps), localFrame(c0, b, fps)] as [number, number])
+    .filter(([a, b]) => b > a)
     .sort((a, b) => a[0] - b[0]);
   const merged: [number, number][] = [];
   for (const r of loc) {
@@ -68,7 +75,7 @@ export function cutRanges(clipId: string, ranges: { t0: number; t1: number }[], 
   }
   if (!merged.length) return 0;
   const dur = clipDur(c0);
-  const pieces = splitAtLocal(c0, merged.flat());
+  const pieces = splitAtLocal(c0, merged.flat(), fps);
   // Keep the pieces whose middle is outside every removed range.
   let at = 0;
   const kept: Clip[] = [];
@@ -131,7 +138,7 @@ export async function splitScenes(threshold = 0.3): Promise<string> {
   const { cuts } = await aiApi.scenes(c.media!, c.in, c.out, threshold);
   const locals = cuts.filter((t) => t > c.in + 0.05 && t < c.out - 0.05).map((t) => localOf(c, t));
   if (!locals.length) return 'No scene changes found. Try a lower sensitivity value.';
-  const pieces = splitAtLocal(c, locals);
+  const pieces = splitAtLocal(c, locals, fpsOf(editor.get().project));
   setProject((p) => ({ ...p, clips: [...p.clips.filter((x) => x.id !== c.id), ...pieces] }));
   select(pieces.map((x) => x.id));
   return `Split into ${pieces.length} scenes`;

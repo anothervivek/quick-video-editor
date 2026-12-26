@@ -4,7 +4,7 @@
 // MCP tools, tests).
 
 import { splitClip } from '../anim';
-import { Clip, Project, clipDur, clipEnd, uid } from '../project';
+import { Clip, Project, clipDur, clipEnd, fpsOf, toFrame, uid } from '../project';
 import { trimClip } from '../timeline-actions';
 
 const EPS = 1e-4;
@@ -63,9 +63,10 @@ export function removeTimeRange(p: Project, t0: number, t1: number, keepWhole?: 
   return { ...p, clips, markers };
 }
 
-/** Remove several timeline ranges (merged first, removed from the last to the first). Returns the project and seconds removed. */
+/** Remove several timeline ranges (merged, put on whole frames, removed from the last to the first). Returns the project and seconds removed. */
 export function removeTimeRanges(p: Project, ranges: { t0: number; t1: number }[], keepWhole?: (c: Clip) => boolean): { project: Project; removed: number } {
-  const merged = mergeRanges(ranges);
+  const fps = fpsOf(p);
+  const merged = mergeRanges(mergeRanges(ranges).map((r) => ({ t0: toFrame(r.t0, fps), t1: toFrame(r.t1, fps) })));
   let out = p;
   let removed = 0;
   for (let i = merged.length - 1; i >= 0; i--) {
@@ -89,7 +90,8 @@ export function timebase(p: Project, c: Clip): { key: string; zero: number } | n
 }
 
 const plainSpeed = (c: Clip) => !c.curve || c.curve.length < 2;
-const rate = (c: Clip) => (plainSpeed(c) ? c.speed || 1 : (c.out - c.in) / Math.max(1e-6, clipDur(c)));
+/** Source seconds per timeline second. */
+export const rate = (c: Clip) => (plainSpeed(c) ? c.speed || 1 : (c.out - c.in) / Math.max(1e-6, clipDur(c)));
 
 /** Can b be joined onto a (same source, continuous, same look)? */
 function joinable(a: Clip, b: Clip): boolean {

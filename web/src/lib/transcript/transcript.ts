@@ -12,12 +12,12 @@ import { editor, labelNext, setProject, toast } from '../editor';
 import { seek } from '../actions';
 import { localTimeOf } from '../anim';
 import { createStore } from '../store';
-import { Clip, Project, SpeakerTag, TranscriptMeta, clipDur, clipEnd } from '../project';
+import { Clip, Project, SpeakerTag, TranscriptMeta, clipDur, clipEnd, fpsOf } from '../project';
 import { Word, transcribe } from '../ai/api';
 import { isFiller, toPhrases } from '../ai/captions';
 import { mainTrack } from '../timeline-actions';
 import { roleOf } from '../audio/fx';
-import { mergeRanges, removeTimeRanges, restoreSource, timebase } from './ripple';
+import { mergeRanges, removeTimeRanges, restoreSource, timebase, rate } from './ripple';
 
 function pruneSelection() {
   editor.set((s) => ({ selection: s.selection.filter((id) => s.project.clips.some((c) => c.id === id)) }));
@@ -382,6 +382,16 @@ export function restoreWords(indices: number[]): number {
     // Snap to the gap edges when close, so pieces join up again.
     if (g0 - gap.g0 < 0.25) g0 = gap.g0;
     if (gap.g1 - g1 < 0.25) g1 = gap.g1;
+    // Part of a gap comes back as whole frames, and so does what is still missing, so every clip stays on its frame.
+    const lead = p0.clips.find((c) => c.id === (gap.a ?? gap.b));
+    if (lead && (g0 > gap.g0 || g1 < gap.g1)) {
+      const frame = rate(lead) / fpsOf(p0), up = (d: number) => Math.ceil(d / frame - 1e-3) * frame;
+      if (g1 === gap.g1) g0 = Math.max(gap.g0, g1 - up(g1 - g0));
+      else {
+        g0 = gap.g0 + Math.floor((g0 - gap.g0) / frame + 1e-3) * frame;
+        g1 = Math.min(gap.g1, g0 + up(g1 - g0));
+      }
+    }
     if (g1 > g0 + 0.01) jobs.push({ gap, g0, g1 });
   }
   if (!jobs.length) return 0;

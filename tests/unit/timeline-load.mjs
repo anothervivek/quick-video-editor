@@ -41,7 +41,7 @@ let loaded;
 export function load() {
   loaded ??= (async () => {
     browser();
-    const names = { editor: 'editor', project: 'project', actions: 'actions', timeline: 'timeline-actions', trim: 'trim-tools', groups: 'groups', tracks: 'track-tools', compound: 'compound', anim: 'anim', history: 'history', keymap: 'keymap', store: 'store', chapters: 'chapters', speedCurves: 'speed-curves', templates: 'templates', commands: 'commands', curves: 'curves' };
+    const names = { editor: 'editor', project: 'project', actions: 'actions', timeline: 'timeline-actions', trim: 'trim-tools', groups: 'groups', tracks: 'track-tools', compound: 'compound', anim: 'anim', history: 'history', keymap: 'keymap', store: 'store', chapters: 'chapters', speedCurves: 'speed-curves', templates: 'templates', commands: 'commands', curves: 'curves', smart: 'ai/smart', ripple: 'transcript/ripple' };
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qve-unit-'));
     const out = path.join(dir, 'lib.mjs');
     try {
