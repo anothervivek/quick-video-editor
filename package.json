@@ -2,7 +2,8 @@
   "name": "quick-video-editor",
   "productName": "Quick Video Editor",
   "private": true,
-  "version": "0.8.0",
+  "license": "MIT",
+  "version": "0.8.1",
   "description": "Desktop video editor: multi-track timeline, LUT color grading and stabilization",
   "author": "anothervivek",
   "type": "module",
@@ -41,6 +42,9 @@
     "react-dom": "^18.3.1",
     "typescript": "^5.6.3",
     "vite": "^6.4.6"
+  },
+  "overrides": {
+    "tar": "^8.2.2"
   },
   "build": {
     "appId": "co.quickvideoeditor.app",

@@ -228,7 +228,7 @@ export function registerMcp(app, { onNeedWindow } = {}) {
       },
       required: ['paths'],
     },
-    annotations: { destructiveHint: false, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     async run(args, ctx) {
       const names = [];
       const problems = [];

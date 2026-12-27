@@ -175,5 +175,8 @@ The preview and the export use the same WebGL compositor (`web/src/lib/renderer.
 
 `npm run samples` regenerates the example LUTs in `luts/Examples`.
 
+## License
+The code is under the [MIT License](LICENSE). It does not cover the color looks in `luts/` outside `luts/Examples`, or the parts made by others that the app comes with or downloads, which keep their own licenses: among them FFmpeg (`ffmpeg-static`, GPL-3.0-or-later), ffprobe (LGPL-2.1) and the AI models listed above.
+
 ---
 Made with ❤️ by [@anothervivek](https://anothervivek.com). Feedback and anything else: hello@anothervivek.com
