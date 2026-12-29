@@ -1,6 +1,6 @@
 import { memo, useEffect, useState } from 'react';
-import { Activity, AudioLines, Diamond, EyeOff, Layers, Link2, Repeat, Snowflake, Sparkles, Type, VolumeX } from 'lucide-react';
-import { useEditor } from '../../lib/editor';
+import { Activity, Aperture, AudioLines, Diamond, EyeOff, Layers, Link2, Repeat, Snowflake, Sparkles, Type, VolumeX } from 'lucide-react';
+import { editor, useEditor } from '../../lib/editor';
 import { seek } from '../../lib/actions';
 import { api, MediaItem } from '../../lib/api';
 import { Clip, Sequence, clipDur, clipEnd } from '../../lib/project';
@@ -9,7 +9,7 @@ import { colorById } from '../../lib/track-tools';
 import { keyframeTimes, sourceTimeAt } from '../../lib/anim';
 import { loadSticker, stickerById, stickerCanvas } from '../../lib/stickers';
 import { effectName } from '../../lib/timeline-actions';
-import { effectById } from '../../lib/effects';
+import { effectNames } from '../../lib/shader-defs';
 import { stabOf } from '../../lib/stabilize';
 import { SmoothBadge } from '../inspector/SmoothSlowMo';
 import { fmtTime } from '../Controls';
@@ -58,7 +58,7 @@ const BARE_W = 10;
 export function clipLabel(c: Clip): string {
   if (c.kind === 'text') return c.text?.content.split('\n')[0] || 'Text';
   if (c.kind === 'sticker') { const d = stickerById(c.sticker ?? ''); return d && !d.emoji ? d.name : 'Sticker'; }
-  if (c.kind === 'effect') return effectName(c);
+  if (c.kind === 'effect' || c.kind === 'shader') return effectName(c);
   if (c.kind === 'compound') return 'Compound clip';
   return c.media ?? '';
 }
@@ -73,7 +73,8 @@ export const ClipBlock = memo(function ClipBlock({ clip, pps, selected, focus, i
   const dur = clipDur(clip);
   const w = Math.max(2, dur * pps);
   to = Math.min(to, w);
-  const label = clip.kind === 'compound' ? seq?.name ?? 'Compound clip' : clipLabel(clip);
+  const shaderName = useEditor((s) => s.project.shaders?.[clip.effect?.id ?? '']?.name); // follows a rename
+  const label = shaderName ?? (clip.kind === 'compound' ? seq?.name ?? 'Compound clip' : clipLabel(clip));
   const color = colorById(clip.color);
   const inner = height - 4;
   const narrow = w < 44;
@@ -108,6 +109,7 @@ export const ClipBlock = memo(function ClipBlock({ clip, pps, selected, focus, i
       <span className="tl-label">
         {clip.kind === 'text' && <Type size={11} strokeWidth={2} />}
         {clip.kind === 'effect' && <Sparkles size={11} strokeWidth={2} />}
+        {clip.kind === 'shader' && <Aperture size={11} strokeWidth={2} />}
         {clip.kind === 'compound' && <Layers size={11} strokeWidth={2} />}
         {clip.group && <Link2 size={10} strokeWidth={2.2} className="tlx-group-ico" />}
         {clip.disabled && <EyeOff size={11} strokeWidth={2} />}
@@ -116,7 +118,7 @@ export const ClipBlock = memo(function ClipBlock({ clip, pps, selected, focus, i
       {!narrow && (speedBadge || clip.reverse || clip.freeze || st || (clip.smooth && clip.smooth !== 'off') || audioOf(clip).mute || audioOf(clip).fx.length > 0 || clip.effects.length > 0) && (
         <span className="tlx-badges">
           {clip.effects.length > 0 && clip.kind !== 'effect' && (
-            <span className="tlx-badge tlx-fx-badge" title={'Effects: ' + clip.effects.map((e) => effectById(e.id)?.name ?? e.id).join(', ')}>
+            <span className="tlx-badge tlx-fx-badge" title={'Effects: ' + effectNames(editor.get().project, clip).join(', ')}>
               <Sparkles size={10} strokeWidth={2.2} />{clip.effects.length > 1 && <span className="num">{clip.effects.length}</span>}
             </span>
           )}
@@ -166,7 +168,7 @@ export const ClipBlock = memo(function ClipBlock({ clip, pps, selected, focus, i
   );
 });
 
-const NEST_COLORS: Record<string, string> = { video: '#3d7ea6', image: '#3f8f6b', text: '#c9a227', audio: '#2f9e6e', sticker: '#b0559a', effect: '#7d55c7', compound: '#5a6a8a' };
+const NEST_COLORS: Record<string, string> = { video: '#3d7ea6', image: '#3f8f6b', text: '#c9a227', audio: '#2f9e6e', sticker: '#b0559a', effect: '#7d55c7', compound: '#5a6a8a', shader: '#7d55c7', model: '#4a86a8' };
 
 /** A compound clip's content in miniature: one thin row per nested track. */
 function NestView({ clip, seq, pps, from, to, h }: { clip: Clip; seq: Sequence; pps: number; from: number; to: number; h: number }) {

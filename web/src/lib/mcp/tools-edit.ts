@@ -31,6 +31,7 @@ import * as engine from '../engine';
 import { KEY_ITEM, MAX_KEYS, checkProperty, readKeys, round, withKeys } from './keys';
 import { shaderValues, useShader } from './shader-args';
 import { isShaderId, shaderDefaults } from '../shaders';
+import { withEffects } from '../anim';
 import { Args, arr, bool, color, defineTools, fail, ids, int, like, must, num, obj, reply, str, text } from './registry';
 import { clipSummary, findClip, findClips, r3, stamp, unlocked } from './describe';
 
@@ -398,7 +399,7 @@ defineTools([
     description: 'Remove effects from clips (their own effect stack). Delete an adjustment layer with delete_clips.',
     run: (a) => {
       findClips(a.clip_ids);
-      patchClips(a.clip_ids, (c) => ({ ...c, effects: a.effect_id ? c.effects.filter((e) => e.id !== a.effect_id) : [] }));
+      patchClips(a.clip_ids, (c) => ({ ...c, ...withEffects(c, c.effects.flatMap((e, i) => (a.effect_id && e.id !== a.effect_id ? [i] : []))) }));
       return text(`Removed ${a.effect_id ?? 'all effects'} from ${a.clip_ids.length} clip(s)`);
     },
   },

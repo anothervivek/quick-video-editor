@@ -43,6 +43,7 @@ export function select(ids: string[], openLayer = false) {
   editor.set((s) => ({
     selection: ids,
     rightTab: openLayer ? 'clip' : s.rightTab,
+    selectedTransition: ids.length ? null : s.selectedTransition, // the clips' own panel shows, not the transition's
   }));
 }
 

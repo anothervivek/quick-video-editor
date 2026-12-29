@@ -46,6 +46,8 @@
 
 /* ---------- clips ---------- */
 .tl-clip.sticker { background: #2b1d2e; box-shadow: inset 0 0 0 1px #ff6bd040; }
+.tl-clip.shader { background: linear-gradient(90deg, #12333a, #1b2745); box-shadow: inset 0 0 0 1px #6be0c950; }
+.tl-clip.shader .tl-label { color: #c8f5ea; }
 .tl-clip.effect { background: linear-gradient(90deg, #3a2353, #2a1f45); box-shadow: inset 0 0 0 1px #bf5af260; }
 .tl-clip.effect .tl-label { top: 50%; transform: translateY(-50%); color: #e5c6ff; }
 .tl-clip.sticker .tl-label { left: auto; right: 6px; top: auto; bottom: 3px; color: #ffd3f3; }

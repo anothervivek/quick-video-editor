@@ -4,10 +4,9 @@
 
 import { createStore } from '../store';
 import { editor, labelNext, setProject, toast } from '../editor';
-import { select } from '../actions';
-import { addEffectClip } from '../timeline-actions';
+import { addEffectClip, addShaderClip } from '../timeline-actions';
 import { applyTransition } from '../library-actions';
-import { collides, fpsOf, insertTrack, newClip, newTrack, toFrame, type Clip, type Project, type Track } from '../project';
+import type { Clip, Project } from '../project';
 import { ShaderDef, isShaderId, paramKeys, shaderDefaults } from '../shaders';
 import { asOneStep } from '../mcp/registry';
 import { checkDef, freeId, slug } from './check';
@@ -120,7 +119,10 @@ export const placeShader = (def: ShaderDef, values?: Values, at?: DropPlace) => 
     const into = editor.get().selectedTransition;
     const c = into ? editor.get().project.clips.find((x) => x.id === into) : undefined;
     if (c?.transition?.id === def.id) patch(c.id, (x) => ({ transition: { ...x.transition!, params: ref.params } }));
-  } else addGenerator(def, ref.params, at);
+  } else {
+    const id = addShaderClip(def.id, { ...at, dur: GENERATOR_DURATION } as never);
+    if (id) patch(id, () => ({ effect: ref }));
+  }
 }, `Add ${def.name}`);
 
 /** Another effect for a layer that is there. */
@@ -137,20 +139,6 @@ export const placeOnClip = (def: ShaderDef, clipId: string, values?: Values) => 
 }, `Add ${def.name}`);
 
 export const GENERATOR_DURATION = 5;
-function addGenerator(def: ShaderDef, params: Values, at?: DropPlace) {
-  const fps = fpsOf(editor.get().project), start = toFrame(at?.start ?? editor.get().time, fps), dur = toFrame(GENERATOR_DURATION, fps);
-  let id = '';
-  setProject((p0) => {
-    const free = (t: Track) => t.type === 'media' && !t.locked && !collides(p0, t.id, start, start + dur, new Set());
-    let p = p0, track = at?.track === 'new' ? undefined : p0.tracks.find((t) => t.id === at?.track && free(t)) ?? p0.tracks.find(free);
-    if (!track) { track = newTrack('media', p); p = insertTrack(p, track); }
-    const c = newClip('shader', track.id, start, dur, { graded: false, effect: { id: def.id, params } });
-    id = c.id;
-    return { ...p, clips: [...p.clips, c] };
-  });
-  select([id], true);
-}
-
 /** Make the sliders' positions the shader's own starting values. */
 export function valuesAsDefaults(def: ShaderDef, values: Values): ShaderDef {
   const all = { ...shaderDefaults(def), ...values };

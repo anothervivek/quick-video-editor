@@ -292,6 +292,51 @@ test('editing a shader compiles it anew and frees the old one; a file keeps shad
   assert.ok(r.held <= 3, `${r.held} programs held`);
 });
 
+test('the inspector: a control for every param with keyframes, inputs, reorder, transition settings', async () => {
+  const { page } = a;
+  await run(() => {
+    const fx = { id: 'fx', name: 'My look', kind: 'effect', params: [{ key: 'k', label: 'Gain', type: 'float', min: 0, max: 2, def: 1 }, { key: 'c', label: 'Tint', type: 'color', def: [1, 1, 1] }, { key: 'm', label: 'Mode', type: 'choice', options: ['Soft', 'Hard'], def: 0 }, { key: 'on', label: 'Glow on', type: 'bool', def: 1 }, { key: 'at', label: 'Place', type: 'point', def: [0.5, 0.5] }], inputs: [{ key: 'pic', label: 'Picture', from: 'clip' }], glsl: 'vec4 effect(vec2 uv) { vec4 c = src(uv); return vec4(c.rgb * u_k * u_c * (u_m > 0.5 ? 0.5 : 1.0), c.a); }' };
+    const tr = { id: 'tr', name: 'My cut', kind: 'transition', params: [{ key: 'g', label: 'Green', type: 'float', def: 0.3 }], glsl: 'vec4 transition(vec2 uv) { vec4 c = mix(from(uv), to(uv), uProgress); c.g = u_g; return c; }' };
+    F.set([['shader', 0, 2, { effect: { id: 'sh:solid', params: { c_r: 1, c_g: 1, c_b: 1 } }, effects: [{ id: 'sh:fx', params: {} }, { id: 'sh:gain', params: { k: 1 } }] }], ['shader', 2, 2, { effect: { id: 'sh:solid', params: {} }, transition: { id: 'sh:tr', dur: 1 } }]], [SH.solid, SH.gain, fx, tr]);
+    window.__qveDebug.editor.set({ selection: ['c0'], rightTab: 'clip' });
+    window.dispatchEvent(new CustomEvent('qve:inspector-sub', { detail: 'effects' }));
+  });
+  const clip = (i = 0) => run((i) => F.p().clips[i], i);
+  await page.getByLabel('Mode', { exact: true }).selectOption('1');
+  await page.getByRole('switch', { name: 'Glow on' }).click();
+  await page.getByLabel('Tint', { exact: true }).fill('#ff0000');
+  await page.getByLabel('Picture', { exact: true }).selectOption('c:c1');
+  let c = await clip();
+  assert.deepEqual([c.effects[0].params.m, c.effects[0].params.on, c.effects[0].params.c_r, c.effects[0].params.c_g, c.effects[0].inputs], [1, 0, 1, 0, { pic: { clip: 'c1' } }]);
+  assert.ok(Array.isArray(c.effects));
+  // The first look at a param shows its default, and a keyframe takes that value.
+  await page.getByTitle('Add a keyframe for gain at the playhead').first().click();
+  await page.getByTitle('Add a keyframe for tint at the playhead').click();
+  c = await clip();
+  assert.equal(c.kf['effects.0.params.k']?.[0].v, 1);
+  assert.deepEqual(['r', 'g', 'b'].map((x) => c.kf['effects.0.params.c_' + x]?.[0].v), [1, 0, 0]);
+  await page.getByTitle('Apply later').first().click();
+  c = await clip();
+  assert.deepEqual([c.effects.map((e) => e.id), Object.keys(c.kf).sort()], [['sh:gain', 'sh:fx'], ['c_b', 'c_g', 'c_r', 'k'].map((x) => 'effects.1.params.' + x)]);
+  await page.getByTitle('Remove effect').nth(1).click();
+  assert.deepEqual((await clip()).kf, {});
+  // The transition: its settings can move before the cut.
+  await run(() => { window.__qveDebug.editor.set({ selection: [], selectedTransition: 'c1' }); window.__qveDebug.actions.seek(1.6); });
+  await page.getByTitle('Add a keyframe for green at the playhead').click();
+  c = await clip(1);
+  assert.ok(Math.abs(c.kf['transition.params.g'][0].t + 0.4) < 0.02 && c.kf['transition.params.g'][0].v === 0.3, JSON.stringify(c.kf));
+  await run(() => window.__qveDebug.timeline.setTransition('c1', 'dissolve'));
+  c = await clip(1);
+  assert.deepEqual([c.transition, c.kf], [{ id: 'dissolve', dur: 1 }, {}]);
+  // A generated clip has its own tab; a new one lands at the playhead.
+  const id = await run(() => window.__qveDebug.timeline.addShaderClip('sh:solid', { track: 'new', start: 0 }));
+  await page.locator('.subtabs [title="Shader"]').click();
+  await page.getByLabel('Color', { exact: true }).fill('#00ff00');
+  const made = await run((id) => F.p().clips.find((x) => x.id === id), id);
+  assert.deepEqual([made.kind, made.effect.params], ['shader', { c_r: 0, c_g: 1, c_b: 0 }]);
+  assert.match(await page.locator(`[data-clip="${id}"]`).innerText(), /solid/);
+});
+
 test('preview, still and export agree: a video only a shader reads, an echo, a transition', async () => {
   await run(() => {
     const read = { id: 'read', kind: 'effect', inputs: [{ key: 'pic', label: 'Picture', from: 'clip' }, { key: 'file', label: 'File', from: 'clip' }], glsl: 'vec4 effect(vec2 uv) { return uv.x < 0.5 ? tex(pic, uv) : tex(file, uv); }' };
@@ -314,8 +359,11 @@ test('preview, still and export agree: a video only a shader reads, an echo, a t
     const still = await run(async ({ t, spots }) => { const px = await F.decode(await window.__qveDebug.snapshot.renderFrame({ t })); return spots.map(([x, y]) => F.at(px, x, y)); }, { t, spots });
     await run((t) => window.__qveDebug.actions.seek(t), t);
     await settled(a.page);
-    await a.page.waitForTimeout(1200); // the frames before are read after a moment
-    const shown = await run((spots) => { const c = document.createElement('canvas'); c.width = 320; c.height = 180; const g = c.getContext('2d'); g.drawImage(document.querySelector('.viewer canvas, canvas.stage, .stage canvas'), 0, 0, 320, 180); const px = g.getImageData(0, 0, 320, 180).data; return spots.map(([x, y]) => F.at(px, x, y)); }, spots);
+    const look = () => run((spots) => { const c = document.createElement('canvas'); c.width = 320; c.height = 180; const g = c.getContext('2d'); g.drawImage(document.querySelector('.viewer canvas, canvas.stage, .stage canvas'), 0, 0, 320, 180); const px = g.getImageData(0, 0, 320, 180).data; return spots.map(([x, y]) => F.at(px, x, y)); }, spots);
+    // The exact frames before this one are read after a moment; how long depends on the machine.
+    let shown = await look();
+    const t0 = Date.now(), off = () => spots.some((s, i) => pick(out, 3, s).some((v, k) => Math.abs(v - shown[i][k]) > 7));
+    while (off() && Date.now() - t0 < 15_000) { await a.page.waitForTimeout(100); shown = await look(); }
     spots.forEach((s, i) => {
       near(still[i], pick(out, 3, s), 5, `still against export at ${t} s, ${s}:`);
       near(shown[i], pick(out, 3, s), 7, `preview against export at ${t} s, ${s}:`);

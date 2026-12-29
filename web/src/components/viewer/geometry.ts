@@ -2,7 +2,7 @@
 // the playhead, and how a gesture turns into clip values (keyframe-aware).
 
 import type { MediaItem } from '../../lib/api';
-import { applyKeyframes, hasKeyframes, withKeyframe } from '../../lib/anim';
+import { applyKeyframes, hasKeyframes, withKeyframe, setPath } from '../../lib/anim';
 import { resolvedBox } from '../../lib/compose';
 import { rawSourceSize } from '../../lib/layout';
 import { Box, Canvas, Clip, Crop, DEFAULT_CROP, Project, clipEnd, layerBox, visibleAt } from '../../lib/project';
@@ -35,7 +35,7 @@ export function bounds(b: Box) {
 }
 
 /** Can this clip be picked and transformed on the canvas? */
-export const isLayer = (c: Clip) => c.kind === 'video' || c.kind === 'image' || c.kind === 'text' || c.kind === 'sticker';
+export const isLayer = (c: Clip) => c.kind === 'video' || c.kind === 'image' || c.kind === 'text' || c.kind === 'sticker' || c.kind === 'model' || c.kind === 'shader';
 
 /** Layers under the playhead (inside their own time span), bottom first. */
 export function layersAt(p: Project, t: number): Clip[] {
@@ -46,13 +46,6 @@ export const boxAt = (c: Clip, t: number, canvas: Canvas, media: MediaItem[]) =>
 
 /** The clip's values at the playhead (keyframes applied). */
 export const valuesAt = (c: Clip, t: number) => applyKeyframes(c, t - c.start);
-
-function setPath<T>(obj: T, path: string, v: number): T {
-  const [head, ...rest] = path.split('.');
-  const o = obj as Record<string, unknown>;
-  if (!rest.length) return { ...o, [head]: v } as T;
-  return { ...o, [head]: setPath((o[head] ?? {}) as object, rest.join('.'), v) } as T;
-}
 
 /**
  * Write numeric clip properties from a canvas gesture. A property that has

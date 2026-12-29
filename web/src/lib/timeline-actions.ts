@@ -5,15 +5,16 @@
 
 import { editor, setProject, toast } from './editor';
 import { seek, select } from './actions';
-import { applyKeyframes, localTimeOf, shiftKeyframes, sourceTimeAt, splitClip } from './anim';
+import { applyKeyframes, dropKeyframes, localTimeOf, shiftKeyframes, sourceTimeAt, splitClip } from './anim';
 import {
   Clip, Keyframe, Marker, Project, Track, TrackType,
   avgSpeed, clipDur, clipEnd, clipsOn, collides, filterName, fpsOf, frameCeil, frameFloor, freeStart, hasSource, insertTrack, isFilter, maxTransitionDur, newClip, newTrack,
   fitFades, srcSpan, tidyProject, toFrame, trackFor, uid,
 } from './project';
 import { stickerById } from './stickers';
-import { defaultParams, effectById } from './effects';
-import { DEFAULT_TRANSITION_DUR, transitionById } from './transitions';
+import { DEFAULT_TRANSITION_DUR } from './transitions';
+import { defaultsOf, effectDef, generatorName, shaderDef, transitionDef } from './shader-defs';
+import { shaderDefaults } from './shaders';
 import { compoundContains, seqDuration, seqOf } from './compound';
 import { isLocked } from './track-tools';
 
@@ -598,15 +599,22 @@ export function cutsOn(p: Project, trackId: string): { t: number; from: Clip; to
   return out;
 }
 
+/** Clip c with transition `id` into it. The same one keeps its settings; another starts with its own defaults (and takes over where it sits). */
+export function withTransition(p: Pick<Project, 'shaders'>, c: Clip, id: string, dur: number): Clip {
+  if (c.transition?.id === id) return { ...c, transition: { ...c.transition, dur } };
+  const params = defaultsOf(transitionDef(p, id) ?? {}), align = c.transition?.align;
+  return { ...c, kf: dropKeyframes(c.kf, 'transition'), transition: { id, dur, ...(align !== undefined ? { align } : {}), ...(Object.keys(params).length ? { params } : {}) } };
+}
+
 /** Put transition `id` into clip `clipId` (from the clip before it) and select it. */
 export function setTransition(clipId: string, id: string, dur?: number) {
   const p = editor.get().project;
   const c = p.clips.find((x) => x.id === clipId);
-  if (!c || !transitionById(id)) return;
+  if (!c || !transitionDef(p, id)) return;
   const max = maxTransitionDur(p, c);
   if (max <= 0) return toast('Transitions go between two clips that touch');
   const d = Math.min(max, Math.max(0.1, dur ?? c.transition?.dur ?? DEFAULT_TRANSITION_DUR));
-  setProject((q) => ({ ...q, clips: q.clips.map((x) => (x.id === clipId ? { ...x, transition: { id, dur: d } } : x)) }), `transition:${clipId}`);
+  setProject((q) => ({ ...q, clips: q.clips.map((x) => (x.id === clipId ? withTransition(q, x, id, d) : x)) }), `transition:${clipId}`);
   editor.set({ selectedTransition: clipId, selection: [] });
 }
 
@@ -619,7 +627,7 @@ export function setTransitionDur(clipId: string, dur: number) {
 }
 
 export function removeTransition(clipId: string) {
-  setProject((p) => ({ ...p, clips: p.clips.map((c) => (c.id === clipId ? { ...c, transition: null } : c)) }));
+  setProject((p) => ({ ...p, clips: p.clips.map((c) => (c.id === clipId ? { ...c, transition: null, kf: dropKeyframes(c.kf, 'transition') } : c)) }));
   if (editor.get().selectedTransition === clipId) editor.set({ selectedTransition: null });
 }
 
@@ -671,7 +679,7 @@ export function addSticker(id: string, at?: DropAt): string | null {
 
 /** Add an effect clip (3 s) on an effect track: it applies to everything below it. */
 export function addEffectClip(id: string, at?: DropAt): string | null {
-  const def = effectById(id);
+  const def = effectDef(editor.get().project, id);
   if (!def) return null;
   const start = dropFrame(at);
   const dur = toFrame(EFFECT_DURATION, fps());
@@ -683,7 +691,7 @@ export function addEffectClip(id: string, at?: DropAt): string | null {
     if (at?.track === 'new') { const t = newTrack('effect', p); p = insertTrack(p, t); track = t.id; }
     else if (target && target.type === 'effect' && !target.locked && !collides(p, target.id, start, start + dur, new Set())) track = target.id;
     else ({ p, track } = freeTrack(p, 'effect', start, dur));
-    const clip = newClip('effect', track, start, dur, { effect: { id, params: defaultParams(def) }, graded: false });
+    const clip = newClip('effect', track, start, dur, { effect: { id, params: defaultsOf(def) }, graded: false });
     clipId = clip.id;
     return { ...p, clips: [...p.clips, clip] };
   });
@@ -691,6 +699,27 @@ export function addEffectClip(id: string, at?: DropAt): string | null {
   return clipId;
 }
 
-/** Name shown on an effect clip. */
-export const effectName = (c: Clip) => (isFilter(c) ? filterName(c) : effectById(c.effect?.id ?? '')?.name) || 'Effect';
+/** Add a clip drawn by one of the project's generator shaders (3 s) at the playhead or the drop point, over what is there. */
+export function addShaderClip(id: string, at?: DropAt & { dur?: number }): string | null {
+  const def = shaderDef(editor.get().project, id, 'generator');
+  if (!def) return null;
+  const start = dropFrame(at), dur = toFrame(at?.dur ?? EFFECT_DURATION, fps());
+  let clipId: string | null = null;
+  setProject((p0) => {
+    let p = p0;
+    const target = at?.track && at.track !== 'new' ? p.tracks.find((t) => t.id === at.track) : undefined;
+    let track: string;
+    if (at?.track === 'new') { const t = newTrack('media', p); p = insertTrack(p, t); track = t.id; }
+    else if (target && target.type === 'media' && !target.locked && !collides(p, target.id, start, start + dur, new Set())) track = target.id;
+    else ({ p, track } = freeTrack(p, 'media', start, dur));
+    const clip = newClip('shader', track, start, dur, { effect: { id, params: shaderDefaults(def) }, graded: false });
+    clipId = clip.id;
+    return { ...p, clips: [...p.clips, clip] };
+  });
+  if (clipId) select([clipId], true);
+  return clipId;
+}
+
+/** Name shown on an effect clip or a generated one. */
+export const effectName = (c: Clip, p: Project = editor.get().project) => (c.kind === 'shader' ? generatorName(p, c) : isFilter(c) ? filterName(c) : effectDef(p, c.effect?.id)?.name) || 'Effect';
 

@@ -32,7 +32,7 @@ export const ISSUE_LABEL: Record<IssueKind, string> = {
   midword: 'Clipped word', repeat: 'Repeated word', duplicate: 'Shot used twice',
 };
 
-const picture = (c: Clip) => (c.kind === 'video' || c.kind === 'image' || c.kind === 'compound') && !c.disabled;
+const picture = (c: Clip) => (c.kind === 'video' || c.kind === 'image' || c.kind === 'compound' || c.kind === 'model' || c.kind === 'shader') && !c.disabled;
 const speaking = (c: Clip) => (c.kind === 'video' || c.kind === 'audio') && !!c.media && !c.disabled;
 const norm = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N}']/gu, '');
 const fmt = (t: number) => {
