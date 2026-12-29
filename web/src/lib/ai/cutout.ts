@@ -19,7 +19,7 @@ import { createStore, useStore } from '../store';
 import { editor, toast, updateProject } from '../editor';
 import type { Clip, CutoutPoint, ObjectCutout } from '../project';
 import type { Renderer } from '../renderer';
-import { sourceTimeAt } from '../anim';
+import { sourceSpan, sourceTimeAt } from '../anim';
 import { elementFor, invalidate, isPlaying } from '../engine';
 import { api } from '../api';
 import { updateClip } from '../actions';
@@ -121,7 +121,7 @@ export const pointsAt = (cut: ObjectCutout, t: number) => cut.points.map((p) => 
 
 /** Source span the analysis covers (whole half-seconds around the clip). */
 function spanOf(c: Clip, dur: number) {
-  const a = Math.min(c.in, c.out), b = Math.max(c.in, c.out);
+  const { from: a, to: b } = sourceSpan(c);
   return { from: Math.max(0, Math.floor((a - 0.1) * 2) / 2), to: Math.min(dur || b + 0.5, Math.ceil((b + 0.1) * 2) / 2) };
 }
 

@@ -18,6 +18,8 @@ before(async () => {
     make: {
       // Gray level = time: frame n of 60 is n * 4.
       'ramp.mp4': ['-f', 'lavfi', '-i', 'color=black:s=320x180:r=30:d=2', '-vf', "geq=lum='16+N*3.4':cb=128:cr=128", '-c:v', 'libx264', '-qp', '4', '-g', '15', '-pix_fmt', 'yuv420p', '-colorspace', 'bt709', '-color_range', 'tv'],
+      // Every other frame white.
+      'blink.mp4': ['-f', 'lavfi', '-i', 'color=black:s=320x180:r=30:d=2', '-vf', "geq=lum='if(mod(N,2),235,16)':cb=128:cr=128", '-c:v', 'libx264', '-qp', '4', '-g', '15', '-pix_fmt', 'yuv420p', '-colorspace', 'bt709', '-color_range', 'tv'],
       // White left half.
       'half.png': ['-f', 'lavfi', '-i', 'color=black:s=320x180:d=1', '-vf', "geq=lum='if(lt(X,160),255,0)':cb=128:cr=128,format=rgb24", '-frames:v', '1'],
     },
@@ -363,6 +365,58 @@ test('motion blur and a matte file: the slider and set_clip_properties', async (
   await props('c0', { matteMedia: 'half.png', removeBg: false });
   assert.deepEqual(await state(), ['half.png', false]);
   assert.match((await props('c0', { matteMedia: 'nope.mp4' })).text, /No media named/);
+});
+
+const pixels = (f, t) => execFileSync(FFMPEG, ['-v', 'error', '-ss', String(Math.max(0, t - 0.01)), '-i', f, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { maxBuffer: 1 << 26 });
+const pixel = (b, n, [x, y]) => { const i = (Math.floor(y * H) * W + Math.floor(x * W)) * n; return [b[i], b[i + 1], b[i + 2]]; };
+const stillAt = (t, spots) => run(async ({ t, spots }) => { const px = await F.decode(await window.__qveDebug.snapshot.renderFrame({ t })); return spots.map(([x, y]) => F.at(px, x, y)); }, { t, spots });
+/** What the paused preview shows at t, once it agrees with `want` (exact frames come after a moment) or time is up. */
+async function shownAt(t, spots, want, tol = 7) {
+  await run((t) => window.__qveDebug.actions.seek(t), t);
+  await settled(a.page);
+  const look = () => run((spots) => { const c = document.createElement('canvas'); c.width = 320; c.height = 180; const g = c.getContext('2d'); g.drawImage(document.querySelector('.viewer canvas, canvas.stage, .stage canvas'), 0, 0, 320, 180); const px = g.getImageData(0, 0, 320, 180).data; return spots.map(([x, y]) => F.at(px, x, y)); }, spots);
+  let got = await look();
+  for (const t0 = Date.now(); Date.now() - t0 < 15_000 && got.some((g, i) => g.some((v, k) => Math.abs(v - want[i][k]) > tol)); got = await look()) await a.page.waitForTimeout(100);
+  return got;
+}
+
+test('time keyframes: read by a shader, held, with an echo, a matte file and the shutter', async () => {
+  await run(() => {
+    const read = { id: 'read', kind: 'effect', inputs: [{ key: 'pic', label: 'P', from: 'clip' }], glsl: 'vec4 effect(vec2 uv) { return tex(pic, uv); }' };
+    const echo = { id: 'echo', kind: 'effect', inputs: [{ key: 'last', label: 'L', from: 'previous' }], runup: 6, glsl: 'vec4 effect(vec2 uv) { vec4 c = src(uv); return vec4(mix(c.rgb, tex(last, uv).rgb, 0.6 * has_last), 1.0); }' };
+    const time = F.kf([0, 1.5], [1, 0.5]); // backwards, then it stands
+    const back = { media: 'ramp.mp4', in: 0, out: 1.5, kf: { time } };
+    F.set([
+      // Left: a turned-off clip read before, in and after its own time. Right: the echo of one.
+      ['shader', 0, 3, { effect: { id: 'sh:solid', params: {} }, effects: [{ id: 'sh:read', params: {}, inputs: { pic: { clip: 'c1' } } }], scale: 50, x: 0.25, y: 0.25 }, 1],
+      ['video', 0.5, 1.5, { ...back, disabled: true }, 1],
+      ['video', 0, 1.5, { ...back, effects: [{ id: 'sh:echo', params: {} }], scale: 50, x: 0.75, y: 0.25 }, 2],
+      // Below: its own matte, so the picture is multiplied by itself when both show the same moment. Moving with the shutter open.
+      ['video', 0, 1.5, { ...back, matteMedia: 'ramp.mp4', removeBg: true, shutter: 1, scale: 50, y: 0.75, kf: { time, x: F.kf([0, 0.4], [1.5, 0.6]) } }, 3],
+    ], [SH.solid, read, echo]);
+  });
+  const spots = [[0.25, 0.25], [0.75, 0.25], [0.5, 0.75]], times = [0.2, 1, 1.4, 2.5];
+  const file = await a.exportFile({ name: 'fxt', quality: 'high' }), ranged = await a.exportFile({ name: 'fxtr', quality: 'high', from: 0.5, to: 1.4 });
+  const g = (src) => (Math.min(59, Math.round(src * 30)) * 3.4 * 255) / 219; // gray of a source moment
+  for (const t of times) {
+    const out = pixels(file, t), want = spots.map((s) => pixel(out, 3, s));
+    const at = Math.max(0, Math.min(1.4999, t - 0.5)), src = at < 1 ? 1.5 - at : 0.5;
+    near(want[0], [g(src), g(src), g(src)], 5, `read at ${t}:`);
+    if (t < 1.5) { const m = g(t < 1 ? 1.5 - t : 0.5), q = (m * m) / 255; near(want[2], [q, q, q], 6, `matte at ${t}:`); }
+    const still = await stillAt(t, spots), shown = await shownAt(t, spots, want);
+    spots.forEach((s, i) => { near(still[i], want[i], 5, `still at ${t}, ${s}:`); near(shown[i], want[i], 7, `preview at ${t}, ${s}:`); });
+    if (t === 1) spots.forEach((s, i) => near(pixel(pixels(ranged, t - 0.5), 3, s), want[i], 5, `range at ${t}, ${s}:`));
+  }
+  for (const f of [file, ranged]) fs.rmSync(f, { force: true });
+});
+
+test('in-between frames: the matte file gets them too', async () => {
+  await run(() => F.set([['video', 0, 1, { media: 'blink.mp4', in: 0, out: 1, matteMedia: 'blink.mp4', removeBg: true, smooth: 'blend', kf: { time: F.kf([0, 0.2], [1, 0.7]) } }]]));
+  const file = await a.exportFile({ name: 'fxs', quality: 'high' });
+  // Half way between a black and a white frame both are gray: a quarter of the light. With whole matte frames it is half or none.
+  const seen = Array.from({ length: 12 }, (_, f) => pixel(pixels(file, 0.2 + f / 30), 3, [0.5, 0.5])[0]);
+  assert.ok(seen.filter((v) => v > 50 && v < 80).length >= 4 && !seen.some((v) => v > 95 && v < 160), `${seen}`);
+  fs.rmSync(file, { force: true });
 });
 
 test('preview, still and export agree: a video only a shader reads, an echo, a transition', async () => {

@@ -5,7 +5,7 @@
 
 import { saveNewProject } from '../new-project';
 import { editor, rootProject } from '../editor';
-import { Clip, Project, canvasFor, fpsOf, insertTrack, newClip, newTrack, normalizeProject, projectDuration } from '../project';
+import { Clip, Project, canvasFor, fpsOf, insertTrack, newClip, newTrack, normalizeProject, projectDuration, soundless } from '../project';
 import { createStore, useStore } from '../store';
 import { mainTrack } from '../timeline-actions';
 import { splitAtLocal } from '../ai/smart';
@@ -67,7 +67,7 @@ async function wordsOf(report: Report, signal?: Signal): Promise<MomentWord[]> {
 async function splitShots(p: Project, ids: Set<string>): Promise<Project> {
   const fps = fpsOf(p);
   const clips: Clip[] = [];
-  const ok = (c: Clip) => ids.has(c.id) && c.kind === 'video' && !c.freeze && !c.reverse;
+  const ok = (c: Clip) => ids.has(c.id) && c.kind === 'video' && !soundless(c) && !c.reverse;
   // One look per file, over everything used of it.
   const span = new Map<string, [number, number]>();
   for (const c of p.clips) if (ok(c)) { const s = span.get(c.media!); span.set(c.media!, [Math.min(s?.[0] ?? c.in, c.in), Math.max(s?.[1] ?? c.out, c.out)]); }

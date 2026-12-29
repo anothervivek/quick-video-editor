@@ -2,7 +2,8 @@
 // timeline description. Only non-default clip settings are included.
 
 import { editor, projectMediaNames } from '../editor';
-import { Clip, DEFAULT_CLIP_AUDIO, Project, aspectOf, clipDur, clipEnd, filterName, isFilter, projectDuration } from '../project';
+import { Clip, DEFAULT_CLIP_AUDIO, Project, aspectOf, clipDur, clipEnd, filterName, isFilter, projectDuration, remapped } from '../project';
+import { sourceSpan } from '../anim';
 import { effectById } from '../effects';
 import { transitionById } from '../transitions';
 import { mainTrack } from '../timeline-actions';
@@ -35,7 +36,7 @@ export function unlocked(clips: Clip[], p: Project = editor.get().project): Clip
 
 export function clipSummary(c: Clip): Record<string, unknown> {
   const o: Record<string, unknown> = { id: c.id, kind: c.kind, track: c.track, start: r3(c.start), end: r3(clipEnd(c)), dur: r3(clipDur(c)) };
-  if (c.media) { o.media = c.media; if (c.kind !== 'image' && c.kind !== 'model') { o.in = r3(c.in); o.out = r3(c.out); } }
+  if (c.media) { o.media = c.media; if (c.kind !== 'image' && c.kind !== 'model') { const { from, to } = sourceSpan(c); o.in = r3(from); o.out = r3(to); } }
   if (c.text) { o.text = c.text.content; if (c.text.preset) o.look = c.text.preset; }
   if (c.kind === 'model' && c.model) o.model = c.model;
   if (c.sticker) o.sticker = c.sticker.startsWith('qs:') ? 'shape' : c.sticker;
@@ -50,6 +51,7 @@ export function clipSummary(c: Clip): Record<string, unknown> {
   if (c.curve) o.speedCurve = true;
   if (c.reverse) o.reverse = true;
   if (c.freeze) o.freeze = true;
+  if (remapped(c)) o.timeRemap = c.kf.time.map((k) => ({ time: r3(k.t), source: r3(k.v), ease: k.ease }));
   if (c.volume !== 100) o.volume = c.volume;
   if (c.fadeIn) o.fadeIn = c.fadeIn;
   if (c.fadeOut) o.fadeOut = c.fadeOut;
@@ -110,7 +112,7 @@ function clipLine(c: Clip): string {
   const span = `[${stamp(c.start)}–${stamp(clipEnd(c))}]`;
   let what: string = c.kind;
   if (c.kind === 'text') what = `text "${(c.text?.content ?? '').replace(/\n/g, ' / ').slice(0, 60)}"`;
-  else if (c.kind === 'video' || c.kind === 'audio') what = `${c.kind} ${c.media} (source ${c.in.toFixed(1)}–${c.out.toFixed(1)} s)`;
+  else if (c.kind === 'video' || c.kind === 'audio') what = `${c.kind} ${c.media} (source ${sourceSpan(c).from.toFixed(1)}–${sourceSpan(c).to.toFixed(1)} s)`;
   else if (c.kind === 'image') what = `image ${c.media}`;
   else if (c.kind === 'model') what = `3D model ${c.media} (${c.model?.material})`;
   else if (c.kind === 'sticker') what = c.sticker?.startsWith('qs:') ? 'shape' : `sticker ${c.sticker}`;
@@ -123,6 +125,7 @@ function clipLine(c: Clip): string {
   if (c.color) extra.push(`label ${c.color}`);
   if (c.speed !== 1) extra.push(`${c.speed}x`);
   if (c.reverse) extra.push('reversed');
+  if (remapped(c)) extra.push(`time remap, silent (${c.kf.time.length} keys: ${c.kf.time.slice(0, 6).map((k) => `${+k.t.toFixed(2)}s→${+k.v.toFixed(2)}s`).join(', ')}${c.kf.time.length > 6 ? ', …' : ''})`);
   if (c.effects.length) extra.push(`effects: ${c.effects.map((e) => effectById(e.id)?.name ?? e.id).join(', ')}`);
   if (c.transition) extra.push(`transition in: ${transitionById(c.transition.id)?.name ?? c.transition.id} ${c.transition.dur}s`);
   if (c.anim.in) extra.push(`in: ${c.anim.in.id}`);

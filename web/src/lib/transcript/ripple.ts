@@ -4,7 +4,7 @@
 // MCP tools, tests).
 
 import { splitClip } from '../anim';
-import { Clip, Project, clipDur, clipEnd, fpsOf, toFrame, uid } from '../project';
+import { Clip, Project, clipDur, clipEnd, fpsOf, toFrame, uid, soundless } from '../project';
 import { trimClip } from '../timeline-actions';
 
 const EPS = 1e-4;
@@ -80,7 +80,7 @@ export function removeTimeRanges(p: Project, ranges: { t0: number; t1: number }[
 
 /** The timebase a clip's source time belongs to: its media, or its multicam group (all angles share one clock). */
 export function timebase(p: Project, c: Clip): { key: string; zero: number } | null {
-  if ((c.kind !== 'video' && c.kind !== 'audio') || !c.media || c.freeze || c.reverse) return null;
+  if ((c.kind !== 'video' && c.kind !== 'audio') || !c.media || soundless(c) || c.reverse) return null;
   if (c.mc) {
     const g = p.multicams?.find((m) => m.id === c.mc!.group);
     const src = g?.sources[c.mc.source];

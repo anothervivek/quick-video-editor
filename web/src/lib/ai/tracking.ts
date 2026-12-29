@@ -13,8 +13,8 @@
 import { createStore, useStore } from '../store';
 import { editor, toast } from '../editor';
 import { updateClip } from '../actions';
-import { Clip, clipEnd } from '../project';
-import { applyKeyframes, localTimeOf, sourceTimeAt } from '../anim';
+import { Clip, clipEnd, remapped } from '../project';
+import { applyKeyframes, localTimeOf, sourceSpan, sourceTimeAt } from '../anim';
 import { stabUrl } from '../stabilize';
 import { analysisSize, framesUrl } from './frames';
 import { srcToCanvas, canvasScale } from './geometry';
@@ -67,7 +67,8 @@ export async function trackMotion(req: TrackRequest): Promise<boolean> {
   // Timeline span both clips share, and the source span of the target it shows.
   const t0 = Math.max(F.start, T.start), t1 = Math.min(clipEnd(F), clipEnd(T));
   if (t1 - t0 < 0.05) { toast('The clip and the video need to overlap on the timeline'); return false; }
-  const sa = sourceTimeAt(T, t0 - T.start), sb = sourceTimeAt(T, t1 - T.start);
+  const whole = remapped(T) ? sourceSpan(T) : null;
+  const sa = whole?.from ?? sourceTimeAt(T, t0 - T.start), sb = whole?.to ?? sourceTimeAt(T, t1 - T.start);
   const fps = Math.min(60, Math.max(1, Math.round(item.fps || 30)));
   const from = Math.max(0, Math.min(sa, sb) - 1 / fps);
   const to = Math.min(item.duration || Infinity, Math.max(sa, sb) + 1 / fps);
@@ -116,25 +117,28 @@ export async function trackMotion(req: TrackRequest): Promise<boolean> {
   const media = now.media;
   const samples: Sample[] = [];
   let ref: { x: number; y: number; size: number } | null = null;
-  const objAt = (i: number) => {
+  const objAt = (i: number, at?: number) => {
     const st = steps[i];
     if (!st) return null;
     const src = from + i / fps;
-    const local = localTimeOf(T2, src);
-    const tl = T2.start + local;
+    const tl = at ?? T2.start + localTimeOf(T2, src);
     if (tl < t0 - 1e-3 || tl > t1 + 1e-3) return null;
     const pt = srcToCanvas(T2, tl, st[0] / w, st[1] / h, canvas, media);
     const size = st[2] * canvasScale(T2, tl, canvas, media);
     return { tl, x: pt.x, y: pt.y, size };
   };
-  const a = objAt(Math.max(0, Math.min(steps.length - 1, anchor)));
+  const a = objAt(Math.max(0, Math.min(steps.length - 1, anchor)), remapped(T2) ? req.at : undefined);
   if (a) ref = { x: a.x, y: a.y, size: a.size };
   if (!ref) { trackState.set({ clip: null, phase: null, progress: 0 }); toast('Tracking failed: the box is outside the clip'); return false; }
   // Follower values at the moment tracking started (keyframes applied).
   const f0 = applyKeyframes(F2, req.at - F2.start);
   const off = { x: f0.x * canvas.w - ref.x, y: f0.y * canvas.h - ref.y };
-  for (let i = 0; i < steps.length; i++) {
-    const o = objAt(i);
+  // With time keyframes a source frame can show several times: go along the timeline instead.
+  const along: [number, number?][] = [];
+  if (remapped(T2)) for (let t = t0; t <= t1; t += 1 / (canvas.fps || 30)) along.push([Math.round((sourceTimeAt(T2, t - T2.start) - from) * fps), t]);
+  else for (let i = 0; i < steps.length; i++) along.push([i]);
+  for (const [i, at] of along) {
+    const o = objAt(i, at);
     if (!o) continue;
     const k = req.scale ? o.size / ref.size : 1;
     samples.push({ t: o.tl - F2.start, v: [(o.x + off.x * k) / canvas.w, (o.y + off.y * k) / canvas.h, f0.scale * k] });

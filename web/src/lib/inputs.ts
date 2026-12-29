@@ -27,11 +27,11 @@ export function inputsOf(c: Clip): UsedInput[] {
 const SILENT = { volume: 0, linkedTo: undefined, group: undefined, transition: null, effects: [], effect: undefined, model: undefined, matteMedia: undefined, removeBg: false, cutout: undefined, stabilize: 'off' as const, smooth: 'off' as const };
 
 const mattes = new WeakMap<Clip, Clip>();
-/** The matte file of a clip as a (silent) clip with the same timing, so it is decoded like any other video. */
+/** The matte file of a clip as a (silent) clip with the same timing (time keyframes and in-between frames too), so it is decoded like any other video. */
 export function matteClip(c: Clip): Clip {
   let hit = mattes.get(c);
   if (!hit) {
-    const still = c.kind === 'video' ? {} : { kind: 'video' as const, in: 0, out: clipDur(c), speed: 1, curve: null, reverse: false, freeze: false };
+    const still = c.kind === 'video' ? { smooth: c.smooth } : { kind: 'video' as const, in: 0, out: clipDur(c), speed: 1, curve: null, reverse: false, freeze: false };
     hit = { ...c, ...SILENT, ...still, id: 'mat:' + c.id, media: c.matteMedia };
     mattes.set(c, hit);
   }

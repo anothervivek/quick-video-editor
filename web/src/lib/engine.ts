@@ -7,16 +7,17 @@
 // or the edit changes or a new picture arrives; a paused, untouched editor does
 // nothing. Media elements exist only for clips at (or lately at) the playhead.
 
-import { api } from './api';
+import { api, MediaItem } from './api';
 import { editor, toast, getLut } from './editor';
-import { Clip, Project, hasSource, projectDuration } from './project';
+import { Clip, Project, hasSource, projectDuration, remapped } from './project';
 import type { Renderer } from './renderer';
 import { stabUrl } from './stabilize';
 import { revUrl } from './reverse';
 import { fxUrl, onFxProgress, FxCopy } from './audiofx';
 import { masterGain, previewLevels, trackGain } from './audio/mix';
 import './audio';
-import { smoothSource, smoothStore } from './ai/smooth';
+import { ensureSmooth, smoothSource, smoothStore } from './ai/smooth';
+import { FramePool, FrameSource, PoolFrame, lastFrame as endFrame, readRate } from './frame-stream';
 import { proxyUrlFor } from './proxy';
 import { TIE, sourceTimeAt, speedAt } from './anim';
 import { ComposeState, SourceProvider, composeFrame, runupTimes, timing } from './compose';
@@ -345,6 +346,7 @@ function release(o: Chain) {
   el.removeAttribute('src');
   el.load(); // forgets the picture and position too
   el.playbackRate = 1;
+  el.muted = false;
   Object.assign(o, { aim: NaN, asked: 0, late: 0 });
   if (o.gain) o.gain.gain.value = 0;
   o.out?.disconnect();
@@ -397,6 +399,8 @@ function dispose(slot: Slot) {
   release(slot.o);
   if (slot.snd) { release(slot.snd.o); slot.snd = null; }
   slots.delete(slot.clip);
+  pooled.delete(slot.clip);
+  aims.delete(slot.clip);
   renderer?.dropTexture(slot.clip);
 }
 
@@ -493,6 +497,7 @@ function sync(t: number) {
     const active = t >= x.from && t < x.to;
     const upcoming = !active && clock.playing && ((x.from > t && x.from - t < PREROLL) || wrap + x.from < PREROLL);
     if ((!active && !upcoming) || !hasSource(c)) continue;
+    if (x.input) ensureSmooth(c); // a matte's in-between frames: nothing else asks for them
     const sl = slotFor(c);
     if (!sl) continue;
     sl.used = used;
@@ -506,6 +511,7 @@ function sync(t: number) {
       const v = sl.reversed ? mediaDur - src : src - sl.offset;
       return Math.max(0, mediaDur ? Math.min(mediaDur - (half || 0.5 / fps), v) : v);
     };
+    const still = (at: number) => (mediaDur ? Math.min(mediaDur - half, at + half) : at + half);
     // Reversed but the reversed copy isn't ready: step through the original frame by frame.
     const at = holdAt(active ? t : x.from, x.hold); // read outside its own time: its first or last picture
     const scrubOnly = c.freeze || (c.reverse && !sl.reversed) || (active && at !== t);
@@ -548,9 +554,13 @@ function sync(t: number) {
       if (o.gain && o.l && o.r) { o.gain.gain.value = g; o.l.gain.value = l; o.r.gain.value = r; o.el.volume = 1; }
       else o.el.volume = Math.min(1, g * Math.max(l, r));
     };
-    if (active) {
+    if (active && remapped(c)) {
+      driveRemap(c, sl, local, at === t ? speedAt(c, local) : 0, target, still(target), item);
+      setGain(sl.o, 0, 1, 1); // time keyframes play without sound
+    } else if (active) {
       const rate = Math.min(16, Math.max(0.0625, Math.abs(speedAt(c, local)) || 1));
-      drive(sl.o, rate, target, mediaDur ? Math.min(mediaDur - half, target + half) : target + half);
+      if (sl.o.el.muted) sl.o.el.muted = false; // it had time keyframes before
+      drive(sl.o, rate, target, still(target));
       if (snd) {
         if (sndTarget >= 0 && sndTarget < snd.len) drive(snd.o, rate, sndTarget, sndTarget);
         else park(snd.o, 0);
@@ -561,6 +571,7 @@ function sync(t: number) {
     } else {
       // Pre-roll: park the next clip on its first frame so the cut is clean.
       park(sl.o, target);
+      if (remapped(c) && !forward(speedAt(c, 0))) poolFrame(c, item, local, true);
       if (snd) park(snd.o, Math.max(0, sndTarget));
     }
   }
@@ -576,8 +587,91 @@ function sync(t: number) {
   if (master) master.input.gain.value = s.previewMuted ? 0 : masterGain(p);
 }
 
+// ---------------------------------------------------------------- time keyframes
+//
+// Forward stretches play in the <video> element at the speed the keys ask for, nudged so it stays on the
+// clock. It can't run backwards or crawl: there (and at a turn) the frames come decoded from the server
+// (FramePool). Paused, the element shows the exact frame, as for every clip.
+
+const pool = new FramePool(() => { fresh = true; if (!clock.playing) invalidate(); });
+/** What was last uploaded for a clip from the pool, and where its element should be now. */
+const pooled = new Map<string, PoolFrame>();
+const aims = new Map<string, { at: number; tol: number; local: number; speed: number }>();
+/** Where a playing element's clock last was, and since when. */
+const clocks = new WeakMap<HTMLMediaElement, { at: number; since: number }>();
+const POOL_SIDE = 960; // longest side of pool frames: they only show while playing
+
+const forward = (speed: number) => speed >= 0.06 && speed <= 16;
+
+function driveRemap(c: Clip, sl: Slot, local: number, speed: number, target: number, still: number, item: MediaItem | undefined) {
+  const { o } = sl, m = o.el;
+  ensureSmooth(c); // also inside compound clips
+  if (!m.muted) m.muted = true; // silent: its clock needn't wait for the sound card
+  const one = 1 / (sl.fps || item?.fps || 30);
+  if (!clock.playing) {
+    if (!m.paused) m.pause();
+    if (!m.seeking && !(Math.abs(o.aim - still) < 1e-4)) { m.currentTime = still; o.aim = still; }
+    aims.set(c.id, { at: still, tol: one / 2, local, speed: 0 });
+    return;
+  }
+  if (forward(speed)) {
+    o.aim = NaN;
+    const off = target - m.currentTime;
+    aims.set(c.id, { at: target, tol: Math.max(0.1, 0.12 * speed), local, speed });
+    // Just started, an element's clock can stand still while its picture runs: nothing to steer by until it moves.
+    const was = clocks.get(m), t = performance.now();
+    if (!was || was.at !== m.currentTime || m.paused) clocks.set(m, { at: m.currentTime, since: t });
+    const stuck = !!was && was.at === m.currentTime && t - was.since > 60;
+    // The speed may change with every frame: a little faster or slower brings it back without a jump.
+    const rate = Math.min(16, Math.max(0.0625, stuck ? speed : speed + Math.max(-speed / 2, Math.min(speed / 2 + 0.25, off * 3))));
+    if (Math.abs(m.playbackRate - rate) > 0.01) m.playbackRate = rate;
+    if (m.paused) {
+      if (Math.abs(off) > one) { m.currentTime = target; o.asked = performance.now(); }
+      m.play().catch(() => {});
+    } else if ((!m.seeking || jumped) && Math.abs(off) > 0.25 * Math.max(1, speed)) {
+      const ahead = target + o.late * speed;
+      m.currentTime = jumped || !(ahead < m.duration - 0.1) ? target : ahead;
+      o.asked = performance.now();
+    }
+    return;
+  }
+  // Backwards or still: the element waits where it plays on next, or on this frame.
+  aims.set(c.id, { at: still, tol: one / 2, local, speed });
+  if (!m.paused) m.pause();
+  let next = still;
+  if (Math.abs(speed) >= 0.02) for (let a = 0.05; a <= 1; a += 0.05) if (forward(speedAt(c, local + a))) { next = still + sourceTimeAt(c, local + a) - sourceTimeAt(c, local); break; }
+  if (!m.seeking && !(Math.abs(o.aim - next) < 0.1 && next !== still) && !(Math.abs(o.aim - next) < one / 2)) { m.currentTime = Math.max(0, next); o.aim = next; }
+}
+
+/** The clip's frame at local time `local` from the pool; `read`: fetch it and the ones after it. */
+function poolFrame(c: Clip, item: MediaItem | undefined, local: number, read: boolean): PoolFrame | null {
+  if (!item?.width) return null;
+  const copy = smoothSource(c), fps = readRate(item, copy), zero = copy?.offset ?? 0;
+  const k = Math.min(1, POOL_SIDE / Math.max(item.width, item.height)), even = (n: number) => Math.max(2, Math.round((n * k) / 2) * 2);
+  const query: FrameSource['query'] = { media: c.media!, yuv: 1 };
+  if (copy) { query.smooth = copy.frames; if (copy.stab) query.stab = copy.stab; } else if (stabUrl(c)) query.stab = c.stabilize;
+  return pool.get({ query, zero, fps, last: endFrame(item.duration, zero, fps), w: even(item.width), h: even(item.height) }, sourceTimeAt(c, local), speedAt(c, local), read);
+}
+
+function remapPicture(c: Clip, r: Renderer): string | null {
+  const el = slots.get(c.id)?.o.el as HTMLVideoElement | undefined, aim = aims.get(c.id);
+  if (el && aim && el.readyState >= 2 && el.videoWidth && !el.seeking && Math.abs(el.currentTime - Math.min(aim.at, el.duration)) <= aim.tol) {
+    r.upload(c.id, el, el.videoWidth, el.videoHeight);
+    pooled.delete(c.id);
+  } else if (aim) {
+    const f = poolFrame(c, editor.get().media.find((m) => m.name === c.media), aim.local, clock.playing);
+    if (f && (pooled.get(c.id) !== f || !r.hasTexture(c.id))) {
+      if (f.yuv) r.uploadYuv(c.id, f.data, f.w, f.h, f.yuv); else r.uploadRaw(c.id, f.data, f.w, f.h);
+      pooled.set(c.id, f);
+    }
+  }
+  // Not there yet: the last picture stays up.
+  return r.hasTexture(c.id) ? c.id : null;
+}
+
 const preview: SourceProvider = {
   video(c, _src, r) {
+    if (remapped(c)) return remapPicture(c, r);
     const el = slots.get(c.id)?.o.el as HTMLVideoElement | undefined;
     if (el && el.readyState >= 2 && el.videoWidth) {
       r.upload(c.id, el, el.videoWidth, el.videoHeight);
