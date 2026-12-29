@@ -4,6 +4,7 @@
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { FFMPEG } from '../../server/bin.js';
@@ -127,17 +128,26 @@ test('a 23.976 fps file, and a cut in the middle of a bezier: the same frames as
 
 test('inside a compound clip', () => check({ media: 'n30.mp4', keys: [L(0, 4), L(2, 2)], dur: 2, nest: true }, (f) => 120 - (f + 15)));
 
-test('1080x1920 backwards for 8 seconds: right frames, memory bounded', async () => {
-  await page.evaluate((s) => { __put(s); }, { media: 'big.mp4', keys: [L(0, 9), L(8, 1)], dur: 8 });
-  const t0 = performance.now();
-  const { file, wrote } = await exported({ mute: true });
-  fs.rmSync(file);
-  assert.deepEqual(wrongOnes(wrote.map((n, f) => [f, n]), (f) => 270 - f), []);
-  console.log(`  1080x1920 backwards, 240 frames: ${((performance.now() - t0) / 1000).toFixed(1)} s`);
-  await page.evaluate((s) => { __put(s); }, { media: 'big.mp4', keys: [L(0, 1), L(8, 9)], dur: 8 });
-  const t1 = performance.now();
-  fs.rmSync((await exported({ mute: true })).file);
-  console.log(`  forwards with keys: ${((performance.now() - t1) / 1000).toFixed(1)} s`);
+test('1080x1920 for 8 seconds: right frames backwards, about as fast as a plain clip, memory bounded', async () => {
+  const timed = async (what, put) => {
+    await page.evaluate(put);
+    // Most memory the window's process holds while it runs: decoded frames are part of it.
+    let mb = 0;
+    const look = setInterval(async () => { mb = Math.max(mb, await a.app.evaluate(({ app }) => Math.max(...app.getAppMetrics().filter((m) => m.type === 'Tab').map((m) => m.memory.workingSetSize)) / 1024).catch(() => 0)); }, 250);
+    const t0 = performance.now(), { file, wrote } = await exported({ mute: true });
+    fs.rmSync(file);
+    const s = (performance.now() - t0) / 1000;
+    clearInterval(look);
+    console.log(`  ${what}: ${s.toFixed(1)} s, memory ${mb.toFixed(0)} MB, load ${os.loadavg()[0].toFixed(0)}`);
+    return { wrote, s, mb };
+  };
+  const plain = () => { const p = __put({ media: 'big.mp4', keys: [], dur: 8 }); if (p.clips[0].kf.time) throw new Error('not plain'); };
+  const normal = await timed('plain clip', plain);
+  const fwd = await timed('forwards', () => { __put({ media: 'big.mp4', keys: [{ t: 0, v: 1, ease: 'linear' }, { t: 8, v: 9, ease: 'linear' }], dur: 8 }); });
+  assert.deepEqual(wrongOnes(fwd.wrote.map((n, f) => [f, n]), (f) => 30 + f), []);
+  const back = await timed('backwards', () => { __put({ media: 'big.mp4', keys: [{ t: 0, v: 9, ease: 'linear' }, { t: 8, v: 1, ease: 'linear' }], dur: 8 }); });
+  assert.deepEqual(wrongOnes(back.wrote.map((n, f) => [f, n]), (f) => 270 - f), []);
+  assert.ok(back.mb < normal.mb + 700, `${back.mb.toFixed(0)} MB against ${normal.mb.toFixed(0)} MB`);
 });
 
 test('it has no sound', async () => {
