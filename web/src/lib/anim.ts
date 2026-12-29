@@ -114,7 +114,8 @@ const STEP = 1 / 120; // s over which the speed of time keyframes is measured
 function remapTime(c: Clip, local: number): number {
   const keys = c.kf.time, first = keys[0], last = keys[keys.length - 1], end = clipDur(c);
   const speed = (a: number) => Math.max(-16, Math.min(16, (keyframeValue(keys, a + STEP) - keyframeValue(keys, a)) / STEP));
-  let v = keyframeValue(keys, local);
+  // On a key it is that key's picture, also when the one before was held until here.
+  let v = keys.find((k) => Math.abs(k.t - local) < 1e-6)?.v ?? keyframeValue(keys, local);
   if (local < first.t && Math.abs(first.t) < 1e-3) v += local * speed(first.t);
   else if (local > last.t && Math.abs(last.t - end) < 1e-3 && keys.length > 1) v += (local - end) * speed(last.t - STEP);
   return Math.max(0, v);
