@@ -379,12 +379,26 @@ export const frameCeil = (t: number, fps: number) => Math.ceil(t * fps - 1e-3) /
 export const fpsOf = (p: Pick<Project, 'canvas'>) => p.canvas.fps || 30;
 
 /**
+ * Does the picture follow time keyframes (docs/FX.md)? kf.time holds source seconds; the clip then has
+ * in = 0 and out = its length on the timeline, no speed, curve, reverse or freeze, and no sound of its own.
+ */
+export const remapped = (c: Partial<Pick<Clip, 'kind' | 'kf'>>) => c.kind === 'video' && !!c.kf?.time?.length;
+/** Does the clip play its source from in to out at its speed? (Not a still, not time keyframes.) */
+export const atSpeed = (c: Clip) => (c.kind === 'video' || c.kind === 'audio') && !c.freeze && !remapped(c);
+
+/** A clip with time keyframes in the one form everything expects: see remapped(). */
+export function tidyRemap(c: Clip): Clip {
+  if (!remapped(c) || (c.in === 0 && c.speed === 1 && !c.curve && !c.reverse && !c.freeze)) return c;
+  return { ...c, in: 0, out: c.out - c.in, speed: 1, curve: null, reverse: false, freeze: false };
+}
+
+/**
  * Average speed over the clip (the constant speed, or the curve's). Speed runs in a straight line
  * between curve points, and timeline time is the integral of 1 / speed: ln(b / a) / (b - a) for each
  * stretch. Exact, so the two halves of a split curve are as long as the whole.
  */
-export function avgSpeed(c: Pick<Clip, 'speed' | 'curve' | 'freeze'>): number {
-  if (c.freeze) return 1;
+export function avgSpeed(c: Pick<Clip, 'speed' | 'curve' | 'freeze'> & Partial<Pick<Clip, 'kind' | 'kf'>>): number {
+  if (c.freeze || remapped(c)) return 1;
   const pts = c.curve;
   if (!pts || pts.length < 2) return Math.max(0.01, c.speed || 1);
   let inv = 0;
@@ -407,10 +421,10 @@ function keepCurveLength(pts: SpeedPoint[]): SpeedPoint[] {
 }
 
 /** Timeline duration of a clip. For video/audio this is the source span divided by its speed. */
-export const clipDur = (c: Clip) => (c.kind === 'video' || c.kind === 'audio') && !c.freeze ? (c.out - c.in) / avgSpeed(c) : c.out - c.in;
+export const clipDur = (c: Clip) => atSpeed(c) ? (c.out - c.in) / avgSpeed(c) : c.out - c.in;
 export const clipEnd = (c: Clip) => c.start + clipDur(c);
 /** Source span that gives a timeline duration `dur` at the clip's speed. */
-export const srcSpan = (c: Clip, dur: number) => (c.kind === 'video' || c.kind === 'audio') && !c.freeze ? dur * avgSpeed(c) : dur;
+export const srcSpan = (c: Clip, dur: number) => atSpeed(c) ? dur * avgSpeed(c) : dur;
 export const isVisual = (c: Clip) => c.kind !== 'audio';
 export const hasSource = (c: Clip) => (c.kind === 'video' || c.kind === 'audio') && !!c.media;
 
@@ -643,7 +657,7 @@ export function tidyProject(p: Project): Project {
   let ids: Set<string> | null = null;
   let changed = false;
   const clips = p.clips.map((c) => {
-    let n = fitFades(c);
+    let n = tidyRemap(fitFades(c));
     const onFrame = toFrame(c.start, fps);
     if (onFrame !== c.start && Math.abs(onFrame - c.start) < 1e-6) n = { ...n, start: onFrame };
     if (c.transition) {
@@ -735,7 +749,7 @@ function normalizeTracks(rawTracks: Track[] | undefined, rawClips: Clip[] | unde
     // Same length as when it was saved: see avgSpeed.
     if (curve && oldCurves) curve = keepCurveLength(curve);
     const tr = c.transition;
-    clips.push({
+    clips.push(tidyRemap({
       ...base, ...c, id, start: num(c.start, 0, 0), in: from, out: to,
       x: num(c.x, 0.5), y: num(c.y, 0.5), scale: num(c.scale, 100), rotation: num(c.rotation, 0), opacity: num(c.opacity, 100, 0, 100), volume: num(c.volume, 100, 0),
       speed: finite(c.speed) && c.speed > 0 ? c.speed : 1, curve, fadeIn: num(c.fadeIn, 0, 0), fadeOut: num(c.fadeOut, 0, 0),
@@ -749,7 +763,7 @@ function normalizeTracks(rawTracks: Track[] | undefined, rawClips: Clip[] | unde
       },
       audio: { ...DEFAULT_CLIP_AUDIO, ...c.audio, duck: { ...DEFAULT_DUCK, ...c.audio?.duck }, fx: list(c.audio?.fx) },
       kf: normalizeKeyframes(c.kf), anim: isObj(c.anim) ? c.anim : {}, effects: list(c.effects),
-    });
+    }));
   }
   return separateOverlaps(tracks, clips, fps);
 }

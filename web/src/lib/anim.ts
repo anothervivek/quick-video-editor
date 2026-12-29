@@ -1,11 +1,11 @@
 // Everything that changes over a clip's lifetime, as pure functions of the
 // clip and the time since it started (timeline seconds):
-//   - time map: timeline -> source time (speed, speed curves, reverse, freeze)
+//   - time map: timeline -> source time (speed, speed curves, reverse, freeze, time keyframes)
 //   - keyframes: any numeric clip property by path ('x', 'mask.feather', ...)
 //   - preset animations: in / out / loop (see animations.ts)
 // The preview and the export both resolve clips through here, so they agree.
 
-import { Bezier, Clip, Ease, Keyframe, avgSpeed, clipDur } from './project';
+import { Bezier, Clip, Ease, Keyframe, atSpeed, avgSpeed, clipDur, remapped } from './project';
 import { ANIMATIONS, AnimOffset, NO_OFFSET } from './animations';
 
 // ---------------------------------------------------------------- easing
@@ -104,8 +104,34 @@ function curveTable(pts: { x: number; y: number }[]): Float64Array {
   return t;
 }
 
-/** Instantaneous speed of the clip at `local` timeline seconds (for playbackRate). */
+const STEP = 1 / 120; // s over which the speed of time keyframes is measured
+
+/**
+ * Source time of a clip with time keyframes. Before the first key and after the last one the picture holds.
+ * Only in a transition's extra time, outside the clip, it goes on at the speed it has at that edge,
+ * as any other clip does.
+ */
+function remapTime(c: Clip, local: number): number {
+  const keys = c.kf.time, first = keys[0], last = keys[keys.length - 1], end = clipDur(c);
+  const speed = (a: number) => Math.max(-16, Math.min(16, (keyframeValue(keys, a + STEP) - keyframeValue(keys, a)) / STEP));
+  let v = keyframeValue(keys, local);
+  if (local < first.t && Math.abs(first.t) < 1e-3) v += local * speed(first.t);
+  else if (local > last.t && Math.abs(last.t - end) < 1e-3 && keys.length > 1) v += (local - end) * speed(last.t - STEP);
+  return Math.max(0, v);
+}
+
+/** The first and last moment of the source the clip shows. */
+export function sourceSpan(c: Clip): { from: number; to: number } {
+  if (!remapped(c)) return { from: c.in, to: c.out };
+  const n = Math.max(2, Math.ceil(clipDur(c) * 60));
+  let from = Infinity, to = -Infinity;
+  for (let i = 0; i <= n; i++) { const v = sourceTimeAt(c, (clipDur(c) * i) / n); from = Math.min(from, v); to = Math.max(to, v); }
+  return { from, to };
+}
+
+/** Instantaneous speed of the clip at `local` timeline seconds (for playbackRate). With time keyframes: below 0 while it runs backwards. */
 export function speedAt(c: Clip, local: number): number {
+  if (remapped(c)) return (sourceTimeAt(c, local + STEP) - sourceTimeAt(c, local)) / STEP;
   if (c.freeze) return 0;
   const pts = c.curve;
   if (!pts || pts.length < 2) return c.speed || 1;
@@ -136,9 +162,11 @@ function sourceProgress(c: Clip, local: number): number {
  * Source time (seconds into the ORIGINAL media) shown `local` timeline
  * seconds after the clip starts. For reversed clips this runs from `out` down
  * to `in`; the reversed proxy's own time is `mediaDuration - result`.
+ * With time keyframes it can pass the end of the media: whoever reads a frame takes the last one.
  */
 export function sourceTimeAt(c: Clip, local: number): number {
   if (c.kind === 'image' || c.kind === 'text' || c.kind === 'sticker' || c.kind === 'effect') return local;
+  if (remapped(c)) return remapTime(c, local);
   if (c.freeze) return c.in;
   const span = c.out - c.in;
   const u = sourceProgress(c, local);
@@ -148,8 +176,20 @@ export function sourceTimeAt(c: Clip, local: number): number {
 /** Halfway between two source frames the later one shows, in the preview and the export: added (in frames) before rounding. */
 export const TIE = 0.02;
 
-/** Timeline seconds after the clip start at which the source reaches `src` (inverse of sourceTimeAt, constant speed only). */
+/** Timeline seconds after the clip start at which the source reaches `src` (inverse of sourceTimeAt; with time keyframes the first such moment, or the nearest). */
 export function localTimeOf(c: Clip, src: number): number {
+  if (remapped(c)) {
+    const dur = clipDur(c), n = Math.max(16, Math.ceil(dur * 120)), at = (i: number) => sourceTimeAt(c, (dur * i) / n) - src;
+    let best = 0, near = Math.abs(at(0)), was = at(0);
+    for (let i = 1; i <= n; i++) {
+      const v = at(i);
+      if (was * v < 0) return (dur * (i - 1 + was / (was - v))) / n;
+      if (Math.abs(v) < near) { near = Math.abs(v); best = i; }
+      if (!near) break;
+      was = v;
+    }
+    return (dur * best) / n;
+  }
   const span = c.out - c.in;
   const u = span > 0 ? (c.reverse ? (c.out - src) / span : (src - c.in) / span) : 0;
   if (!c.curve || c.curve.length < 2) return u * clipDur(c);
@@ -201,7 +241,7 @@ export function hasKeyframes(c: Clip, path?: string): boolean {
 export function applyKeyframes(c: Clip, local: number): Clip {
   if (!c.kf) return c;
   let out = c;
-  for (const [path, keys] of Object.entries(c.kf)) if (keys.length) out = setPath(out, path, keyframeValue(keys, local));
+  for (const [path, keys] of Object.entries(c.kf)) if (keys.length && path !== 'time') out = setPath(out, path, keyframeValue(keys, local));
   return out;
 }
 
@@ -274,8 +314,6 @@ export function animOffset(c: Clip, local: number): AnimOffset {
 
 // ---------------------------------------------------------------- splitting
 
-const timed = (c: Clip) => (c.kind === 'video' || c.kind === 'audio') && !c.freeze;
-
 function sliceCurve(pts: { x: number; y: number }[], u0: number, u1: number) {
   const at = (u: number) => {
     let i = 1;
@@ -300,7 +338,8 @@ export function splitClip(c: Clip, local: number, rightId: string): [Clip, Clip]
     left: { ...c, fadeOut: 0, anim: leftAnim },
     right: { ...c, id: rightId, start: c.start + local, fadeIn: 0, transition: null, anim: rightAnim, kf: shiftKeyframes(c.kf ?? {}, local) },
   };
-  if (!timed(c)) {
+  if (remapped(c)) return [{ ...base.left, in: 0, out: local }, { ...base.right, in: 0, out: clipDur(c) - local }];
+  if (!atSpeed(c)) {
     return [{ ...base.left, out: c.in + local }, { ...base.right, in: c.in + local }];
   }
   const cut = sourceTimeAt(c, local);
