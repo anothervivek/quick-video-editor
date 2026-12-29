@@ -45,7 +45,11 @@ Clip fields beyond the basics (all optional in saved files, filled by `normalize
 
 Track types: `media` (video/image/sticker clips), `text`, `audio`, `effect` (effect clips: adjustment
 layers that apply an effect or adjustment to everything below them).
-Clip kinds: `video`, `image`, `text`, `audio`, `sticker` (built-in art, `sticker: id`), `effect` (`effect: {id, params}`).
+Clip kinds: `video`, `image`, `text`, `audio`, `sticker` (built-in art, `sticker: id`), `effect` (`effect: {id, params}`), `model` (a .glb file, `model: ModelLook`).
+
+3D models: `server/glb.js` checks a file on import, `web/src/lib/model/model.worker.ts` reads it (`glb.ts`) and cuts it into pieces (`chunks.ts`),
+`model/draw.ts` draws it in the Renderer's context (own depth and 4x antialiasing), `lib/model3d.ts` keeps the files and decides what to draw.
+Not supported: Draco and meshopt compression, normal maps, animation. The page draws the thumbnail once and stores it with `PUT /api/media/:name/thumb`.
 
 Project: `canvas.bgMode: 'color' | 'blur' | 'image'`, `canvas.bgBlur` (0..100), `canvas.bgImage`, `markers: [{t, color, note}]`.
 
