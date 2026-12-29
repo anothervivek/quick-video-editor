@@ -38,16 +38,18 @@ const INSTRUCTIONS = `Quick Video Editor is a desktop video editor that is open 
 - Look at your work: render_frame returns the composed frame at a time; render_contact_sheet shows several.
 - Library ids (effects, transitions, text looks, templates, layouts, audio effects, export presets) come from the list_* tools; don't guess them.
 - Long jobs (captions, filler-word cuts, auto reframe, stabilize, export) report progress; if a job is still running when the tool returns, poll get_job_status / get_export_status with the job id.
+- Any look, transition or generated scene the libraries don't have can be written as a shader: read shader_guide, then create_shader. Its params are sliders the user can change and keyframe.
+- Many edits at once: apply_edit runs a list of tool calls as one undo step (all or nothing); set_keyframes_batch takes beat times and sampled curves.
 - Local files are brought in with import_media (absolute paths); they are copied into the editor's media folder.`;
 
 const LEAN_NOTE = `
-- Only the core tools are listed. Many more exist (color, audio mixing, keyframes, transcript editing, multicam, templates, versions, review, projects): find_tools searches them, run_tool runs one.`;
+- Only the core tools are listed. Many more exist (color, audio mixing, keyframes, shaders, comparing with a reference, transcript editing, multicam, templates, versions, review, projects): find_tools searches them, run_tool runs one.`;
 
 /** Tools always listed in lean mode: enough for most edits. */
 const CORE = [
   'describe_timeline', 'get_clip', 'list_media', 'import_media', 'add_to_timeline', 'split_clip', 'trim_clip', 'move_clip',
   'delete_clips', 'set_clip_properties', 'add_text', 'apply_effect', 'apply_transition', 'generate_captions', 'remove_silences',
-  'shorten_pauses', 'render_frame', 'export', 'get_export_status', 'get_job_status', 'seek', 'undo',
+  'shorten_pauses', 'create_shader', 'set_keyframes_batch', 'apply_edit', 'render_frame', 'export', 'get_export_status', 'get_job_status', 'seek', 'undo',
 ];
 
 /** One compact line per tool: name(arg*, arg?) - first sentence. */

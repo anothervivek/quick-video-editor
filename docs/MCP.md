@@ -86,6 +86,10 @@ The server instructions tell the assistant about this. Turning the switch off se
 
 **AI (on device)**: `generate_captions`, `style_captions`, `remove_captions`, `remove_silences`, `remove_filler_words`, `detect_scenes`, `split_scenes`, `beat_markers`, `cut_to_beats`, `remove_background`, `auto_reframe`, `stabilize`, `track_motion`, `find_shorts`, `make_shorts`, `speak_text`, `enlarge_clip`
 
+**Shaders and FX** (docs/FX.md is the contract): `shader_guide` (the shader language with two examples), `create_shader` (a new effect, transition or generated scene from GLSL; it is compiled first, and errors come back with the part and line), `update_shader`, `get_shader`, `list_shaders`, `delete_shader` (refused while something uses it, unless `force`), `add_generator` (a clip a shader draws), `set_shader_inputs` (params and connected pictures of a shader on a clip), `add_model` (a .glb clip), `export_fx_pack`, `import_fx_pack` (`.qvfx` files). `apply_effect` and `apply_transition` take custom shaders by their `sh:` id, with `params` and `inputs`; `apply_transition` also takes `align`.
+
+**Tempo and many edits at once**: `set_beat_grid` (bpm and first beat, or `from_song`), `set_keyframes_batch` (many clips and properties; times in clip seconds, timeline seconds or beats; sampled curves are fitted with few eased keys), `simplify_keyframes`, `apply_edit` (a list of tool calls as one undo step, all or nothing; `"$1.id"` in an argument is the id step 1 returned), `compare_frames` (the edit next to a reference video, with a difference picture, PSNR and SSIM)
+
 **Text-based editing**: `get_edit_transcript`, `cut_words`, `restore_words`, `remove_fillers_from_transcript`, `shorten_pauses`, `tag_speaker`, `export_transcript`
 
 **Sync and multicam**: `sync_by_audio`, `create_multicam`, `switch_angle`, `set_multicam_audio`, `list_multicams`

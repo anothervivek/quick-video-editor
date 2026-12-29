@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { MessageSquare } from 'lucide-react';
 import { BeatButton, BeatLines } from './fx/BeatGrid';
+import { GENERATOR_DURATION, placeShader } from '../lib/fx/lab';
+import type { ShaderDef } from '../lib/shaders';
 import { snapBeats } from '../lib/fx/beat-view';
 import './review/Review.css';
 import { editor, toast, useEditor } from '../lib/editor';
@@ -60,7 +62,8 @@ export type DndItem =
   | { type: 'transition'; id: string }
   | { type: 'sticker'; id: string }
   | { type: 'effect'; id: string }
-  | { type: 'filter'; filter: FilterRef };
+  | { type: 'filter'; filter: FilterRef }
+  | { type: 'shader'; def: ShaderDef };
 /** Same type, the name the library panels use. */
 export type DragItem = DndItem;
 export const dnd: { item: DndItem | null } = { item: null };
@@ -599,6 +602,7 @@ export function Timeline() {
     if (!it) return null;
     if (it.type === 'text') return { kind: 'text', dur: TEXT_DURATION };
     if (it.type === 'sticker') return { kind: 'sticker', dur: STICKER_DURATION };
+    if (it.type === 'shader') return it.def.kind === 'generator' ? { kind: 'shader', dur: GENERATOR_DURATION } : { kind: 'effect', dur: EFFECT_DURATION };
     if (it.type === 'effect' || it.type === 'filter') return { kind: 'effect', dur: EFFECT_DURATION };
     if (it.type !== 'media') return null;
     const kind: ClipKind = it.media.kind === 'audio' ? 'audio' : it.media.kind === 'image' ? 'image' : 'video';
@@ -630,7 +634,7 @@ export function Timeline() {
   const onDragOver = (e: React.DragEvent, row: string | 'new') => {
     const it = dnd.item;
     if (!it) return;
-    if (it.type === 'transition') {
+    if (it.type === 'transition' || (it.type === 'shader' && it.def.kind === 'transition')) {
       const cut = row === 'new' ? null : cutNear(row, e.clientX);
       setDropCut(cut);
       if (cut) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; }
@@ -661,9 +665,10 @@ export function Timeline() {
     e.preventDefault();
     const kind: ClipKind | undefined = dragInfo()?.kind;
     dnd.item = null;
-    if (it.type === 'transition') {
+    if (it.type === 'transition' || (it.type === 'shader' && it.def.kind === 'transition')) {
       const cut = row === 'new' ? null : cutNear(row, e.clientX);
-      if (cut) setTransition(cut, it.id);
+      if (cut && it.type === 'shader') { editor.set({ selectedTransition: cut, selection: [] }); placeShader(it.def); }
+      else if (cut && it.type === 'transition') setTransition(cut, it.id);
       return;
     }
     if (!kind) return;
@@ -673,6 +678,7 @@ export function Timeline() {
     if (it.type === 'text') addText(it.preset, { track, start });
     else if (it.type === 'sticker') addSticker(it.id, { track, start });
     else if (it.type === 'effect') addEffectClip(it.id, { track, start });
+    else if (it.type === 'shader') placeShader(it.def, undefined, { track, start });
     else if (it.type === 'filter') addFilterClip(it.filter, { track: row, start: Math.max(0, timeAt(e.clientX)) });
     else addMedia(it.media, { track, start });
   };

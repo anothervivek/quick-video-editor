@@ -180,6 +180,8 @@ function buildMenu() {
     {
       label: 'View',
       submenu: [
+        { label: 'Shader Lab…', click: send('shaderLab()') },
+        { type: 'separator' },
         { role: 'reload' },
         { role: 'toggleDevTools' },
         { type: 'separator' },
