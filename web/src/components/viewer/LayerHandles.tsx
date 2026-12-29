@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { editor, updateProject, useEditor } from '../../lib/editor';
 import { select } from '../../lib/actions';
-import { Clip, hitBox } from '../../lib/project';
-import { anyKeyframed, boxAt, layersAt, snapBox, snapTargets, valuesAt, writeProps } from './geometry';
+import { Clip, DEFAULT_MODEL, hitBox } from '../../lib/project';
+import { anyKeyframed, boxAt, grabBoxAt, layersAt, snapBox, snapTargets, valuesAt, writeProps } from './geometry';
 import { canvasPoint, dragGesture } from './gesture';
 import { MaskHandles } from './MaskHandles';
 import { modHeld } from '../../lib/keymap';
@@ -45,17 +45,32 @@ export function LayerHandles({ scale }: { scale: number }) {
     }, () => { setGuides({ x: [], y: [] }); setHud(null); });
   };
 
+  /** Dragging a 3D model turns it: half a turn over the canvas' shorter side. */
+  const startTurn = (e: React.PointerEvent, clip: Clip, el: Element) => {
+    const t = editor.get().time, p0 = canvasPoint(e, el, scale), m = { ...DEFAULT_MODEL, ...valuesAt(clip, t).model };
+    const k = 180 / Math.min(canvas.w, canvas.h), round = (v: number) => Math.round(v * 10) / 10;
+    dragGesture((ev) => {
+      const p = canvasPoint(ev, el, scale);
+      let dx = p.x - p0.x, dy = p.y - p0.y;
+      if (ev.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
+      const yaw = round(m.yaw + dx * k), pitch = round(m.pitch + dy * k);
+      patchClip(clip.id, (c) => writeProps(c, t, fps, { 'model.yaw': yaw, 'model.pitch': pitch }));
+      setHud(`Turn ${Math.round(yaw)}°  Tilt ${Math.round(pitch)}°`);
+    }, () => setHud(null));
+  };
+
   const onFrameDown = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
     const el = e.currentTarget;
     const p = canvasPoint(e, el, scale);
     const now = editor.get().time;
-    const inside = (c: Clip) => hitBox(boxAt(c, now, canvas, media), p.x, p.y);
+    const inside = (c: Clip) => hitBox(grabBoxAt(c, now, canvas, media), p.x, p.y);
     // Keep dragging the selected layer even when another one is on top of it.
     const hit = selected.find(inside) ?? [...layersAt(project, now)].reverse().find(inside);
     if (!hit) { editor.set({ selection: [] }); return; }
     if (!selection.includes(hit.id)) select([hit.id]);
-    startMove(e, hit, el);
+    if (hit.kind === 'model' && !e.altKey) startTurn(e, hit, el);
+    else startMove(e, hit, el);
   };
 
   const startHandle = (e: React.PointerEvent, clip: Clip, mode: 'scale' | 'rotate') => {

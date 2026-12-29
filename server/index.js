@@ -10,7 +10,7 @@ import { keepCacheSmall, touchServed } from './cache.js';
 import { warmEncoders } from './encoders.js';
 import { guard } from './security.js';
 import { listLuts, watchLuts, LUT_EXT } from './luts.js';
-import { listMedia, projectsUsing, thumbnail, filmstrip, ensurePreview, trashMedia, waveform, registerProxies, MEDIA_EXT, STRIP_FRAMES } from './media.js';
+import { listMedia, projectsUsing, thumbnail, saveThumbnail, filmstrip, ensurePreview, trashMedia, waveform, registerProxies, MEDIA_EXT, STRIP_FRAMES } from './media.js';
 import { startExport } from './export.js';
 import { getJob, cancelJob } from './jobs.js';
 import { startStabilize, stabilizeStatus } from './stabilize.js';
@@ -99,7 +99,11 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1',
     res.json({ name: path.basename(dest) });
   }));
 
-  app.get('/api/media/:name/thumb', h(async (req, res) => res.sendFile(await thumbnail(req.params.name))));
+  app.get('/api/media/:name/thumb', h(async (req, res) => {
+    const file = await thumbnail(req.params.name);
+    if (file) res.sendFile(file); else res.status(204).end(); // a 3D model nobody drew yet
+  }));
+  app.put('/api/media/:name/thumb', express.raw({ type: 'image/jpeg', limit: '2mb' }), h(async (req, res) => { await saveThumbnail(req.params.name, req.body); res.json({ ok: true }); }));
   app.get('/api/media/:name/filmstrip', h(async (req, res) => res.sendFile(await filmstrip(req.params.name))));
   app.get('/api/media/:name/waveform', h(async (req, res) => res.json(await waveform(req.params.name))));
   app.post('/api/media/:name/prepare', h(async (req, res) => res.json({ url: await ensurePreview(req.params.name) })));

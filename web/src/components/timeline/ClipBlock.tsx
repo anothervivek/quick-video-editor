@@ -1,5 +1,5 @@
 import { memo, useEffect, useState } from 'react';
-import { Activity, Aperture, AudioLines, Diamond, EyeOff, Layers, Link2, Repeat, Snowflake, Sparkles, Type, VolumeX } from 'lucide-react';
+import { Activity, Aperture, AudioLines, Box, Diamond, EyeOff, Layers, Link2, Repeat, Snowflake, Sparkles, Type, VolumeX } from 'lucide-react';
 import { editor, useEditor } from '../../lib/editor';
 import { seek } from '../../lib/actions';
 import { api, MediaItem } from '../../lib/api';
@@ -16,6 +16,7 @@ import { fmtTime } from '../Controls';
 import { Stabilize } from '../Icons';
 import { useClipBeats } from '../../lib/audio/beatgrid';
 import { Waveform } from './Waveform';
+import { ModelThumb } from '../ModelThumb';
 import { VolumeLine } from './VolumeLine';
 import { useAudioView } from '../../lib/audio/actions';
 import { audioOf, fxDef } from '../../lib/audio/fx';
@@ -98,6 +99,7 @@ export const ClipBlock = memo(function ClipBlock({ clip, pps, selected, focus, i
       {w >= BARE_W && <>
       {clip.kind === 'video' && item && <Filmstrip clip={clip} item={item} pps={pps} from={from} to={to} h={inner} />}
       {clip.kind === 'image' && item && <div className="tl-image" style={{ backgroundImage: `url(${api.thumbUrl(item.name)})` }} />}
+      {clip.kind === 'model' && item && !item.error && w > 60 && <ModelThumb name={item.name} className="tl-model" />}
       {clip.kind === 'audio' && item && <Waveform clip={clip} pps={pps} drawPps={drawPps} from={from} to={to} height={Math.max(8, inner - 18)} />}
       {clip.kind === 'audio' && item && <BeatTicks clip={clip} pps={pps} from={from} to={to} duration={item.duration} />}
       {clip.kind === 'video' && item?.hasAudio && !clip.freeze && <Waveform clip={clip} pps={pps} drawPps={drawPps} from={from} to={to} height={tall ? 30 : 15} band={tall ? 30 : 15} />}
@@ -108,6 +110,7 @@ export const ClipBlock = memo(function ClipBlock({ clip, pps, selected, focus, i
       {clip.fadeOut > 0 && <i className="tl-fade out" style={{ width: Math.min(w, clip.fadeOut * pps) }} />}
       <span className="tl-label">
         {clip.kind === 'text' && <Type size={11} strokeWidth={2} />}
+        {clip.kind === 'model' && <Box size={11} strokeWidth={2} />}
         {clip.kind === 'effect' && <Sparkles size={11} strokeWidth={2} />}
         {clip.kind === 'shader' && <Aperture size={11} strokeWidth={2} />}
         {clip.kind === 'compound' && <Layers size={11} strokeWidth={2} />}

@@ -82,7 +82,7 @@ export function describeChange(a: Snapshot, b: Snapshot): string {
     // A split: an existing clip got shorter and a new one of the same source appeared.
     const split = changed.filter((c) => { const o = before.get(c.id)!; return (c.out !== o.out || c.in !== o.in) && added.some((n) => n.media === c.media && n.kind === c.kind); });
     if (split.length && split.length === added.length) return split.length === 1 ? `Split ${clipName(split[0], pb)}` : `Split ${plural(split.length, 'clip')}`;
-    if (added.length === 1) return added[0].kind === 'text' ? 'Add text' : `Add ${KIND_NOUN[added[0].kind]} ${added[0].kind === 'video' || added[0].kind === 'audio' || added[0].kind === 'image' ? clipName(added[0]) : ''}`.trim();
+    if (added.length === 1) return added[0].kind === 'text' ? 'Add text' : `Add ${KIND_NOUN[added[0].kind]} ${added[0].kind === 'video' || added[0].kind === 'audio' || added[0].kind === 'image' || added[0].kind === 'model' ? clipName(added[0]) : ''}`.trim();
     if (added.every((c) => c.group && c.group === added[0].group)) return `Add template (${plural(added.length, 'clip')})`;
     if (changed.some((c) => c.freeze || before.get(c.id)?.freeze) || added.some((c) => c.freeze)) return 'Freeze frame';
     return `Add ${plural(added.length, 'clip')}`;

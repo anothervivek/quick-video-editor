@@ -5,7 +5,7 @@ import type { MediaItem } from '../../lib/api';
 import { applyKeyframes, hasKeyframes, withKeyframe, setPath } from '../../lib/anim';
 import { resolvedBox } from '../../lib/compose';
 import { rawSourceSize } from '../../lib/layout';
-import { Box, Canvas, Clip, Crop, DEFAULT_CROP, Project, clipEnd, layerBox, visibleAt } from '../../lib/project';
+import { Box, Canvas, Clip, Crop, DEFAULT_CROP, DEFAULT_MODEL, Project, clipEnd, layerBox, visibleAt } from '../../lib/project';
 
 export type Pt = { x: number; y: number };
 
@@ -60,6 +60,16 @@ export function writeProps(c: Clip, t: number, fps: number, values: Record<strin
     else out = setPath(out, path, v);
   }
   return kf === c.kf ? out : { ...out, kf };
+}
+
+/** Where a layer can be grabbed: its box, but for a 3D model only the part around the model, not the empty canvas. */
+export function grabBoxAt(c: Clip, t: number, canvas: Canvas, media: MediaItem[]): Box {
+  const b = boxAt(c, t, canvas, media);
+  if (c.kind !== 'model') return b;
+  const m = { ...DEFAULT_MODEL, ...valuesAt(c, t).model };
+  const r = m.dist > 1.05 ? 1 / Math.tan((Math.min(170, Math.max(1, m.fov)) * Math.PI) / 360) / Math.sqrt(m.dist * m.dist - 1) : Infinity; // of half the shorter side
+  const size = Math.min(b.w, b.h) * r;
+  return { ...b, w: Math.min(b.w, size), h: Math.min(b.h, size) };
 }
 
 export const anyKeyframed = (c: Clip, paths: string[]) => paths.some((p) => hasKeyframes(c, p));

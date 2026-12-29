@@ -40,7 +40,7 @@ export function musicFor(p: Project, sel: Clip[], span?: [number, number]): Clip
 
 /** Longest timeline duration a clip can have from its in point (source length permitting). */
 function maxDur(c: Clip): number {
-  if (c.kind === 'image' || c.kind === 'sticker' || c.kind === 'text' || c.freeze) return Infinity;
+  if (c.kind === 'image' || c.kind === 'model' || c.kind === 'sticker' || c.kind === 'text' || c.freeze) return Infinity;
   const media = editor.get().media.find((m) => m.name === c.media);
   if (!media?.duration || c.reverse) return clipDur(c);
   return (media.duration - c.in) / Math.max(0.01, c.speed || 1);

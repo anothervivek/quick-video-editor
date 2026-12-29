@@ -4,6 +4,7 @@ import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { start } from './features-app.mjs';
+import { cubeGlb } from '../unit/fx-model-glb.mjs';
 
 let a;
 before(async () => { a = await start({
@@ -285,4 +286,18 @@ test('cards of my shaders: dropped on the timeline, the Lab from the palette, an
   await a.tool('set_keyframes', { clip_id: I, property: 'transition.params.k', keyframes: [{ time: -0.5, value: 0 }, { time: 0.5, value: 1, ease: 'custom', bezier: [0.2, 0, 0.1, 1] }] });
   assert.deepEqual((await clip(I)).kf['transition.params.k'].map((k) => k.t), [-0.5, 0.5]);
   assert.ok((await a.call('set_keyframes', { clip_id: V, property: 'x', keyframes: [{ time: -0.5, value: 0 }] })).err);
+});
+
+test('a 3D model over MCP: placed, animated on the beat, and checked', async () => {
+  await a.reset();
+  await a.page.evaluate(() => window.__qveDebug.editor.set({ leftTab: 'media' }));
+  await a.page.locator('input[type=file][accept*=".glb"]').first().setInputFiles({ name: 'cube.glb', mimeType: '', buffer: cubeGlb() });
+  await a.page.waitForFunction(() => window.__qveDebug.editor.get().media.some((m) => m.name === 'cube.glb'));
+  const { id } = (await a.tool('add_model', { media: 'cube.glb', start: 0, duration: 4, look: { material: 'clay', yaw: 30 } })).data;
+  assert.deepEqual([(await clip(id)).kind, (await clip(id)).model.material, (await clip(id)).model.yaw], ['model', 'clay', 30]);
+  await a.tool('set_beat_grid', { bpm: 120, offset: 0 });
+  await a.tool('set_keyframes_batch', { time_unit: 'beats', tracks: [{ clip_id: id, property: 'model.yaw', keyframes: [{ time: 0, value: 0 }, { time: 4, value: 90 }] }] });
+  assert.deepEqual((await clip(id)).kf['model.yaw'].map((k) => [k.t, k.v]), [[0, 0], [2, 90]]);
+  assert.ok((await a.call('set_keyframes', { clip_id: id, property: 'model.material', keyframes: [{ time: 0, value: 1 }] })).err);
+  assert.ok((await a.call('add_model', { media: 'cube.glb', look: { material: 'gold' } })).err);
 });

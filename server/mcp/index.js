@@ -220,11 +220,11 @@ export function registerMcp(app, { onNeedWindow } = {}) {
   const NATIVE = [{
     name: 'import_media',
     title: 'Import media files',
-    description: 'Copy local video, photo or audio files into the editor\'s media library (the same as File → Import). Paths must be absolute (~ is allowed). Optionally put them on the timeline: videos and photos go one after another at the end of the main video track, audio at `start`. Returns the media names to use with other tools.',
+    description: 'Copy local video, photo, audio or 3D model (.glb) files into the editor\'s media library (the same as File → Import). Paths must be absolute (~ is allowed). Optionally put them on the timeline: videos, photos and 3D models go one after another at the end of the main video track, audio at `start`. Returns the media names to use with other tools.',
     inputSchema: {
       type: 'object',
       properties: {
-        paths: { type: 'array', items: { type: 'string' }, minItems: 1, description: 'Absolute paths of local files (.mp4, .mov, .png, .jpg, .mp3, .wav, .m4a, ...)' },
+        paths: { type: 'array', items: { type: 'string' }, minItems: 1, description: 'Absolute paths of local files (.mp4, .mov, .png, .jpg, .mp3, .wav, .m4a, .glb, ...)' },
         add_to_timeline: { type: 'boolean', description: 'Also add them to the timeline (default false)' },
         start: { type: 'number', minimum: 0, description: 'Timeline time for audio files when add_to_timeline is true (default: playhead)' },
       },
