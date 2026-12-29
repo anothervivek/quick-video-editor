@@ -6,6 +6,10 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      only:
+        description: Run only these test files, on one Windows machine (like tests/e2e/smoke.test.mjs)
+        default: ''
 
 permissions:
   contents: read
@@ -16,6 +20,7 @@ concurrency:
 
 jobs:
   build:
+    if: ${{ !inputs.only }}
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -127,6 +132,7 @@ jobs:
 
   # Without a graphics card these take long, so several machines share them.
   windows-tests:
+    if: ${{ !inputs.only }}
     name: Windows tests ${{ matrix.part }}
     runs-on: windows-latest
     timeout-minutes: 60
@@ -160,3 +166,27 @@ jobs:
           include-hidden-files: true
           retention-days: 5
           if-no-files-found: ignore
+
+  some-tests:
+    if: ${{ inputs.only }}
+    name: Chosen tests on Windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      QVE_TEST_MEDIA: ${{ github.workspace }}/.test-media
+      ONLY: ${{ inputs.only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: node node_modules/electron/install.js
+      - run: npm run build
+      - run: node --test --test-concurrency=1 --test-timeout=1200000 $ONLY

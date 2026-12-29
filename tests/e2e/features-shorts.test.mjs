@@ -22,7 +22,7 @@ before(async () => {
 });
 after(() => a?.close());
 
-test('a short: found, cut, captioned, framed and exported', async () => {
+test('a short: found, cut, captioned, framed and exported', async (t) => {
   const { page } = a;
   const before = await page.evaluate(() => {
     const q = window.__qveDebug;
@@ -56,7 +56,15 @@ test('a short: found, cut, captioned, framed and exported', async () => {
   assert.equal(p.clips.filter((c) => c.text?.content.startsWith('Why does nobody')).length >= 1, true);
 
   const file = path.join(a.data, 'exports', `${name}.mp4`);
-  const [job] = await page.waitForFunction(() => { const i = window.__qveDebug.exportQueue.queue.get().items; return i[0] && /done|error/.test(i[0].status) && i; }, null, { timeout: 60_000 * SLOW }).then((h) => h.jsonValue());
+  // Without a graphics card this takes minutes: it may be slow, but not stand still.
+  let job, moved = Date.now();
+  for (const t0 = Date.now(); ; await page.waitForTimeout(500)) {
+    const [now] = await page.evaluate(() => window.__qveDebug.exportQueue.queue.get().items.map(({ status, progress, error }) => ({ status, progress, error })));
+    if (now?.progress !== job?.progress) moved = Date.now();
+    job = now;
+    if (/done|error/.test(job?.status)) { t.diagnostic(`exported in ${((Date.now() - t0) / 1000).toFixed(0)} s`); break; }
+    assert.ok(Date.now() - moved < 60_000 * SLOW, `stuck: ${JSON.stringify(job)}`);
+  }
   assert.equal(job.status, 'done', job.error);
   const v = JSON.parse(execFileSync(FFPROBE, ['-v', 'error', '-show_entries', 'stream=codec_type,width,height:format=duration', '-of', 'json', file], { encoding: 'utf8' }));
   const s = v.streams.find((x) => x.codec_type === 'video');
