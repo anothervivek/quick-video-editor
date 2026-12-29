@@ -470,12 +470,17 @@ export function freeStart(p: Project, trackId: string, want: number, dur: number
   return best;
 }
 
-/** Half of a clip's incoming transition (it starts that much early), and of the next clip's (it ends that much late). */
+/** How much of a transition's window lies before the cut and after it (half and half unless it is aligned otherwise). */
+export function transitionSpan(tr: Pick<Transition, 'dur' | 'align'> | null | undefined): { before: number; after: number } {
+  if (!tr) return { before: 0, after: 0 };
+  const a = tr.align === undefined ? 0.5 : Math.min(1, Math.max(0, tr.align));
+  return { before: tr.dur * a, after: tr.dur * (1 - a) };
+}
+
+/** How much earlier a clip shows because of its incoming transition, and how much longer because of the next clip's. */
 export function transitionPads(p: Project, c: Clip): { before: number; after: number } {
-  const before = c.transition && prevAdjacent(p, c) ? c.transition.dur / 2 : 0;
-  const next = nextAdjacent(p, c);
-  const after = next?.transition ? next.transition.dur / 2 : 0;
-  return { before, after };
+  const before = c.transition && prevAdjacent(p, c) ? transitionSpan(c.transition).before : 0;
+  return { before, after: transitionSpan(nextAdjacent(p, c)?.transition).after };
 }
 
 const ADJ = 1 / 120;
@@ -505,12 +510,12 @@ export function visibleAt(p: Project, t: number): Clip[] {
     const list = clipsOn(p, track.id);
     for (let k = 0; k < list.length; k++) {
       const c = list[k], next = list[k + 1];
-      const before = c.transition && k && Math.abs(clipEnd(list[k - 1]) - c.start) < ADJ ? c.transition.dur / 2 : 0;
+      const before = c.transition && k && Math.abs(clipEnd(list[k - 1]) - c.start) < ADJ ? transitionSpan(c.transition).before : 0;
       if (t < c.start - before) continue; // not the end: mid-drag, a later clip's long transition can start before a short one
       let end = clipEnd(c);
       if (next && Math.abs(next.start - end) < ADJ) {
         // Touching clips can overlap by a rounding error: at the cut only the new one shows.
-        end = next.transition ? end + next.transition.dur / 2 : Math.min(end, next.start);
+        end = next.transition ? end + transitionSpan(next.transition).after : Math.min(end, next.start);
       }
       if (t < end) out.push(c);
     }
@@ -623,7 +628,13 @@ export function usedMedia(p: Partial<Project>): Set<string> {
 /** Longest transition allowed between a clip and the one before it (0: nothing touches its start). */
 export function maxTransitionDur(p: Project, c: Clip): number {
   const prev = prevAdjacent(p, c);
-  return prev ? Math.min(clipDur(prev), clipDur(c)) : 0;
+  if (!prev) return 0;
+  const span = transitionSpan({ dur: 1, align: c.transition?.align });
+  if (span.before === 0.5) return Math.min(clipDur(prev), clipDur(c));
+  // Off centre: each side may use what the transition at the clip's other end leaves.
+  const left = clipDur(prev) - transitionSpan(prev.transition).after;
+  const right = clipDur(c) - transitionSpan(nextAdjacent(p, c)?.transition).before;
+  return Math.max(0, Math.min(span.before > 0 ? left / span.before : Infinity, span.after > 0 ? right / span.after : Infinity));
 }
 
 /** Fades can't be longer than their clip (after an edit made it shorter). */

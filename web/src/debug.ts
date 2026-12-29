@@ -12,6 +12,14 @@ import * as exporter from './lib/exporter';
 import * as timeline from './lib/timeline-actions';
 import * as compose from './lib/compose';
 import * as model3d from './lib/model3d';
+import * as shaderDefs from './lib/shader-defs';
+import * as shaderCompile from './lib/shader-compile';
+import * as shaderSource from './lib/shader-source';
+import * as sources from './lib/sources';
+import * as inputs from './lib/inputs';
+import * as snapshot from './components/viewer/snapshot';
+import * as anim from './lib/anim';
+import * as compound from './lib/compound';
 import * as textStyles from './lib/text-styles';
 import * as stickers from './lib/stickers';
 import * as animations from './lib/animations';
@@ -48,4 +56,5 @@ import * as viewState from './components/viewer/viewState';
   appState, settings, keymap, exportQueue, proxy, compose, model3d, textStyles, stickers, animations,
   library, layouts, templates, audioFx, audioActions, color, looks, filters, busy, mcp, editing, transcript, multicam, capture, versions,
   review: { comments, check, script, safezones, duplicates, nle }, viewState,
+  shaderDefs, shaderCompile, shaderSource, sources, inputs, snapshot, anim, compound,
 };

@@ -8,10 +8,10 @@ import { editor, ensureLuts, getLut, toast } from '../../lib/editor';
 import * as engine from '../../lib/engine';
 import { bakeGrade, finishUniforms } from '../../lib/grade';
 import { Renderer } from '../../lib/renderer';
-import { ComposeState, SourceProvider, composeFrame, timing } from '../../lib/compose';
-import { flattenProject } from '../../lib/compound';
-import { prepareModels } from '../../lib/model3d';
-import { Clip, Project, clipEnd } from '../../lib/project';
+import { ComposeState, SourceProvider, composeFrame, runupTimes } from '../../lib/compose';
+import { drawnClips } from '../../lib/inputs';
+import { prepareSources } from '../../lib/sources';
+import { Clip, Project } from '../../lib/project';
 import { exportSegmenter, needsMatte } from '../../lib/matte';
 import { stabUrl } from '../../lib/stabilize';
 import { revUrl } from '../../lib/reverse';
@@ -19,11 +19,11 @@ import { fmtTime } from '../Controls';
 
 interface Raw { data: Uint8Array; w: number; h: number }
 
-async function fetchFrame(c: Clip, src: number, fps: number): Promise<Raw | null> {
+async function fetchFrame(c: Clip, src: number, fps: number, maxSide = 4096): Promise<Raw | null> {
   const s = editor.get();
   const m = s.media.find((x) => x.name === c.media);
   if (!m || !m.width) return null;
-  const k = Math.min(1, 4096 / Math.max(m.width, m.height));
+  const k = Math.min(1, maxSide / Math.max(m.width, m.height));
   const w = Math.max(2, Math.round(m.width * k)), h = Math.max(2, Math.round(m.height * k));
   const q: Record<string, string | number> = { media: m.name, from: Math.max(0, src), dur: 1 / fps, fps, w, h };
   if (c.reverse && revUrl(c)) { q.reverse = 1; q.from = Math.max(0, m.duration - src); }
@@ -33,6 +33,18 @@ async function fetchFrame(c: Clip, src: number, fps: number): Promise<Raw | null
   const buf = new Uint8Array(await res.arrayBuffer());
   if (buf.length < w * h * 4) return null;
   return { data: buf.subarray(0, w * h * 4), w, h };
+}
+
+/** The source frames of `want`, a few at a time. */
+export async function fetchFrames(want: Map<string, { clip: Clip; src: number }>, maxSide = 4096, go: () => boolean = () => true): Promise<Map<string, Raw>> {
+  const out = new Map<string, Raw>(), todo = [...want], fps = editor.get().project.canvas.fps || 30;
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    for (let next = todo.shift(); next && go(); next = todo.shift()) {
+      const f = await fetchFrame(next[1].clip, next[1].src, fps, maxSide);
+      if (f) out.set(next[0], f);
+    }
+  }));
+  return out;
 }
 
 function loadImage(url: string): Promise<HTMLImageElement | null> {
@@ -54,11 +66,9 @@ export async function renderFrame(opts: { project?: Project; t?: number; maxSide
   const p = opts.project ?? s.project;
   const t = opts.t ?? s.time;
   // A model that can't be read is left out of the picture, like a missing photo.
-  const models = timing(flattenProject(p)).shown.filter((x) => x.clip.kind === 'model' && t >= x.from && t < x.to).map((x) => x.clip);
-  await Promise.all([ensureLuts(p, s.params), ensureFonts(p), prepareModels(models).catch(() => {})]);
+  await Promise.all([ensureLuts(p, s.params), ensureFonts(p), prepareSources(drawnClips(p, s.media), s.media).catch(() => {})]);
   const k = opts.maxSide ? Math.min(1, opts.maxSide / Math.max(p.canvas.w, p.canvas.h)) : 1;
   const W = Math.max(2, Math.round(p.canvas.w * k)), H = Math.max(2, Math.round(p.canvas.h * k));
-  const fps = p.canvas.fps || 30;
   const st: ComposeState = { project: p, media: s.media, getLut };
 
   const cv = document.createElement('canvas');
@@ -68,19 +78,24 @@ export async function renderFrame(opts: { project?: Project; t?: number; maxSide
     r.setLut(bakeGrade(s.params, getLut(s.params.lut.id), 64));
     r.setFinish(finishUniforms(s.params.finish));
 
-    // Pass 1: find which source frames and images this frame needs.
-    const wantVideo = new Map<string, { clip: Clip; src: number }>();
+    // Pass 1: find which source frames and images this frame needs, and the ones before it that an echo reads.
+    const earlier = runupTimes(p, t);
+    const wantVideo = new Map<string, { clip: Clip; src: number; local: number }>();
+    const wantPhotos = new Map<string, Clip>();
     const wantImage = new Set<string>();
-    composeFrame(t, st, r, {
-      video(c, src) { wantVideo.set(c.id, { clip: c, src }); return null; },
-      image(name) { wantImage.add(name); return null; },
-    });
+    const id = (c: Clip, src: number) => `${c.id}@${src.toFixed(4)}`;
+    for (const at of [...earlier, t]) {
+      composeFrame(at, { ...st, dry: true }, r, {
+        video(c, src) { wantVideo.set(id(c, src), { clip: c, src, local: at - c.start }); return 'dry'; },
+        image(name) { wantImage.add(name); return 'dry'; },
+        matte(c) { if (c.kind === 'image') wantPhotos.set(c.id, c); return null; },
+      });
+    }
 
     // Fetch them.
-    const frames = new Map<string, Raw>();
     const images = new Map<string, HTMLImageElement>();
-    await Promise.all([
-      ...[...wantVideo.values()].map(async ({ clip, src }) => { const f = await fetchFrame(clip, src, fps); if (f) frames.set(clip.id, f); }),
+    const [frames] = await Promise.all([
+      fetchFrames(wantVideo, earlier.length ? Math.min(4096, Math.max(1920, W, H)) : 4096),
       ...[...wantImage].map(async (name) => { const url = await api.prepare(name).then((x) => x.url).catch(() => '/media/' + encodeURIComponent(name));
         const img = await loadImage(url); if (img) images.set(name, img); }),
     ]);
@@ -89,14 +104,14 @@ export async function renderFrame(opts: { project?: Project; t?: number; maxSide
     // export does: the preview's matte may be for another moment or not ready yet.
     const mattes = new Map<string, string>();
     if (exportSegmenter) {
-      for (const { clip } of wantVideo.values()) {
-        const f = frames.get(clip.id);
+      for (const [key, { clip, local }] of wantVideo) {
+        const f = frames.get(key);
         if (!f || !needsMatte(clip)) continue;
-        const m = await exportSegmenter(f.data, f.w, f.h, clip, t - clip.start);
-        if (m) { r.uploadRaw('snapmatte:' + clip.id, m.mask, m.w, m.h); mattes.set(clip.id, 'snapmatte:' + clip.id); }
+        const m = await exportSegmenter(f.data, f.w, f.h, clip, local);
+        if (m) { r.uploadRaw('snapmatte:' + key, m.mask, m.w, m.h); mattes.set(key, 'snapmatte:' + key); }
       }
-      for (const c of p.clips) {
-        if (c.kind !== 'image' || !c.media || !needsMatte(c) || t < c.start || t >= clipEnd(c)) continue;
+      for (const c of wantPhotos.values()) {
+        if (!c.media || !needsMatte(c)) continue;
         const img = images.get(c.media);
         if (!img) continue;
         const cv2 = new OffscreenCanvas(img.naturalWidth, img.naturalHeight);
@@ -109,12 +124,14 @@ export async function renderFrame(opts: { project?: Project; t?: number; maxSide
 
     // Pass 2: draw.
     const matte = engine.getMatteProvider();
+    const shows = new Map<string, string>(); // clip -> the frame of it that is uploaded
     const provider: SourceProvider = {
-      video(c, _src, rr) {
-        const f = frames.get(c.id);
+      video(c, src, rr) {
+        const f = frames.get(id(c, src));
         if (!f) return null;
         const key = 'snap:' + c.id;
-        if (!rr.hasTexture(key)) rr.uploadRaw(key, f.data, f.w, f.h);
+        if (shows.get(c.id) !== id(c, src) || !rr.hasTexture(key)) rr.uploadRaw(key, f.data, f.w, f.h);
+        shows.set(c.id, id(c, src));
         return key;
       },
       image(name, rr) {
@@ -124,9 +141,9 @@ export async function renderFrame(opts: { project?: Project; t?: number; maxSide
         if (!rr.hasTexture(key)) rr.upload(key, img, img.naturalWidth, img.naturalHeight);
         return key;
       },
-      matte: (c, key, rr) => mattes.get(c.id) ?? (exportSegmenter || !matte ? null : matte(c, key, rr)),
+      matte: (c, key, rr) => mattes.get(shows.get(c.id) ?? c.id) ?? mattes.get(c.id) ?? (exportSegmenter || !matte ? null : matte(c, key, rr)),
     };
-    r.draw(composeFrame(t, st, r, provider), false);
+    for (const at of [...earlier, t]) r.draw(composeFrame(at, st, r, provider), false);
     const px = r.readPixels();
 
     const out = document.createElement('canvas');

@@ -107,6 +107,14 @@ test('breaking apart, seeds and materials', async () => {
   }
   await set({ material: 'chrome', env: { media: 'lake.jpg' } });
   assert.ok(diff(looks[1], await shot()) > 10, 'chrome reflects the photo');
+  // A clip as the reflection, one that shows nothing itself.
+  const other = await a.add('lake.jpg');
+  await a.page.evaluate((id) => window.__qveDebug.actions.updateClip(id, { disabled: true, start: 0, fit: 'cover' }), other);
+  await set({ env: { clip: other } });
+  const seen = await shot();
+  assert.ok(diff(looks[1], seen) > 10, 'chrome reflects a clip');
+  assert.deepEqual(at(seen, 3, 3), [0x20, 0x40, 0x60]);
+  await a.tool('delete_clips', { clip_ids: [other] });
   await a.page.evaluate((id) => window.__qveDebug.actions.updateClip(id, { model: { ...window.__qveDebug.project.DEFAULT_MODEL, yaw: 30, pitch: 20 } }), id);
   await set({ light: 20 });
   assert.ok(mid(await shot())[0] < mid(whole)[0] - 40, 'less light');

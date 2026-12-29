@@ -6,18 +6,21 @@ import type { MediaItem } from './api';
 import { DEFAULT_PARAMS, GradeParams, bakeGrade } from './grade';
 import { Lut3D } from './lut';
 import {
-  Box, Clip, ClipAdjust, DEFAULT_ADJUST, Project, clipDur, clipEnd, fadeAt, isFilter, layerBox,
+  Box, Clip, ClipAdjust, DEFAULT_ADJUST, EffectRef, Project, clipDur, clipEnd, fadeAt, fpsOf, isFilter, layerBox, transitionSpan,
 } from './project';
 import { animOffset, applyKeyframes, sourceTimeAt } from './anim';
 import { fontStore } from './fonts';
 import { activeWordAt, clipBox, rawSourceSize, renderTextCanvas } from './layout';
-import { effectById } from './effects';
+import { effectDef, generatorDef, transitionDef } from './shader-defs';
+import { ShaderDef, shaderDefaults } from './shaders';
+import type { InputRef } from './shaders';
+import { fileClip, finder, holdAt, holdOf, inputsOf, matteClip } from './inputs';
+import { sourceOf } from './sources';
 import type { AnimOffset } from './animations';
-import type { EffectPass, FrameBackground, FrameDesc, FrameItem, LayerDesc, Renderer } from './renderer';
+import type { EffectPass, FrameBackground, FrameDesc, FrameItem, LayerDesc, Renderer, ShaderPass } from './renderer';
 import { stickerCanvas } from './stickers';
-import { needsMatte } from './matte';
+import { cutoutOn, needsMatte } from './matte';
 import { compoundView, playable } from './compound';
-import { drawModel } from './model3d';
 
 export interface SourceProvider {
   /** Upload the video frame for source time `src` (original media time) and return its texture key, or null if not ready. */
@@ -32,6 +35,21 @@ export interface ComposeState {
   project: Project;
   media: MediaItem[];
   getLut: (id: string | null) => Lut3D | null;
+  /** Only find out which sources this frame needs: the provider is asked for all of them, nothing is drawn. */
+  dry?: boolean;
+  /** Frames that may be missing between two draws before an echo starts over: 1 (default) while frames are drawn in order, more while playing live. */
+  gap?: number;
+  /** Set by composeFrame. */
+  scope?: Scope;
+}
+
+/** What the clips of one frame share while it is put together. */
+interface Scope {
+  now: number; // timeline time of the whole frame
+  root: Project;
+  find: (id: string) => Clip | undefined; // clips an InputRef can name
+  path: string[]; // clips being read right now: one that reads itself gets nothing
+  made: Map<string, string | null>; // inputs already drawn for this frame
 }
 
 // ---------------------------------------------------------------- clip LUTs (per-clip adjust)
@@ -107,6 +125,87 @@ export function resolvedBox(c: Clip, t: number, canvas: Project['canvas'], media
 
 interface Resolved { clip: Clip; local: number; layer: LayerDesc }
 
+/** Frame number of the project showing at time t. */
+const frameOf = (t: number, fps: number) => Math.floor(t * fps + 1e-3);
+
+/** A steady number 0..1 from an id, so noise stays the same in the preview, the export and the next session. */
+function seedOf(id: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
+  return ((h >>> 0) % 10007) / 10007;
+}
+
+/** Everything a custom shader gets besides the picture: params, inputs, tempo, its place in time. */
+function shaderPass(def: ShaderDef, ref: Pick<EffectRef, 'params' | 'inputs'>, slot: string, c: Clip, t: number, span: { from: number; dur: number }, st: ComposeState, r: Renderer, src: SourceProvider): ShaderPass {
+  const cv = st.project.canvas, fps = fpsOf(st.project), beat = cv.beat;
+  const inputs: Record<string, string | null> = {};
+  for (const i of def.inputs ?? []) if (i.from === 'clip') inputs[i.key] = resolveInput(ref.inputs?.[i.key], `${slot}.${i.key}`, c, t, st, r, src);
+  const now = st.scope?.now ?? t;
+  return {
+    def, inputs, values: { ...shaderDefaults(def), ...ref.params },
+    frame: frameOf(t, fps), fps, clipTime: t, beat: beat && beat.bpm > 0 ? ((t - beat.offset) * beat.bpm) / 60 : 0,
+    seed: seedOf(c.id + slot), step: span.dur > 0 ? 1 / (span.dur * fps) : 0,
+    key: `${c.id}:${slot}:${def.id}`, at: frameOf(now, fps), first: Math.ceil(span.from * fps - 1e-3), gap: st.gap ?? 1, version: st.scope?.root,
+  };
+}
+
+/** When clip c is on screen, its transitions included. */
+const showsFrom = (p: Project, c: Clip) => timing(p).all.find((x) => x.clip === c)?.from ?? c.start;
+
+/** A picture for a shader: another clip on a canvas of its own, or a file. Its texture key, or null when there is none (yet). */
+function resolveInput(ref: InputRef | undefined, slot: string, c: Clip, t: number, st: ComposeState, r: Renderer, src: SourceProvider): string | null {
+  if (!ref) return null;
+  if (ref.media) {
+    const m = st.media.find((x) => x.name === ref.media);
+    if (m?.kind === 'image') { const key = src.image(ref.media, r); return key && !st.dry ? r.premultiplied(key) : key; }
+    if (!m) return null;
+    const f = fileClip(c, slot, ref);
+    const last = m.duration ? Math.max(0, m.duration - 1 / (m.fps || 30)) : Infinity;
+    return src.video(f, Math.max(0, Math.min(last, sourceTimeAt(f, t - f.start))), r);
+  }
+  const scope = st.scope, x = ref.clip ? scope?.find(ref.clip) : undefined;
+  if (!scope || !x || x.kind === 'audio' || x.kind === 'effect' || scope.path.includes(x.id) || scope.path.length > 8) return null;
+  const key = 'inp:' + x.id;
+  if (scope.made.has(key)) return scope.made.get(key)!;
+  // Before and after its own time the clip's first and last picture stand.
+  scope.path.push(x.id);
+  let ok: string | null = null;
+  try {
+    const res = resolveLayer(x, holdAt(t, holdOf(x)), st, r, src);
+    if (res) {
+      if (!st.dry) r.drawToTexture(key, { items: [{ type: 'layer', layer: { ...res.layer, blend: 'normal' } }] });
+      ok = key;
+    }
+  } finally {
+    scope.path.pop();
+  }
+  scope.made.set(key, ok);
+  return ok;
+}
+
+/** An effect of a clip or an effect layer, ready for the renderer. */
+function effectPass(e: EffectRef, slot: string, c: Clip, t: number, time: number, progress: number, intensity: number, st: ComposeState, r: Renderer, src: SourceProvider): EffectPass | null {
+  const def = effectDef(st.project, e.id);
+  if (!def) return null;
+  const pass: EffectPass = { id: e.id, params: def.params.map((pp) => e.params?.[pp.key] ?? pp.def), time, progress, intensity };
+  if (def.shader) pass.shader = shaderPass(def.shader, e, slot, c, t, { from: showsFrom(st.project, c), dur: clipDur(c) }, st, r, src);
+  return pass;
+}
+
+const TRAIL_MIN = 8, TRAIL_MAX = 48;
+/** The places a moving clip goes through while the shutter is open (enough of them that no steps show), or nothing when it stands still. */
+function trail(c: Clip, local: number, dur: number, shutter: number, st: ComposeState): Box[] | undefined {
+  const cv = st.project.canvas, open = Math.min(1, shutter) / fpsOf(st.project);
+  if (!['x', 'y', 'scale', 'rotation'].some((k) => c.kf?.[k]?.length) && !c.anim?.in && !c.anim?.out && !c.anim?.loop) return undefined;
+  const at = (l: number) => { const q = applyKeyframes(c, l); return offsetBox(clipBox(q, cv, st.media), animOffset(q, Math.max(0, Math.min(dur, l))), cv); };
+  const a = at(local - open / 2), m = at(local), b = at(local + open / 2);
+  const far = (p: Box, q: Box) => Math.hypot(p.cx - q.cx, p.cy - q.cy) + (Math.abs(p.w - q.w) + Math.abs(p.h - q.h)) / 2 + (Math.abs(p.rot - q.rot) * Math.PI / 180) * Math.hypot(q.w, q.h) / 2;
+  const px = far(a, m) + far(m, b);
+  if (px < 0.5) return undefined;
+  const n = Math.round(Math.max(TRAIL_MIN, Math.min(TRAIL_MAX, px / 2)));
+  return Array.from({ length: n }, (_, i) => at(local + ((i + 0.5) / n - 0.5) * open));
+}
+
 /** One clip at timeline time t as a renderer layer, or null if its picture isn't ready. */
 export function resolveLayer(c: Clip, t: number, st: ComposeState, r: Renderer, src: SourceProvider): Resolved | null {
   const p = st.project;
@@ -118,6 +217,8 @@ export function resolveLayer(c: Clip, t: number, st: ComposeState, r: Renderer, 
 
   let key: string | null = null;
   let box: Box;
+  let gen: ShaderPass | undefined;
+  const progress = dur > 0 ? Math.max(0, Math.min(1, local / dur)) : 0;
   if (c.kind === 'video') {
     key = src.video(c, sourceTimeAt(c, local), r);
     box = clipBox(rc, p.canvas, st.media);
@@ -147,12 +248,17 @@ export function resolveLayer(c: Clip, t: number, st: ComposeState, r: Renderer, 
   } else if (c.kind === 'compound') {
     key = nestedPicture(c, t, st, r, src);
     box = clipBox(rc, p.canvas, st.media);
-  } else if (c.kind === 'model') {
-    const env = rc.model?.env?.media;
-    key = drawModel(r, rc, local, { original: c, canvas: p.canvas, env: env ? src.image(env, r) : null, envStill: true });
+  } else if (c.kind === 'shader') {
+    const def = generatorDef(p, rc.effect?.id)?.shader;
+    if (!def) return null;
+    gen = shaderPass(def, rc.effect!, 'e', c, t, { from: showsFrom(p, c), dur }, st, r, src);
+    key = 'gen:' + c.id;
     box = clipBox(rc, p.canvas, st.media);
   } else {
-    return null;
+    const draw = sourceOf(c.kind);
+    if (!draw) return null;
+    key = draw(rc, c, local, { t, state: st, project: p, renderer: r, provider: src, resolveInput: (ref, slot) => resolveInput(ref, slot, c, t, st, r, src) });
+    box = clipBox(rc, p.canvas, st.media);
   }
   if (!key) return null;
 
@@ -171,14 +277,21 @@ export function resolveLayer(c: Clip, t: number, st: ComposeState, r: Renderer, 
   }
 
   const effects: EffectPass[] = [];
-  const progress = dur > 0 ? Math.max(0, Math.min(1, local / dur)) : 0;
-  for (const e of rc.effects ?? []) {
-    const def = effectById(e.id);
-    if (!def) continue;
-    effects.push({ id: e.id, params: def.params.map((pp) => e.params?.[pp.key] ?? pp.def), time: local, progress, intensity: 1 });
-  }
+  (rc.effects ?? []).forEach((e, i) => {
+    const pass = effectPass(e, 'e' + i, c, t, local, progress, 1, st, r, src);
+    if (pass) effects.push(pass);
+  });
   if (rc.adjust?.vignette) effects.push({ id: 'vignette', params: [rc.adjust.vignette], time: local, progress, intensity: 1 });
   if (off.blur > 0.05) effects.push({ id: 'blur-px', params: [off.blur * 0.5], time: local, progress, intensity: 1 });
+
+  // A ready-made matte is read at the clip's own source time; else the AI one.
+  let matte: string | null = null;
+  if (rc.matteMedia) {
+    const m = st.media.find((x) => x.name === rc.matteMedia);
+    if (m?.kind === 'image') matte = src.image(m.name, r);
+    else if (m) { const mc = matteClip(c); matte = src.video(mc, sourceTimeAt(mc, local), r); }
+  } else if (needsMatte(rc) && src.matte) matte = src.matte(c, key, r);
+  const own = c.kind === 'compound' || c.kind === 'shader' || !!sourceOf(c.kind); // drawn by us: premultiplied, no crop
 
   const fade = fadeAt(c, Math.max(c.start, Math.min(clipEnd(c) - 1e-4, t)));
   const layer: LayerDesc = {
@@ -187,14 +300,18 @@ export function resolveLayer(c: Clip, t: number, st: ComposeState, r: Renderer, 
     opacity: Math.max(0, Math.min(1, (rc.opacity / 100) * fade * off.opacity)),
     blend: rc.blend ?? 'normal',
     graded: rc.graded && (c.kind === 'video' || c.kind === 'image'),
-    premul: c.kind === 'compound' || c.kind === 'model',
+    premul: own,
+    gen, progress, time: local,
     flipH: rc.flipH,
     flipV: rc.flipV,
     crop: c.kind === 'video' || c.kind === 'image' ? rc.crop : null,
-    clipLut: c.kind === 'video' || c.kind === 'image' || c.kind === 'compound' || c.kind === 'model' ? clipLutKey(rc, r, st.getLut) : null,
+    clipLut: c.kind === 'video' || c.kind === 'image' || own ? clipLutKey(rc, r, st.getLut) : null,
     chroma: rc.chroma?.on ? rc.chroma : null,
     mask: rc.mask?.shape && rc.mask.shape !== 'none' ? rc.mask : null,
-    matte: needsMatte(rc) && src.matte ? src.matte(c, key, r) : null,
+    matte: rc.matteMedia && !rc.removeBg && !cutoutOn(rc) ? null : matte,
+    matteIn: matte,
+    matteRaw: !!rc.matteMedia,
+    trail: rc.shutter ? trail(c, local, dur, rc.shutter, st) : undefined,
     wipe: off.wipe,
     effects,
   };
@@ -217,8 +334,10 @@ function nestedPicture(c: Clip, t: number, st: ComposeState, r: Renderer, src: S
   const tn = Math.max(c.start, Math.min(clipEnd(c) - 1e-4, t));
   nestDepth++;
   try {
-    const frame = composeFrame(tn, { ...st, project: view }, r, src);
-    r.drawToTexture('nest:' + c.id, frame);
+    // The clips inside read each other; what they read belongs to this compound clip.
+    const scope = st.scope && { ...st.scope, find: finder(st.project, c), made: new Map() };
+    const frame = composeFrame(tn, { ...st, project: view, scope }, r, src);
+    if (!st.dry) r.drawToTexture('nest:' + c.id, frame);
   } finally {
     nestDepth--;
   }
@@ -228,7 +347,13 @@ function nestedPicture(c: Clip, t: number, st: ComposeState, r: Renderer, src: S
 // ---------------------------------------------------------------- timing
 
 /** When a clip plays and shows, transition pads included. */
-export interface Timed { clip: Clip; from: number; to: number; end: number; prev?: Clip }
+export interface Timed {
+  clip: Clip; from: number; to: number; end: number; prev?: Clip;
+  /** Only read by a shader (lib/inputs.ts): not shown by itself, never heard. */
+  input?: boolean;
+  /** Its picture stands still outside this time. */
+  hold?: readonly [number, number];
+}
 interface Timing { all: Timed[]; shown: Timed[] }
 
 const timings = new WeakMap<Project, Timing>();
@@ -254,9 +379,9 @@ export function timing(p: Project): Timing {
     row.forEach((t, i) => {
       const prev = row[i - 1], next = row[i + 1], tr = next?.clip.transition;
       if (prev && Math.abs(prev.end - t.clip.start) < NEAR) t.prev = prev.clip;
-      if (t.clip.transition && t.prev) t.from -= t.clip.transition.dur / 2;
+      if (t.clip.transition && t.prev) t.from -= transitionSpan(t.clip.transition).before;
       // Touching clips can overlap by a rounding error: at the cut only the new one shows.
-      if (next && Math.abs(next.clip.start - t.end) < NEAR) t.to = tr ? t.end + tr.dur / 2 : Math.min(t.end, next.clip.start);
+      if (next && Math.abs(next.clip.start - t.end) < NEAR) t.to = tr ? t.end + transitionSpan(tr).after : Math.min(t.end, next.clip.start);
     });
   }
   const shown: Timed[] = [];
@@ -271,12 +396,49 @@ export function timing(p: Project): Timing {
 
 const showingAt = (p: Project, t: number) => timing(p).shown.filter((x) => t >= x.from && t < x.to);
 
+// ---------------------------------------------------------------- effects that remember
+
+const RUNUP = 12;
+
+/**
+ * How many earlier frames have to be drawn, in order, before the one at time t,
+ * so effects that read their own last picture (echo, trails) look the same after
+ * a jump as when everything up to here was played. 0 for most frames.
+ */
+export function runupFrames(p0: Project, t: number): number {
+  if (!Object.values(p0.shaders ?? {}).some((d) => d.inputs?.some((i) => i.from === 'previous'))) return 0;
+  const fps = fpsOf(p0), n = frameOf(t, fps);
+  let most = 0;
+  const look = (def: ShaderDef | undefined, from: number) => {
+    if (def?.inputs?.some((i) => i.from === 'previous')) most = Math.max(most, Math.min(def.runup ?? RUNUP, n - Math.ceil(from * fps - 1e-3)));
+  };
+  const clip = (c: Clip, from: number, at: number, p: Project, find: (id: string) => Clip | undefined, path: string[]) => {
+    if (path.includes(c.id) || path.length > 8) return;
+    const s = transitionSpan(c.transition), on = at >= c.start - s.before && at < c.start + s.after;
+    for (const e of c.effects ?? []) look(effectDef(p, e.id)?.shader, from);
+    look(effectDef(p, c.effect?.id)?.shader ?? generatorDef(p, c.effect?.id)?.shader, from);
+    if (on) look(transitionDef(p, c.transition?.id)?.shader, c.start - s.before);
+    for (const i of inputsOf(c)) { const x = i.ref.clip && (!i.transition || on) ? find(i.ref.clip) : undefined; if (x) clip(x, x.start, holdAt(at, holdOf(x)), p, find, [...path, c.id]); }
+    if (c.kind === 'compound' && c.nest && p.compounds?.[c.nest]) all(compoundView(p, c), at, finder(p, c), [...path, c.id]);
+  };
+  const all = (p: Project, at: number, find: (id: string) => Clip | undefined, path: string[]) => { for (const x of showingAt(p, at)) clip(x.clip, x.from, at, p, find, path); };
+  all(playable(p0), t, finder(p0), []);
+  return Math.max(0, most);
+}
+
+/** The times of those frames, in order. */
+export function runupTimes(p: Project, t: number): number[] {
+  const k = runupFrames(p, t), fps = fpsOf(p), n = frameOf(t, fps);
+  return Array.from({ length: k }, (_, i) => (n - k + i) / fps);
+}
+
 // ---------------------------------------------------------------- frame
 
 /** Everything visible at timeline time t (disabled clips are skipped). */
 export function composeFrame(t: number, st0: ComposeState, r: Renderer, src: SourceProvider): FrameDesc {
   const p = playable(st0.project);
-  const st = p === st0.project ? st0 : { ...st0, project: p };
+  if (!st0.scope) r.setHdr(!!p.canvas.hdr);
+  const st: ComposeState = { ...st0, project: p, scope: st0.scope ?? { now: t, root: st0.project, find: finder(st0.project), path: [], made: new Map() } };
   const items: FrameItem[] = [];
   const visible = showingAt(p, t);
 
@@ -286,7 +448,7 @@ export function composeFrame(t: number, st0: ComposeState, r: Renderer, src: Sou
   for (const { clip: c, prev } of visible) {
     if (!c.transition || !prev) continue;
     const d = c.transition.dur;
-    const t0 = c.start - d / 2;
+    const t0 = c.start - transitionSpan(c.transition).before;
     if (t < t0 || t >= t0 + d) continue;
     pairs.set(c.id, { from: prev, to: c, progress: (t - t0) / d });
     paired.add(prev.id);
@@ -302,12 +464,9 @@ export function composeFrame(t: number, st0: ComposeState, r: Renderer, src: Sou
       continue;
     }
     if (c.kind === 'effect') {
-      const e = c.effect;
-      const def = e && effectById(e.id);
-      if (!def) continue;
-      const local = t - c.start, dur = clipDur(c);
-      const fade = fadeAt(c, t);
-      items.push({ type: 'effect', pass: { id: e.id, params: def.params.map((pp) => e.params?.[pp.key] ?? pp.def), time: local, progress: dur > 0 ? local / dur : 0, intensity: fade * (c.opacity / 100) } });
+      const local = t - c.start, dur = clipDur(c), rc = applyKeyframes(c, local);
+      const pass = rc.effect && effectPass(rc.effect, 'e', c, t, local, dur > 0 ? local / dur : 0, fadeAt(c, t) * (rc.opacity / 100), st, r, src);
+      if (pass) items.push({ type: 'effect', pass });
       continue;
     }
     const pair = pairs.get(c.id);
@@ -315,11 +474,13 @@ export function composeFrame(t: number, st0: ComposeState, r: Renderer, src: Sou
       const a = resolveLayer(pair.from, t, st, r, src);
       const b = resolveLayer(pair.to, t, st, r, src);
       if (!a && !b) continue;
-      const tr = pair.to.transition!;
+      const tr = applyKeyframes(pair.to, t - pair.to.start).transition!;
+      const def = transitionDef(p, tr.id);
+      const shader = def?.shader && shaderPass(def.shader, { params: tr.params ?? {}, inputs: tr.inputs }, 't', pair.to, t, { from: pair.to.start - transitionSpan(tr).before, dur: tr.dur }, st, r, src);
       // Each side's own opacity is applied inside the pair; the pair itself blends normally.
       const fromL = a ? { ...a.layer } : null;
       const toL = b ? { ...b.layer } : null;
-      items.push({ type: 'transition', id: tr.id, progress: pair.progress, params: [], from: fromL && premulOpacity(fromL), to: toL && premulOpacity(toL), blend: 'normal', opacity: 1 });
+      items.push({ type: 'transition', id: tr.id, progress: pair.progress, time: pair.progress * tr.dur, params: (def?.params ?? []).map((pp) => tr.params?.[pp.key] ?? pp.def), shader, from: fromL && premulOpacity(fromL), to: toL && premulOpacity(toL), blend: 'normal', opacity: 1 });
       continue;
     }
     // Only visible because of a transition pad that isn't active.

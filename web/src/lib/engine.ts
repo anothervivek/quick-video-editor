@@ -19,7 +19,8 @@ import './audio';
 import { smoothSource, smoothStore } from './ai/smooth';
 import { proxyUrlFor } from './proxy';
 import { TIE, sourceTimeAt, speedAt } from './anim';
-import { SourceProvider, composeFrame, timing } from './compose';
+import { ComposeState, SourceProvider, composeFrame, runupTimes, timing } from './compose';
+import { decodeList, holdAt } from './inputs';
 import { settings } from './settings';
 import { flattenProject } from './compound';
 import { forgetModel, hurryModels, modelLoading, onModels } from './model3d';
@@ -454,7 +455,7 @@ let lastFrame = -1;
 let holdSince = 0;
 function stillLoading(t: number, now: number): boolean {
   const r = renderer!;
-  const missing = r.hasDrawn && timing(flattenProject(editor.get().project)).shown.some(({ clip: c, from, to }) => {
+  const missing = r.hasDrawn && decodeList(editor.get().project, editor.get().media).some(({ clip: c, from, to }) => {
     if (t < from || t >= to || !c.media) return false;
     if (c.kind === 'model') return !r.hasTexture('model:' + c.id) && modelLoading(c);
     if (c.kind === 'image') return !r.hasTexture('img:' + c.media) && !imageFor(c.media) && images.has(c.media);
@@ -479,14 +480,15 @@ function sync(t: number) {
   used++;
   if (idsOf !== s.project) {
     idsOf = s.project;
-    ids = new Set([...s.project.clips, ...p.clips].map((c) => c.id));
-    const plays = new Set(p.clips.map((c) => c.id));
+    const read = decodeList(s.project, s.media, true).map((x) => x.clip.id); // clips only shaders read too
+    ids = new Set([...s.project.clips.map((c) => c.id), ...p.clips.map((c) => c.id), ...read]);
+    const plays = new Set([...p.clips.map((c) => c.id), ...read]);
     for (const slot of [...slots.values()]) if (!plays.has(slot.clip)) dispose(slot);
   }
   // Near the end of a looping edit the first clips get ready again.
   const wrap = clock.playing && s.loop ? projectDuration(p) - t : Infinity;
 
-  for (const x of timing(p).all) {
+  for (const x of decodeList(s.project, s.media, true)) {
     const c = x.clip;
     const active = t >= x.from && t < x.to;
     const upcoming = !active && clock.playing && ((x.from > t && x.from - t < PREROLL) || wrap + x.from < PREROLL);
@@ -505,8 +507,9 @@ function sync(t: number) {
       return Math.max(0, mediaDur ? Math.min(mediaDur - (half || 0.5 / fps), v) : v);
     };
     // Reversed but the reversed copy isn't ready: step through the original frame by frame.
-    const scrubOnly = c.freeze || (c.reverse && !sl.reversed);
-    const local = active ? t - c.start : x.from - c.start;
+    const at = holdAt(active ? t : x.from, x.hold); // read outside its own time: its first or last picture
+    const scrubOnly = c.freeze || (c.reverse && !sl.reversed) || (active && at !== t);
+    const local = at - c.start;
     const target = toEl(sourceTimeAt(c, local));
     connect(sl.o, c.track);
     // Processed sound plays in step with the element and takes over its audio once loaded.
@@ -552,7 +555,7 @@ function sync(t: number) {
         if (sndTarget >= 0 && sndTarget < snd.len) drive(snd.o, rate, sndTarget, sndTarget);
         else park(snd.o, 0);
       }
-      const lv = c.freeze ? { gain: 0, l: 1, r: 1 } : previewLevels(p, c, t);
+      const lv = c.freeze || x.input ? { gain: 0, l: 1, r: 1 } : previewLevels(p, c, t);
       setGain(sl.o, sndReady ? 0 : lv.gain, lv.l, lv.r);
       if (snd) setGain(snd.o, sndReady ? lv.gain : 0, lv.l, lv.r);
     } else {
@@ -602,19 +605,70 @@ export function elementFor(clipId: string): HTMLMediaElement | null {
 
 let texturesOf: Project | null = null; // the project version the textures were last checked against
 
+// ---------------------------------------------------------------- echoes while paused
+//
+// An effect that reads its own last picture needs the frames before this one. While playing they just were
+// drawn; after a jump they are drawn first (runupTimes), with the exact video frames once those are read.
+
+type Raw = { data: Uint8Array; w: number; h: number };
+const wantKey = (c: Clip, src: number) => `${c.id}@${src.toFixed(4)}`;
+/** The run-up drawn last: the memories of the renderer belong to this frame. `exact`: with its own video frames. */
+let echo: { project: Project; frame: number; exact: boolean; frames?: Map<string, Raw> } | null = null;
+let echoRead = 0; // the latest request
+
+function drawEarlier(times: number[], t: number, p: Project, st: ComposeState, r: Renderer) {
+  const frame = Math.floor(t * (p.canvas.fps || 30) + 1e-3);
+  const have = echo?.project === p && echo.frame === frame ? echo.frames : undefined;
+  if (echo?.project === p && !have) {
+    if (echo.frame === frame) return; // the same picture again
+    if (echo.frame === frame - 1 && echo.exact) { echo = { project: p, frame, exact: true }; return; } // one step on
+  }
+  const want = new Map<string, { clip: Clip; src: number }>();
+  if (!have) {
+    const dry = { ...st, dry: true };
+    for (const at of times) composeFrame(at, dry, r, { video: (c, src) => { want.set(wantKey(c, src), { clip: c, src }); return 'dry'; }, image: () => 'dry' });
+  }
+  r.forgetFrames();
+  const seen = new Map<string, string>();
+  const provider: SourceProvider = {
+    ...preview,
+    video(c, src, rr) {
+      const id = wantKey(c, src), f = have?.get(id), key = 'echo:' + c.id;
+      if (!f) return preview.video(c, src, rr);
+      if (seen.get(key) !== id) { rr.uploadRaw(key, f.data, f.w, f.h); seen.set(key, id); }
+      return key;
+    },
+  };
+  for (const at of times) r.draw(composeFrame(at, st, r, provider), false);
+  for (const key of seen.keys()) r.dropTexture(key);
+  echo = { project: p, frame, exact: !want.size };
+  if (!want.size) return;
+  const ask = ++echoRead;
+  setTimeout(async () => {
+    if (ask !== echoRead || clock.playing) return;
+    const { fetchFrames } = await import('../components/viewer/snapshot');
+    const frames = await fetchFrames(want, PREVIEW_MAX, () => ask === echoRead && !clock.playing).catch(() => null);
+    if (!frames || ask !== echoRead || clock.playing || echo?.project !== p || echo.frame !== frame) return;
+    echo.frames = frames;
+    invalidate();
+  }, 120);
+}
+
 function render(t: number) {
   const r = renderer!;
   const s = editor.get();
   const p = previewOverride ? previewOverride(s.project) : s.project;
   r.setCanvas(p.canvas.w, p.canvas.h, PREVIEW_MAX, p.canvas.background);
   r.setTransparent(p.canvas.bgMode === 'transparent'); // shown over a checkerboard (Viewer.css)
-  const frame = composeFrame(t, { project: p, media: s.media, getLut }, r, preview);
-  r.draw(frame);
+  const st: ComposeState = { project: p, media: s.media, getLut, gap: clock.playing ? 8 : 1 };
+  const before = clock.playing ? [] : runupTimes(p, t);
+  if (before.length) drawEarlier(before, t, p, st, r); else { echo = null; echoRead++; }
+  r.draw(composeFrame(t, st, r, preview));
   // Free textures of clips that no longer exist (clips inside compounds included).
   if (texturesOf !== idsOf) {
     texturesOf = idsOf;
     for (const key of r.textureKeys()) {
-      const id = key.startsWith('txt:') ? key.slice(4) : key.startsWith('matte:') || key.startsWith('model:') ? key.slice(6) : key.startsWith('nest:') ? key.slice(5).split('>')[0] : null;
+      const id = key.startsWith('txt:') ? key.slice(4) : key.startsWith('matte:') ? key.slice(6) : key.startsWith('nest:') ? key.slice(5).split('>')[0] : key.startsWith('inp:') ? key.slice(4).split('>')[0] : key.startsWith('model:') ? key.slice(6).split('>')[0] : null;
       if (id && !ids.has(id)) r.dropTexture(key);
     }
   }

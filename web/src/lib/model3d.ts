@@ -6,6 +6,7 @@ import type { Canvas, Clip, ModelLook } from './project';
 import { DEFAULT_MODEL } from './project';
 import { hasKeyframes, keyframeValue } from './anim';
 import type { Renderer } from './renderer';
+import { registerSource } from './sources';
 import type { ModelCut } from './model/chunks';
 import { ModelPainter, type Model } from './model/draw';
 
@@ -13,7 +14,7 @@ import { ModelPainter, type Model } from './model/draw';
 
 interface Entry { job: Promise<Model>; model: Model | null; error: string | null; cuts: Map<number, ModelCut>; cutting: Map<number, Promise<ModelCut>>; used: number }
 const files = new Map<string, Entry>();
-const KEEP = 4; // models kept in memory
+const KEEP_BYTES = 800e6; // of models kept in memory; past it the longest unused one goes
 const KEEP_CUTS = 12; // cuts kept per model
 let clock = 0;
 
@@ -32,6 +33,12 @@ function work<T>(msg: unknown): Promise<T> {
     w.postMessage(msg);
   });
 }
+
+const bytesOf = () => {
+  let n = 0;
+  for (const { model: m } of files.values()) if (m) n += m.positions.byteLength * 2 + m.uvs.byteLength + m.indices.byteLength + m.bitmaps.reduce((s, b) => s + (b ? b.width * b.height * 4 : 0), 0);
+  return n;
+};
 
 function entryOf(name: string): Entry {
   let e = files.get(name);
@@ -52,7 +59,7 @@ function entryOf(name: string): Entry {
     files.set(name, e = n);
   }
   e.used = ++clock;
-  if (files.size > KEEP) {
+  if (bytesOf() > KEEP_BYTES) {
     const old = [...files].filter(([, x]) => x.model && x !== e).sort((a, b) => a[1].used - b[1].used)[0];
     if (old) files.delete(old[0]);
   }
@@ -201,3 +208,13 @@ export function posesOf(look: ModelLook, c: Clip, local: number, fps: number, mo
   return Array.from({ length: n }, (_, i) => at(local + ((i + 0.5) / n - 0.5) * open));
 }
 
+
+// How compose.ts gets the picture of a 3D clip.
+registerSource('model', (clip, original, local, ctx) => {
+  const ref = clip.model?.env, env = ref ? ctx.resolveInput(ref, 'env') : null;
+  // Read by another clip (its input) it may show another moment: a texture of its own.
+  const path = ctx.state.scope?.path ?? [], key = ['model:' + clip.id, ...path].join('>');
+  if (ctx.state.dry) return key;
+  const envStill = !!ref?.media && ctx.state.media.find((m) => m.name === ref.media)?.kind === 'image';
+  return drawModel(ctx.renderer, clip, local, { original, canvas: ctx.project.canvas, env, envStill, key });
+}, { prepare: prepareModels });

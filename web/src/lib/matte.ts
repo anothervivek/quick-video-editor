@@ -18,5 +18,5 @@ export function setExportSegmenter(fn: Segmenter | null) {
 /** Does the clip have an active object cutout (at least one "keep" click)? */
 export const cutoutOn = (c: Clip) => !!c.cutout?.on && c.cutout.points.some((p) => p.add) && (c.kind === 'video' || c.kind === 'image');
 
-/** Does the clip need an AI matte (person background removal or object cutout)? */
-export const needsMatte = (c: Clip) => !!c.removeBg || cutoutOn(c);
+/** Does the clip need an AI matte (person background removal or object cutout)? Not with a matte file of its own. */
+export const needsMatte = (c: Clip) => !c.matteMedia && (!!c.removeBg || cutoutOn(c));
