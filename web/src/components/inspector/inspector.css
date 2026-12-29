@@ -118,7 +118,7 @@
   position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; pointer-events: auto; touch-action: none;
   background: #000; border: 2px solid var(--accent); cursor: grab;
 }
-.speed-pt:hover { background: var(--accent); }
+.speed-pt.on, .speed-pt:hover { background: var(--accent); }
 
 /* ---------- animation ---------- */
 .anim-kinds { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 2px; border: 1px solid var(--line-2); border-radius: 8px; }
@@ -209,6 +209,7 @@ body.eyedropper, body.eyedropper * { cursor: crosshair !important; }
 .crop-row { justify-content: space-between; gap: 10px; }
 .crop-row .crop-preview { align-self: auto; }
 
+.remap-tools { display: flex; flex-wrap: wrap; gap: 6px; }
 .speed-graph-foot { gap: 8px; align-items: center; }
 .speed-drag-val { position: absolute; transform: translate(-50%, -150%); padding: 2px 6px; border-radius: 4px; background: var(--accent); color: #031314; font: 600 10.5px var(--mono); pointer-events: none; white-space: nowrap; }
 .fx-styles { margin-bottom: 8px; }

@@ -192,16 +192,124 @@ for (const [what, keys, dur, lag] of [
   if (SLOW === 1) assert.ok(at(0.9) <= lag, `90% within ${at(0.9)} frames`);
 });
 
-test('in-between frames: the export waits for them, and the preview reads the same copy', async () => {
-  await page.evaluate((s) => { __put(s); }, { media: 'n30.mp4', keys: [L(0, 1), L(2, 1.5)], dur: 2, extra: { smooth: 'blend' } });
+for (const mode of ['blend', 'flow']) test(`in-between frames (${mode}): the export waits for them; paused, rendered and exported pictures match`, async () => {
+  // 0.25x forwards, then 0.25x backwards.
+  await page.evaluate((s) => { __put(s); }, { media: 'n30.mp4', keys: [L(0, 1), L(1, 1.25), L(2, 1)], dur: 2, extra: { smooth: mode } });
   const { file } = await exported({ mute: true });
   const st = await page.evaluate(() => { const c = __qveDebug.editor.get().project.clips[0]; return { of: __qveDebug.smooth.smoothOf(c), src: __qveDebug.smooth.smoothSource(c) }; });
   assert.equal(st.of.state, 'done');
   assert.ok(st.src.fps >= 119, `${st.src.fps} fps`);
-  // Blended frames differ from both neighbours: more different pictures than source frames.
-  const md5 = execFileSync(FFMPEG, ['-v', 'error', '-i', file, '-vf', 'scale=160:90,format=gray', '-f', 'rawvideo', 'pipe:1'], { maxBuffer: 1 << 28 });
-  let changes = 0;
-  for (let f = 1; f * 14400 < md5.length; f++) { let d = 0; for (let i = 0; i < 14400; i++) d += Math.abs(md5[f * 14400 + i] - md5[(f - 1) * 14400 + i]); if (d / 14400 > 1) changes++; }
-  assert.ok(changes > 40, `${changes} changes in 60 frames of a 15 frame span`);
+  const S = 32, H = 18, size = S * H;
+  const px = execFileSync(FFMPEG, ['-v', 'error', '-i', file, '-vf', `scale=${S}:${H}:flags=area,format=rgb24`, '-f', 'rawvideo', 'pipe:1'], { maxBuffer: 1 << 28 });
   fs.rmSync(file);
+  assert.equal(px.length, size * 3 * 60);
+  const seen = await page.evaluate(async ([S, H]) => {
+    const q = __qveDebug, wait = (ms) => new Promise((x) => setTimeout(x, ms)), out = [];
+    const small = (img) => {
+      const a = new OffscreenCanvas(640, 360), x = a.getContext('2d'); x.drawImage(img, 0, 0, 640, 360);
+      const d = x.getImageData(0, 0, 640, 360).data, r = new Array(S * H).fill(0);
+      for (let i = 0; i < 640 * 360; i++) r[Math.floor(Math.floor(i / 640) / 20) * S + Math.floor((i % 640) / 20)] += d[i * 4 + 1] / 400;
+      return r;
+    };
+    await wait(800);
+    for (let f = 0; f < 60; f += 3) {
+      q.actions.seek(f / 30);
+      await new Promise((x) => requestAnimationFrame(() => requestAnimationFrame(x)));
+      const el = q.engine.elementFor(q.editor.get().project.clips[0].id);
+      for (let k = 0; k < 300 && (el.seeking || el.readyState < 2); k++) await wait(5);
+      await wait(60);
+      out.push({ f, paused: small(document.querySelector('.viewer canvas')), still: small(await createImageBitmap(await q.renderFrame({ t: f / 30 }))) });
+    }
+    return out;
+  }, [S, H]);
+  const far = (p, f) => p.reduce((n, v, i) => n + Math.abs(v - px[(f * size + i) * 3 + 1]), 0) / size;
+  const worst = { paused: 0, still: 0 }, next = [];
+  for (const x of seen) { for (const k of ['paused', 'still']) worst[k] = Math.max(worst[k], far(x[k], x.f)); next.push(far(x.still, x.f + 1)); }
+  let changes = 0;
+  for (let f = 1; f < 60; f++) { let d = 0; for (let i = 0; i < size * 3; i++) d += Math.abs(px[f * size * 3 + i] - px[(f - 1) * size * 3 + i]); if (d / size / 3 > 1) changes++; }
+  console.log(`  ${mode}: ${st.src.fps} fps copy, furthest from the export: paused ${worst.paused.toFixed(1)}, still ${worst.still.toFixed(1)} of 255 (a frame later: up to ${Math.max(...next).toFixed(1)}); ${changes} of 59 frames change`);
+  assert.ok(worst.paused < 4 && worst.still < 4, JSON.stringify(worst));
+  if (mode === 'blend') assert.ok(changes > 40, `${changes} changes`); // plain frames would change 14 times
 });
+
+test('in-between frames that cannot be made stop the export with a reason', async () => {
+  const r = await page.evaluate(async (s) => {
+    const q = __qveDebug;
+    __put(s);
+    const c = q.editor.get().project.clips[0], key = q.smooth.smoothNeed(c).key;
+    q.smooth.smoothStore.set((x) => ({ map: { ...x.map, [key]: { state: 'error', progress: 0, error: 'test' } } }));
+    try { const run = await q.exporter.runExport({ name: 'no', format: 'h264', resolution: 'source', quality: 'high', mute: true }, () => {}); await run.done; return 'exported'; } catch (e) { return e.message; }
+  }, { media: 'n30.mp4', keys: [L(0, 6), L(2, 6.4)], dur: 2, extra: { smooth: 'blend' } });
+  assert.match(r, /could not be made/);
+});
+
+test('Speed tab: on, drag a key, add, freeze, backwards, off; each one undo step', async () => {
+  await page.evaluate(() => {
+    const q = __qveDebug;
+    const p = __put({ media: 'n30.mp4', keys: [], dur: 4, extra: { in: 2, out: 6 } });
+    q.actions.select([p.clips[0].id]);
+    q.actions.seek(1);
+  });
+  const clip = () => page.evaluate(() => __qveDebug.editor.get().project.clips[0]);
+  const plain = await clip();
+  await page.locator('.inspector, aside').getByRole('tab', { name: 'Speed' }).or(page.getByRole('button', { name: 'Speed', exact: true })).first().click();
+  await page.getByText('Time remap', { exact: true }).first().click();
+  await page.locator('.remap-tools').waitFor();
+  const on = await clip();
+  assert.deepEqual(on.kf.time.map((k) => [k.t, k.v]), [[0, 2], [4, 6]]);
+  assert.equal(await page.locator('.speed-pt').count(), 2);
+  const shot = process.env.QVE_SHOTS && ((n) => page.screenshot({ path: path.join(process.env.QVE_SHOTS, n + '.png') }));
+  await page.getByRole('button', { name: 'Add key' }).click();
+  assert.deepEqual((await clip()).kf.time.map((k) => k.t), [0, 1, 4]);
+  // Drag the new key up: later in the source at the same moment.
+  const pt = await page.locator('.speed-pt').nth(1).boundingBox();
+  await page.mouse.move(pt.x + 6, pt.y + 6);
+  await page.mouse.down();
+  for (let i = 1; i <= 8; i++) await page.mouse.move(pt.x + 6 + i, pt.y + 6 - i * 5);
+  await page.mouse.up();
+  const dragged = (await clip()).kf.time[1];
+  assert.ok(dragged.v > 3.8 && dragged.t >= 1 && dragged.t < 1.4, JSON.stringify(dragged));
+  await page.getByRole('button', { name: 'Smooth', exact: true }).last().click();
+  assert.equal((await clip()).kf.time[1].ease, 'inout');
+  await shot?.('remap');
+  await page.evaluate(() => { __qveDebug.actions.seek(2); });
+  await page.getByRole('button', { name: 'Freeze here' }).click();
+  const frozen = (await clip()).kf.time;
+  assert.equal(frozen.at(-1).v, frozen.at(-2).v);
+  await page.getByRole('button', { name: 'Backwards from here' }).click();
+  const back = (await clip()).kf.time;
+  assert.ok(Math.abs(back.at(-2).v - back.at(-1).v - 2) < 1e-6);
+  await page.getByRole('button', { name: 'Large graph' }).click();
+  await page.locator('.curve-modal').waitFor();
+  await shot?.('graph');
+  await page.locator('.curve-modal button[title^="Close"]').click();
+  // on, add, drag, ease, freeze, backwards
+  for (let i = 0; i < 6; i++) await page.evaluate(() => __qveDebug.editing ? document.activeElement?.blur() : 0).then(() => page.keyboard.press('Meta+z'));
+  assert.deepEqual(await clip(), plain);
+  await page.getByText('Time remap', { exact: true }).first().click();
+  await page.getByText('Constant', { exact: true }).first().click();
+  const off = await clip();
+  assert.deepEqual([off.in, off.out, off.speed, off.kf.time], [2, 6, 1, undefined]);
+});
+
+test('tools: set_keyframes "time", describe_timeline, and speed refused', async () => {
+  const r = await page.evaluate(async () => {
+    const q = __qveDebug, id = __put({ media: 'n30.mp4', keys: [], dur: 4, extra: { in: 2, out: 6 } }).clips[0].id;
+    const run = async (n, a) => { try { const x = await q.mcp.runTool(n, a); return { bad: !!x.isError, text: JSON.stringify(x) }; } catch (e) { return { bad: true, text: e.message }; } };
+    const set = await run('set_keyframes', { clip_id: id, property: 'time', keyframes: [{ time: 0, value: 1 }, { time: 1, value: 3, bezier: [0.3, 0, 0.5, 1] }, { time: 4, value: 0 }] });
+    const c = q.editor.get().project.clips[0];
+    const say = await run('describe_timeline', {}), speed = await run('set_clip_properties', { clip_ids: [id], properties: { speed: 2 } });
+    const past = await run('set_keyframes', { clip_id: id, property: 'time', keyframes: [{ time: 0, value: 40 }] });
+    const clear = await run('set_keyframes', { clip_id: id, property: 'time', mode: 'clear' });
+    return { set, c, say, speed, past, clear, after: q.editor.get().project.clips[0] };
+  });
+  assert.ok(!r.set.bad, r.set.text);
+  assert.deepEqual(r.c.kf.time, [{ t: 0, v: 1, ease: 'linear' }, { t: 1, v: 3, ease: 'custom', bez: [0.3, 0, 0.5, 1] }, { t: 4, v: 0, ease: 'linear' }]);
+  assert.equal(r.c.out - r.c.in, 4);
+  assert.match(r.say.text, /time remap/);
+  assert.ok(r.speed.bad && /time keyframes/.test(r.speed.text), r.speed.text);
+  assert.ok(r.past.bad && /no second 40/.test(r.past.text), r.past.text);
+  assert.ok(!r.clear.bad && !r.after.kf.time, r.clear.text);
+});
+
+test('no page errors', () => assert.deepEqual(a.errors, []));

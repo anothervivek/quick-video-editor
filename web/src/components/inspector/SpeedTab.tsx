@@ -1,10 +1,12 @@
 import { useRef, useState } from 'react';
 import { useEditor } from '../../lib/editor';
 import { updateClip } from '../../lib/actions';
-import { sourceTimeAt } from '../../lib/anim';
+import { sourceSpan, sourceTimeAt } from '../../lib/anim';
+import { remapOff, remapOn } from '../../lib/time-remap';
+import { SpeedNow, TimeRemapSection, editTime } from './TimeRemap';
 import { revOf } from '../../lib/reverse';
 import { SmoothSlowMoSection } from './SmoothSlowMo';
-import { Clip, SpeedPoint, avgSpeed, clipDur } from '../../lib/project';
+import { Clip, SpeedPoint, avgSpeed, clipDur, remapped } from '../../lib/project';
 import { Section, Segmented, Slider, Switch } from '../Controls';
 import { retime } from './retime';
 import { SPEED_CURVES, smoothCurve } from '../../lib/speed-curves';
@@ -18,7 +20,8 @@ export { SPEED_CURVES, smoothCurve } from '../../lib/speed-curves';
 const sameCurve = (a: SpeedPoint[] | null, b: SpeedPoint[]) => !!a && a.length === b.length && a.every((p, i) => Math.abs(p.x - b[i].x) < 1e-4 && Math.abs(p.y - b[i].y) < 1e-4);
 
 export function SpeedTab({ clip, hasAudio }: { clip: Clip; hasAudio: boolean }) {
-  const [mode, setMode] = useState<'normal' | 'curve'>(clip.curve ? 'curve' : 'normal');
+  const [plain, setPlain] = useState<'normal' | 'curve'>(clip.curve ? 'curve' : 'normal');
+  const remap = remapped(clip), mode = remap ? 'remap' : plain;
   const [ripple, setRippleState] = useState(() => localStorage.getItem(RIPPLE_KEY) !== '0');
   const [limited, setLimited] = useState<number | null>(null);
   const setRipple = (v: boolean) => { setRippleState(v); localStorage.setItem(RIPPLE_KEY, v ? '1' : '0'); };
@@ -26,20 +29,27 @@ export function SpeedTab({ clip, hasAudio }: { clip: Clip; hasAudio: boolean }) 
     const r = retime(clip.id, patch, ripple, key);
     setLimited(r.limited ? r.room : null);
   };
-  const span = clip.out - clip.in;
+  const shown = sourceSpan(clip), span = shown.to - shown.from;
   const dur = clipDur(clip);
   const sound = clip.kind === 'audio' || hasAudio;
 
   return (
     <>
       {!clip.freeze && (
-        <Segmented value={mode} onChange={(m) => { setMode(m); if (m === 'normal' && clip.curve) apply({ curve: null }); }} options={[{ value: 'normal', label: 'Constant' }, { value: 'curve', label: 'Curve' }]} />
+        <Segmented value={mode} onChange={(m) => {
+          if (m === mode) return;
+          setLimited(null);
+          if (m === 'remap') return editTime(clip.id, remapOn);
+          setPlain(m);
+          if (remap) editTime(clip.id, (c, max) => remapOff(c, max));
+          else if (m === 'normal' && clip.curve) apply({ curve: null });
+        }} options={[{ value: 'normal', label: 'Constant' }, { value: 'curve', label: 'Curve' }, ...(clip.kind === 'video' ? [{ value: 'remap' as const, label: 'Time remap' }] : [])]} />
       )}
       <div className="speed-readout">
         <div><span className="dim small">Source</span><b className="num">{fmtS(span)}</b></div>
         <span className="speed-arrow">→</span>
         <div><span className="dim small">On timeline</span><b className="num">{fmtS(dur)}</b></div>
-        <div className="speed-avg"><span className="dim small">{clip.curve ? 'Average' : 'Speed'}</span><b className="num">{clip.freeze ? '—' : fmtX(avgSpeed(clip))}</b></div>
+        <div className="speed-avg"><span className="dim small">{remap ? 'At the playhead' : clip.curve ? 'Average' : 'Speed'}</span><b className="num">{remap ? <SpeedNow clip={clip} /> : clip.freeze ? '—' : fmtX(avgSpeed(clip))}</b></div>
       </div>
       {limited !== null && (
         <p className="hint warn-hint">Stopped at the next clip ({fmtS(limited)} of room). Turn on “Move later clips” to slow it down further.</p>
@@ -49,6 +59,8 @@ export function SpeedTab({ clip, hasAudio }: { clip: Clip; hasAudio: boolean }) 
         <Section id="speed-freeze" title="Freeze frame">
           <p className="hint">This clip shows a single still frame of the source. Change its length by trimming it on the timeline.</p>
         </Section>
+      ) : mode === 'remap' ? (
+        <TimeRemapSection clip={clip} />
       ) : mode === 'normal' ? (
         <Section id="speed-normal" title="Speed" dirty={clip.speed !== 1} onReset={() => apply({ speed: 1 })}>
           <Slider
@@ -74,7 +86,7 @@ export function SpeedTab({ clip, hasAudio }: { clip: Clip; hasAudio: boolean }) 
 
       <SmoothSlowMoSection clip={clip} />
 
-      <Section id="speed-options" title="Options">
+      {!remap && <Section id="speed-options" title="Options">
         <label className="switch-row" title="Shift the clips after this one when its length changes">
           <span>Move later clips<span className="dim small sub">Keeps the cuts after this clip together</span></span>
           <Switch checked={ripple} onChange={setRipple} label="Move later clips" />
@@ -92,7 +104,7 @@ export function SpeedTab({ clip, hasAudio }: { clip: Clip; hasAudio: boolean }) 
             <Switch checked={clip.freeze} onChange={(freeze) => apply(freeze ? { freeze, curve: null } : { freeze })} label="Freeze frame" />
           </label>
         )}
-      </Section>
+      </Section>}
     </>
   );
 }

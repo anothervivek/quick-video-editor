@@ -151,7 +151,7 @@ export async function smoothReady(clips: Clip[], report: (p: number) => void = (
     const all = want.map((c) => smoothOf(c)!);
     const i = all.findIndex((st) => st.state === 'error');
     const unsteady = want.find((c) => c.stabilize !== 'off' && editor.get().stab[stabKey(c.media!, c.stabilize)]?.state === 'error');
-    if (i >= 0 || unsteady) throw new Error(`The in-between frames of “${(unsteady ?? want[i]).media}” could not be made. Try again, or turn off smooth slow motion for it (Speed tab).`);
+    if (i >= 0 || unsteady) throw new Error(`The in-between frames of “${(unsteady ?? want[i]).media}” could not be made. Try again, or turn smooth slow motion off, in the clip's Speed tab.`);
     if (all.every((st) => st.state === 'done')) return;
     report(all.reduce((n, st) => n + (st.state === 'done' ? 1 : st.progress), 0) / all.length);
     await new Promise((r) => setTimeout(r, 200));

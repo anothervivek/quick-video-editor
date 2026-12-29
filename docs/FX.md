@@ -28,6 +28,20 @@ All targets of custom shaders are RGBA16F when the project is `canvas.hdr`, buff
 - `kf.time`: keyframes whose value is SOURCE time in seconds. When present it replaces speed, curve, reverse and freeze for the picture,
   the clip's timeline length is `out - in` (like a photo), and its own sound is silent. Works backwards and held.
 - `smooth: 'flow' | 'blend'` applies to it as well: frames between source frames are made from both neighbours.
+- Stored: `kf.time = [{ t: seconds from the clip start, v: source seconds, ease, bez? }]`, on video clips only. Such a clip always has
+  `in: 0`, `out: its length on the timeline`, `speed: 1`, no curve, reverse or freeze (`tidyRemap` in project.ts puts any other form right,
+  also in opened files). So `in` and `out` are not source points: ask `sourceSpan(clip)` (anim.ts) for the first and last source second shown.
+- Moving an edge or cutting shifts `t` so every key stays on its timeline moment; keys may then lie before 0 or after the end, and still
+  shape the part that shows. A slip adds to `v`. Before the first and after the last key the picture holds; in a transition's extra time
+  it runs on at the speed it has at the edge. Trims have no limit from the source's length.
+- Ask, don't look: `remapped(c)` has time keys; `atSpeed(c)` plays its source at speed / curve; `soundless(c)` freeze or time keys;
+  `speedAt(c, t)` is negative backwards; `sourceTimeAt(c, t)` never below 0 (whoever reads the frame stops at the last one).
+- Turning on, off and editing keys: lib/time-remap.ts (`remapOn`, `remapOff`, `withTimeKeys`, `addTimeKey`, `playFrom`, `slipTime`).
+- Frames: lib/frame-stream.ts. The export hands `RemapReader` the list of moments it will show: forward stretches are one read, others are
+  read in blocks of at most 80 MB. The preview uses the `<video>` for the paused frame and forward play, and decoded frames (`FramePool`,
+  longest side 960) while playing backwards, held or under 0.06x. All pick file frame `round(src * fps + TIE)`.
+- In-between frames come from the same smooth copy in preview, still and export. The export waits for it and fails with a message
+  when it can't be made; the preview shows the plain frames until it is there.
 
 ## Other pieces
 - `matteMedia`: gray video/image as the clip's cutout, sampled at the same source time as the clip. Used like removeBg when

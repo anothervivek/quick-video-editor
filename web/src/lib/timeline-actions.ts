@@ -409,6 +409,7 @@ export function wholeFrames(p: Project, c: Clip): Clip {
 /** Constant speed for the selected video/audio clips. The start stays; the duration changes. */
 export function setSpeed(speed: number, ids = editor.get().selection) {
   const v = Math.min(100, Math.max(0.1, speed));
+  if (editor.get().project.clips.some((c) => ids.includes(c.id) && remapped(c))) toast('A clip with a time remap has no single speed: change its keys in the Speed tab');
   const { ripple } = editor.get();
   setProject((p0) => {
     let p = p0;
@@ -431,7 +432,7 @@ export function setSpeed(speed: number, ids = editor.get().selection) {
 
 export function toggleReverse(ids = editor.get().selection) {
   const targets = editor.get().project.clips.filter((c) => ids.includes(c.id) && timedSource(c));
-  if (!targets.length) return toast('Select a video or audio clip to reverse');
+  if (!targets.length) return toast(editor.get().project.clips.some((c) => ids.includes(c.id) && remapped(c)) ? 'This clip has a time remap: play it backwards from the Speed tab' : 'Select a video or audio clip to reverse');
   const on = !targets.every((c) => c.reverse);
   const set = new Set(targets.map((c) => c.id));
   setProject((p) => ({ ...p, clips: p.clips.map((c) => (set.has(c.id) ? { ...c, reverse: on } : c)) }));

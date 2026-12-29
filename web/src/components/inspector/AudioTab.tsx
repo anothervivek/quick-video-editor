@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import { updateClip } from '../../lib/actions';
 import { useEditor } from '../../lib/editor';
-import { AudioRole, Clip, ClipAudio, DEFAULT_CLIP_AUDIO, DEFAULT_DUCK } from '../../lib/project';
+import { AudioRole, Clip, ClipAudio, DEFAULT_CLIP_AUDIO, DEFAULT_DUCK, remapped } from '../../lib/project';
 import { AUDIO_PRESETS, QUICK, QUICK_FOR, ROLES, audioOf, applyPreset, resetAudio, roleOf, setAudio } from '../../lib/audio/fx';
 import { duckSummary, normGain } from '../../lib/audio/mix';
 import { loudness } from '../../lib/audio/analysis';
@@ -95,6 +95,7 @@ export function AudioTab({ clip }: { clip: Clip }) {
           <VolumeX size={15} />
         </button>
       </div>
+      {remapped(clip) && <p className="hint inline ax-muted-note">This clip has a time remap (Speed tab): its own sound is silent.</p>}
       {a.mute && <p className="hint inline ax-muted-note">This clip is muted: it plays and exports silent.</p>}
 
       <KeyframeStrip clip={clip} paths={['volume', 'audio.pan']} title="Volume and pan keyframes" />

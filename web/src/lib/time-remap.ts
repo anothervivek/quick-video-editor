@@ -1,8 +1,12 @@
 // Time keyframes (docs/FX.md): turning them on and off without changing the picture, and the edits
-// the Speed tab and the tools make to them. All pure. kf.time holds source seconds at clip-local seconds.
+// the Speed tab and the tools make to them. All pure but mediaLength. kf.time holds source seconds at clip-local seconds.
 
+import { editor } from './editor';
 import { ease, keyBezier, keyframeValue, sourceTimeAt, speedAt } from './anim';
 import { Bezier, Clip, Keyframe, atSpeed, clipDur, remapped, tidyRemap } from './project';
+
+/** Length of the clip's file, s (Infinity while unknown). */
+export const mediaLength = (c: Clip) => editor.get().media.find((m) => m.name === c.media)?.duration || Infinity;
 
 const EPS = 1e-6;
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
