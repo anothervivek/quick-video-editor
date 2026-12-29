@@ -74,8 +74,9 @@ export const api = {
 
   /** Frame-input export (the client renders every frame). */
   renderExport: (body: unknown) => post('/api/render-export', body).then((r) => json<ExportJob>(r)),
+  // As a Blob: Chromium sends one 5 to 10 times as fast as the same bytes in an array. It is a copy, so `data` can be used again.
   exportFrames: (id: string, data: Uint8Array) =>
-    fetch(`/api/render-export/${id}/frames`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: data as unknown as BodyInit }).then((r) => json<{ ok: boolean }>(r)),
+    fetch(`/api/render-export/${id}/frames`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: new Blob([data as unknown as BlobPart]) }).then((r) => json<{ ok: boolean }>(r)),
   finishExport: (id: string) => post(`/api/render-export/${id}/finish`).then((r) => json<ExportJob>(r)),
   framesUrl: (q: Record<string, string | number>) => '/api/frames?' + new URLSearchParams(Object.entries(q).map(([k, v]) => [k, String(v)])).toString(),
 

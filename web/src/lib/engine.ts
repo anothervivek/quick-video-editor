@@ -448,7 +448,9 @@ function tick(now: number) {
       if (s.loop && dur > 0) { t = 0; Object.assign(clock, { base: 0, t0: now }); jumped = true; }
       else { t = dur; pause(); }
     }
+    const was = dirty;
     editor.set({ time: t });
+    dirty = was; // the clock moving is no change: see `frame` below
   } else if (hoverTime !== null) {
     t = hoverTime;
   }
