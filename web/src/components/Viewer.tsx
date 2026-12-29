@@ -211,7 +211,7 @@ function EmptyState() {
     <div className="empty">
       <button className="btn primary lg" onClick={() => input.current?.click()}><Plus /> Import media</button>
       <p>or drop videos, photos, music and LUTs anywhere</p>
-      <input ref={input} type="file" multiple accept="video/*,image/*,audio/*,.mov,.mkv,.cube" hidden onChange={(e) => { importFiles([...(e.target.files ?? [])]); e.target.value = ''; }} />
+      <input ref={input} type="file" multiple accept="video/*,image/*,audio/*,.mov,.mkv,.glb,.cube" hidden onChange={(e) => { importFiles([...(e.target.files ?? [])]); e.target.value = ''; }} />
     </div>
   );
 }

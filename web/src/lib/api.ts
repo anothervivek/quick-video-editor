@@ -1,4 +1,4 @@
-export type MediaKind = 'video' | 'image' | 'audio';
+export type MediaKind = 'video' | 'image' | 'audio' | 'model';
 
 export interface MediaItem {
   name: string;
@@ -13,6 +13,7 @@ export interface MediaItem {
   needsProxy: boolean;
   size: number;
   mtime?: number; // file modified time, ms
+  triangles?: number; // 3D models
   error?: string;
 }
 

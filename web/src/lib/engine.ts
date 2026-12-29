@@ -23,6 +23,7 @@ import { ComposeState, SourceProvider, composeFrame, runupTimes, timing } from '
 import { decodeList, holdAt } from './inputs';
 import { settings } from './settings';
 import { flattenProject } from './compound';
+import { forgetModel, hurryModels, modelLoading, onModels } from './model3d';
 
 let PREVIEW_MAX = 1920; // longest preview side, device px
 
@@ -87,6 +88,9 @@ const images = new Map<string, HTMLImageElement>();
 let audioCtx: AudioContext | null = null;
 let master: Bus | null = null;
 const buses = new Map<string, Bus>();
+// A 3D model arrived: draw it. One that can't be read says why.
+onModels((name, error) => { if (error) toast(`${name}: ${error}`); invalidate(); });
+
 let raf = 0;
 let dirty = true; // something changed since the last picture
 let used = 0; // counts sync() runs, for the least recently used elements
@@ -105,6 +109,7 @@ document.body.appendChild(host);
 
 export function attach(r: Renderer) {
   renderer = r;
+  hurryModels(r, isPlaying);
   r.onRestored = invalidate; // the graphics card was reset: everything is uploaded again
   invalidate();
 }
@@ -452,6 +457,7 @@ function stillLoading(t: number, now: number): boolean {
   const r = renderer!;
   const missing = r.hasDrawn && decodeList(editor.get().project, editor.get().media).some(({ clip: c, from, to }) => {
     if (t < from || t >= to || !c.media) return false;
+    if (c.kind === 'model') return !r.hasTexture('model:' + c.id) && modelLoading(c);
     if (c.kind === 'image') return !r.hasTexture('img:' + c.media) && !imageFor(c.media) && images.has(c.media);
     const el = slots.get(c.id)?.o.el;
     return c.kind === 'video' && !!el && !r.hasTexture(c.id) && el.readyState < 2 && !el.error;
@@ -662,7 +668,7 @@ function render(t: number) {
   if (texturesOf !== idsOf) {
     texturesOf = idsOf;
     for (const key of r.textureKeys()) {
-      const id = key.startsWith('txt:') ? key.slice(4) : key.startsWith('matte:') ? key.slice(6) : key.startsWith('nest:') ? key.slice(5).split('>')[0] : key.startsWith('inp:') ? key.slice(4).split('>')[0] : null;
+      const id = key.startsWith('txt:') ? key.slice(4) : key.startsWith('matte:') ? key.slice(6) : key.startsWith('nest:') ? key.slice(5).split('>')[0] : key.startsWith('inp:') ? key.slice(4).split('>')[0] : key.startsWith('model:') ? key.slice(6).split('>')[0] : null;
       if (id && !ids.has(id)) r.dropTexture(key);
     }
   }
@@ -673,5 +679,6 @@ function render(t: number) {
 export function forgetMedia(name: string) {
   urls.delete(name);
   images.delete(name);
+  forgetModel(name);
   renderer?.dropTexture('img:' + name);
 }

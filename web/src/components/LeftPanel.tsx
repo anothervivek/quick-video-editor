@@ -5,7 +5,8 @@ import { api, MediaItem, MediaKind } from '../lib/api';
 import { dnd } from './Timeline';
 import { fmtTime } from './Controls';
 import { Film, Lut, Plus, Folder, Trash, Music, TextIcon } from './Icons';
-import { Sticker, Sparkles, Blend, Captions, LayoutGrid, List, FileText, Grid2x2, ScrollText, GalleryVerticalEnd, MessageSquareText, Image as ImageIcon } from 'lucide-react';
+import { Box, Sticker, Sparkles, Blend, Captions, LayoutGrid, List, FileText, Grid2x2, ScrollText, GalleryVerticalEnd, MessageSquareText, Image as ImageIcon } from 'lucide-react';
+import { ModelThumb } from './ModelThumb';
 import { PanelHead } from './library/PanelHead';
 import { later } from './later';
 import { tabKeys } from './focus';
@@ -101,7 +102,7 @@ function MediaPanel() {
       <PanelHead title="Media">
         <button className="icon-btn" onClick={() => api.reveal('media')} title={`Show media folder in ${fileManager}`}><Folder /></button>
         <button className="btn primary sm" onClick={() => input.current?.click()}><Plus width={13} height={13} /> Import</button>
-        <input ref={input} type="file" multiple accept="video/*,image/*,audio/*,.mov,.mkv" hidden onChange={(e) => { importFiles([...(e.target.files ?? [])], 'media'); e.target.value = ''; }} />
+        <input ref={input} type="file" multiple accept="video/*,image/*,audio/*,.mov,.mkv,.glb" hidden onChange={(e) => { importFiles([...(e.target.files ?? [])], 'media'); e.target.value = ''; }} />
       </PanelHead>
       <div className="panel-body">
       {others && (
@@ -112,8 +113,8 @@ function MediaPanel() {
       )}
       {media.length > 0 && (
         <div className="chips">
-          {(['all', 'video', 'image', 'audio'] as const).map((k) => (
-            <button key={k} aria-pressed={filter === k} className={filter === k ? 'on' : ''} onClick={() => setFilter(k)}>{k === 'all' ? 'All' : k === 'video' ? 'Videos' : k === 'image' ? 'Photos' : 'Audio'}</button>
+          {(['all', 'video', 'image', 'audio', ...(media.some((m) => m.kind === 'model') ? ['model' as const] : [])] as const).map((k) => (
+            <button key={k} aria-pressed={filter === k} className={filter === k ? 'on' : ''} onClick={() => setFilter(k)}>{k === 'all' ? 'All' : k === 'video' ? 'Videos' : k === 'image' ? 'Photos' : k === 'model' ? '3D' : 'Audio'}</button>
           ))}
         </div>
       )}
@@ -163,13 +164,14 @@ function MediaPanel() {
               onClick={() => setPicked(m.name)}
               onDoubleClick={() => !m.error && use(m)}
               onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget && !m.error) { e.stopPropagation(); use(m); } }}
-              title={m.error ? `This file can't be read: ${m.error}` : (m.kind === 'audio' ? `${fmtTime(m.duration)} · ${m.codec}` : `${m.width}×${m.height}${m.kind === 'video' ? ` · ${m.fps.toFixed(2)} fps · ${m.codec}` : ''}${m.hdr ? ' · HDR' : ''}`)}
+              title={m.error ? `This file can't be read: ${m.error}` : (m.kind === 'audio' ? `${fmtTime(m.duration)} · ${m.codec}` : m.kind === 'model' ? modelMeta(m) : `${m.width}×${m.height}${m.kind === 'video' ? ` · ${m.fps.toFixed(2)} fps · ${m.codec}` : ''}${m.hdr ? ' · HDR' : ''}`)}
             >
               <div className={'media-thumb ' + m.kind}>
                 {/* Behind the picture: seen while it loads, or if it can't be made. */}
-                <span className="kind-icon">{m.kind === 'audio' ? <Music width={22} height={22} /> : m.kind === 'image' ? <ImageIcon size={20} strokeWidth={1.6} /> : <Film width={20} height={20} />}</span>
-                {!m.error && m.kind !== 'audio' && <img src={api.thumbUrl(m.name)} loading="lazy" alt="" draggable={false} />}
-                <span className="badge">{m.error ? 'Can\'t read' : m.kind === 'image' ? 'Photo' : fmtTime(m.duration)}</span>
+                <span className="kind-icon">{m.kind === 'audio' ? <Music width={22} height={22} /> : m.kind === 'image' ? <ImageIcon size={20} strokeWidth={1.6} /> : m.kind === 'model' ? <Box size={20} strokeWidth={1.6} /> : <Film width={20} height={20} />}</span>
+                {!m.error && m.kind === 'model' && <ModelThumb name={m.name} />}
+                {!m.error && m.kind !== 'audio' && m.kind !== 'model' && <img src={api.thumbUrl(m.name)} loading="lazy" alt="" draggable={false} />}
+                <span className="badge">{m.error ? 'Can\'t read' : m.kind === 'image' ? 'Photo' : m.kind === 'model' ? '3D' : fmtTime(m.duration)}</span>
                 {m.hdr && <span className="badge tl">HDR</span>}
                 {inEdit && <span className="badge tl used">In edit</span>}
                 <button className="media-delete" title={others ? `Move to ${trashLabel}` : 'Remove from this project'} aria-label={`${others ? `Move to ${trashLabel}` : 'Remove'}: ${m.name}`} onClick={(e) => { e.stopPropagation(); removeMedia(m, inEdit); }} onDoubleClick={(e) => e.stopPropagation()}><Trash width={13} height={13} /></button>
@@ -200,9 +202,12 @@ function sortMedia(items: MediaItem[], sort: MediaSort): MediaItem[] {
   return out.sort((a, b) => (b.mtime || 0) - (a.mtime || 0));
 }
 
+const modelMeta = (m: MediaItem) => `3D model · ${(m.triangles ?? 0).toLocaleString()} triangles`;
+
 function mediaMeta(m: MediaItem) {
   if (m.error) return 'Unreadable';
   if (m.kind === 'audio') return `${fmtTime(m.duration)} · audio`;
+  if (m.kind === 'model') return modelMeta(m);
   if (m.kind === 'image') return `${m.width}×${m.height} · photo`;
   return `${fmtTime(m.duration)} · ${m.width}×${m.height}`;
 }

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { MessageSquare } from 'lucide-react';
 import './review/Review.css';
 import { editor, toast, useEditor } from '../lib/editor';
-import { seek, select, addMedia, addText, IMAGE_DURATION, TEXT_DURATION } from '../lib/actions';
+import { seek, select, addMedia, addText, clipKindOf, IMAGE_DURATION, TEXT_DURATION } from '../lib/actions';
 import * as engine from '../lib/engine';
 import { FilterRef, addFilterClip, filterSpan } from '../lib/filters';
 import { MediaItem } from '../lib/api';
@@ -598,8 +598,8 @@ export function Timeline() {
     if (it.type === 'sticker') return { kind: 'sticker', dur: STICKER_DURATION };
     if (it.type === 'effect' || it.type === 'filter') return { kind: 'effect', dur: EFFECT_DURATION };
     if (it.type !== 'media') return null;
-    const kind: ClipKind = it.media.kind === 'audio' ? 'audio' : it.media.kind === 'image' ? 'image' : 'video';
-    return { kind, dur: kind === 'image' ? IMAGE_DURATION : it.media.duration };
+    const kind = clipKindOf(it.media);
+    return { kind, dur: kind === 'image' || kind === 'model' ? IMAGE_DURATION : it.media.duration };
   };
 
   /** The cut on a track nearest to the pointer (for dropping a transition), as the id of its incoming clip. */

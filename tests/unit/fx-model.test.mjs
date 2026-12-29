@@ -1,0 +1,149 @@
+// 3D models: reading .glb files, cutting them into pieces, and the server's check.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { load } from './features-load.mjs';
+import { cubeGlb, packGlb } from './fx-model-glb.mjs';
+import { checkGlb } from '../../server/glb.js';
+
+const { parseGlb, refine, cutMesh, rotation, posesOf } = await load(`
+  export { parseGlb, refine } from './lib/model/glb'; export { cutMesh } from './lib/model/chunks';
+  export { rotation } from './lib/model/draw'; export { posesOf } from './lib/model3d';`);
+const ab = (b) => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+const parse = (b) => parseGlb(ab(b));
+const near = (a, b, e = 1e-4) => assert.ok(Math.abs(a - b) < e, `${a} is not ${b}`);
+const area = (p, idx) => {
+  let s = 0;
+  for (let i = 0; i < idx.length; i += 3) {
+    const [a, b, c] = [0, 1, 2].map((k) => [...p.subarray(idx[i + k] * 3, idx[i + k] * 3 + 3)]);
+    const u = b.map((x, k) => x - a[k]), v = c.map((x, k) => x - a[k]);
+    s += Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) / 2;
+  }
+  return s;
+};
+const radius = (p) => { let r = 0; for (let i = 0; i < p.length; i += 3) r = Math.max(r, Math.hypot(p[i], p[i + 1], p[i + 2])); return r; };
+
+test('a cube: centered, radius 1, six colors, normals outwards', () => {
+  const m = parse(cubeGlb({ node: { translation: [5, 6, 7], scale: [3, 3, 3] } }));
+  near(radius(m.positions), 1);
+  near(area(m.positions, m.indices), 6 * (2 / Math.sqrt(3)) ** 2, 1e-3);
+  assert.equal(new Set(Array.from({ length: m.colors.length / 4 }, (_, i) => m.colors.subarray(i * 4, i * 4 + 4).join())).size, 6);
+  assert.equal(m.groups.length, 1, 'sides without a picture are one draw');
+  for (let i = 0; i < m.positions.length / 3; i++) {
+    const n = m.normals.subarray(i * 4, i * 4 + 3), p = m.positions.subarray(i * 3, i * 3 + 3);
+    assert.ok(n[0] * p[0] + n[1] * p[1] + n[2] * p[2] > 0);
+  }
+});
+
+test('missing normals are made, flat for a small model', () => {
+  const a = parse(cubeGlb()), b = parse(cubeGlb({ normals: false }));
+  near(area(b.positions, b.indices), area(a.positions, a.indices), 1e-3);
+  for (let i = 0; i < b.normals.length; i += 4) assert.equal([...b.normals.subarray(i, i + 3)].filter((x) => Math.abs(x) > 32000).length, 1);
+});
+
+test('nodes: turned and unevenly scaled parents, a mesh used twice, mirrored', () => {
+  const h = Math.SQRT1_2;
+  const m = parse(cubeGlb({ edit: (g) => { g.nodes = [{ children: [1, 2], rotation: [0, h, 0, h] }, { mesh: 0, translation: [4, 0, 0] }, { mesh: 0, translation: [-4, 0, 0], scale: [-1, 1, 1] }]; } }));
+  // Side by side along x, then a quarter turn: long along z.
+  const size = [0, 1, 2].map((k) => { let lo = 9, hi = -9; for (let i = k; i < m.positions.length; i += 3) { lo = Math.min(lo, m.positions[i]); hi = Math.max(hi, m.positions[i]); } return hi - lo; });
+  near(size[2] / size[0], 5, 1e-3); near(size[1] / size[0], 1, 1e-3);
+});
+
+test('strided, sparse and strip data', () => {
+  // One quad as a strip; positions every 16 bytes; a sparse accessor lifts one corner.
+  const bin = Buffer.alloc(4 * 16 + 4 + 12), P = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 0]];
+  P.forEach((p, i) => p.forEach((x, k) => bin.writeFloatLE(x, i * 16 + k * 4)));
+  bin.writeUInt16LE(3, 64); [1, 1, 0].forEach((x, k) => bin.writeFloatLE(x, 68 + k * 4));
+  const m = parse(packGlb({
+    asset: { version: '2.0' }, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }], meshes: [{ primitives: [{ mode: 5, attributes: { POSITION: 0 } }] }],
+    accessors: [{ bufferView: 0, componentType: 5126, type: 'VEC3', count: 4, sparse: { count: 1, indices: { bufferView: 1, componentType: 5123 }, values: { bufferView: 2 } } }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 64, byteStride: 16 }, { buffer: 0, byteOffset: 64, byteLength: 4 }, { buffer: 0, byteOffset: 68, byteLength: 12 }], buffers: [{ byteLength: 80 }],
+  }, bin));
+  near(area(m.positions, m.indices), 2, 1e-3); // a square with half diagonal 1
+});
+
+test('what can’t be read says why', () => {
+  assert.throws(() => parse(Buffer.from('nothing like a model at all')), /not a \.glb/);
+  assert.throws(() => parse(packGlb({}, undefined, { version: 1 })), /glTF 1/);
+  assert.throws(() => parse(cubeGlb().subarray(0, 700)), /cut off/);
+  assert.throws(() => parse(cubeGlb({ edit: (g) => { g.extensionsRequired = ['KHR_draco_mesh_compression']; } })), /Draco/);
+  assert.throws(() => parse(cubeGlb({ edit: (g) => { g.meshes[0].primitives[0].extensions = { EXT_meshopt_compression: {} }; } })), /meshopt/);
+  assert.throws(() => parse(cubeGlb({ edit: (g) => { g.buffers[0].uri = 'part.bin'; } })), /other files/);
+  assert.throws(() => parse(cubeGlb({ edit: (g) => { g.meshes[0].primitives = []; } })), /no 3D shape/);
+  assert.throws(() => parse(cubeGlb({ edit: (g) => { g.accessors[0].count = 1e6; } })), /damaged/);
+});
+
+test('the server checks a file the same way', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qve-glb-')), file = path.join(dir, 'a.glb');
+  const check = (b) => { fs.writeFileSync(file, b); return checkGlb(file, b.length); };
+  try {
+    assert.deepEqual(await check(cubeGlb()), { triangles: 12 });
+    await assert.rejects(check(Buffer.from('nothing like a model at all')), /Not a \.glb/);
+    await assert.rejects(check(cubeGlb().subarray(0, 900)), /cut off/);
+    await assert.rejects(check(cubeGlb({ edit: (g) => { g.extensionsRequired = ['KHR_draco_mesh_compression']; } })), /Draco/);
+    await assert.rejects(check(cubeGlb({ edit: (g) => { g.meshes = []; } })), /no 3D shape/);
+  } finally { fs.rmSync(dir, { recursive: true }); }
+});
+
+test('dividing big triangles keeps the shape without cracks', () => {
+  const m = parse(cubeGlb()), n = Math.sqrt(m.indices.length / 36);
+  assert.ok(Number.isInteger(n) && n > 4, `each side is divided (${n})`);
+  assert.equal(refine(m), m, 'fine enough already');
+  // Closed: every edge is used by two triangles, comparing exact positions.
+  const at = (v) => m.positions.subarray(v * 3, v * 3 + 3).join(), edges = new Map();
+  for (let i = 0; i < m.indices.length; i += 3) for (let k = 0; k < 3; k++) {
+    const e = [at(m.indices[i + k]), at(m.indices[i + ((k + 1) % 3)])].sort().join('|');
+    edges.set(e, (edges.get(e) ?? 0) + 1);
+  }
+  assert.ok([...edges.values()].every((x) => x === 2));
+});
+
+test('pieces: same for the same seed, whole triangles, nothing lost', () => {
+  const m = parse(cubeGlb()), a = cutMesh(m, 1), b = cutMesh(m, 1), c = cutMesh(m, 2);
+  assert.deepEqual(a, b);
+  assert.notDeepEqual(a.piece, c.piece);
+  assert.ok(a.pieces >= 150 && a.pieces <= 400, `${a.pieces} pieces`);
+  const from = (v) => (v < m.positions.length / 3 ? v : a.extra[v - m.positions.length / 3]);
+  const seen = new Set();
+  for (let i = 0; i < a.indices.length; i++) {
+    assert.equal(from(a.indices[i]), m.indices[i], 'the same corner as before');
+    assert.equal(a.piece[a.indices[i]], a.piece[a.indices[i - (i % 3)]], 'a triangle stays in one piece');
+    seen.add(a.piece[a.indices[i]]);
+  }
+  assert.equal(seen.size, a.pieces);
+  assert.equal(a.data.length, a.pieces * 8);
+  // Pieces are lumps, not dust: their corners are near their middle.
+  let far = 0;
+  a.indices.forEach((v) => { const q = a.piece[v] * 8, p = from(v) * 3; far = Math.max(far, Math.hypot(...[0, 1, 2].map((k) => m.positions[p + k] - a.data[q + k]))); });
+  assert.ok(far < 0.5, `a corner ${far} from its piece's middle`);
+  assert.equal(a.wire.lines.length, a.wire.piece.length * 9);
+  assert.ok(a.wire.piece.length > 100);
+});
+
+test('one triangle can be cut too', () => {
+  const m = { positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), normals: new Int16Array(12), indices: new Uint32Array([0, 1, 2]) };
+  assert.equal(cutMesh(m, 5).pieces, 1);
+});
+
+test('turning: yaw to the right, pitch forward, roll clockwise', () => {
+  const at = (o, p) => { const m = rotation({ yaw: 0, pitch: 0, roll: 0, ...o }); return [0, 1, 2].map((r) => m[r] * p[0] + m[3 + r] * p[1] + m[6 + r] * p[2]); };
+  near(at({ yaw: 90 }, [0, 0, 1])[0], 1);
+  near(at({ pitch: 90 }, [0, 1, 0])[2], 1);
+  near(at({ roll: 90 }, [0, 1, 0])[0], 1);
+  near(at({ yaw: 90, roll: 90 }, [0, 0, 1])[1], -1);
+});
+
+test('motion blur: more moments for more movement, none when still', () => {
+  const k = (b) => [{ t: 0, v: 0, ease: 'linear' }, { t: 1, v: b, ease: 'linear' }];
+  const look = { yaw: 0, pitch: 0, roll: 0, dist: 3.6, fov: 35, material: 'chrome', break: 0, spin: 1, seed: 1, light: 100 };
+  const clip = (kf, shutter = 0.5) => ({ kf, shutter, model: look });
+  assert.equal(posesOf(look, clip({ 'model.yaw': k(360) }, 0), 0.5, 30).length, 1);
+  assert.equal(posesOf(look, clip({}), 0.5, 30).length, 1);
+  const slow = posesOf(look, clip({ 'model.yaw': k(90) }), 0.5, 30), fast = posesOf(look, clip({ 'model.yaw': k(720) }), 0.5, 30);
+  assert.ok(slow.length > 1 && fast.length > slow.length && fast.length <= 24, `${slow.length} ${fast.length}`);
+  near(fast.reduce((s, p) => s + p.yaw, 0) / fast.length, 360, 1e-6);
+  near(fast.at(-1).yaw - fast[0].yaw, (720 * 0.5) / 30 * (1 - 1 / fast.length), 1e-6);
+});

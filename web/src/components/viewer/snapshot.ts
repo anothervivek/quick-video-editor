@@ -65,7 +65,8 @@ export async function renderFrame(opts: { project?: Project; t?: number; maxSide
   const s = editor.get();
   const p = opts.project ?? s.project;
   const t = opts.t ?? s.time;
-  await Promise.all([ensureLuts(p, s.params), ensureFonts(p), prepareSources(drawnClips(p, s.media), s.media)]);
+  // A model that can't be read is left out of the picture, like a missing photo.
+  await Promise.all([ensureLuts(p, s.params), ensureFonts(p), prepareSources(drawnClips(p, s.media), s.media).catch(() => {})]);
   const k = opts.maxSide ? Math.min(1, opts.maxSide / Math.max(p.canvas.w, p.canvas.h)) : 1;
   const W = Math.max(2, Math.round(p.canvas.w * k)), H = Math.max(2, Math.round(p.canvas.h * k));
   const st: ComposeState = { project: p, media: s.media, getLut };
