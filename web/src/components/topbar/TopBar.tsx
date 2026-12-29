@@ -7,6 +7,7 @@ import { Undo, Redo, Export, Keyboard } from '../Icons';
 import { ProjectEntry, deleteProject, listProjects, newProject, openProject, saveProjectAs, useFiles } from './projectFiles';
 import { registerActions, shortcutLabel } from '../../lib/keymap';
 import { openSettings } from '../../lib/appState';
+import { UpdateChip } from '../update/Update';
 import { openHome } from '../home/HomeScreen';
 import { CloseButton, Dialog } from '../Dialog';
 import { useMenu } from '../focus';
@@ -69,6 +70,7 @@ export function TopBar() {
         )}
       </div>
       <div className="row">
+        <UpdateChip watch />
         <OfflineChip />
         <WorkChip />
         <ExportQueue />

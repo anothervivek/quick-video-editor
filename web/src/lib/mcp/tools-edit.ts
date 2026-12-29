@@ -22,6 +22,7 @@ import { moveTrackTo, setTrackHeight, setTrackLocked } from '../track-tools';
 import { effectById, defaultParams, styleParams } from '../effects';
 import { transitionById, DEFAULT_TRANSITION_DUR } from '../transitions';
 import { ANIMATIONS } from '../animations';
+import { firstFamily, fontValue } from '../fonts';
 import { textClipsFor } from '../text-styles';
 import { insertTemplate, templateById } from '../templates';
 import { DEFAULT_LAYOUT_OPTIONS, applyLayout, layoutById, layoutTargets } from '../layouts';
@@ -72,7 +73,7 @@ const summaries = (idList: string[]) => idList.map((id) => P().clips.find((c) =>
 
 // ---------------------------------------------------------------- property schemas
 
-const TEXT_FIELDS = 'content, font (CSS font family), size (px on a 1080p canvas), bold, italic, align (left|center|right), color (#rrggbb), stroke (outline px), strokeColor, background (bool), bgColor, bgOpacity (0..100), bgRadius, bgPad, shadow (bool), shadowColor, shadowBlur, shadowDist, glow (0..100), glowColor, spacing, lineHeight, caps (none|upper|lower), curve (-100..100)';
+const TEXT_FIELDS = 'content, font (a name from list_fonts), size (px on a 1080p canvas), bold, italic, align (left|center|right), color (#rrggbb), stroke (outline px), strokeColor, background (bool), bgColor, bgOpacity (0..100), bgRadius, bgPad, shadow (bool), shadowColor, shadowBlur, shadowDist, glow (0..100), glowColor, spacing, lineHeight, caps (none|upper|lower), curve (-100..100), gradient {color, angle} (letters run from color to this), outline2 {width, color} (a second outline), depth {size 0..60, color, angle} (3D block letters), bgMode (block|lines = one box, or one per line), bgLine {width, color} (line around the box)';
 const ADJUST_FIELDS = 'brightness, contrast, saturation, exposure, temperature, tint, highlights, shadows, whites, blacks, vibrance, hue, sharpen, fade, vignette (each about -100..100, 0 = unchanged); wheels {shadows|midtones|highlights: {x, y in the unit disk = color push, l -100..100 = level}}; curves {rgb|r|g|b: [[in, out], ...] points 0..1, [[0,0],[1,1]] = unchanged}; hsl {red|orange|yellow|green|aqua|blue|purple|magenta: {h, s, l each -100..100}}';
 
 /** Off-canvas is fine (things slide in), pixels are not: x 960 would put a title 1000 screens away. */
@@ -100,7 +101,13 @@ const TEXT_IN = like(DEFAULT_TEXT, {
   bgOpacity: PCT, opacity: PCT, glow: PCT, stroke: num('', { min: 0, max: 200 }), lineHeight: num('', { min: 10, max: 1000 }), spacing: num('', { min: -100, max: 1000 }),
   // The panel keeps a see-through shadow as #rrggbbaa.
   shadowColor: { type: 'string', pattern: '^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$' },
+  gradient: obj({ color: color(''), angle: num('', { min: -360, max: 360 }) }, ['color', 'angle']),
+  outline2: obj({ width: num('', { min: 0, max: 200 }), color: color('') }, ['width', 'color']),
+  depth: obj({ size: num('', { min: 0, max: 60 }), color: color(''), angle: num('', { min: -360, max: 360 }) }, ['size', 'color', 'angle']),
+  bgMode: str('', ['block', 'lines']), bgLine: obj({ width: num('', { min: 0, max: 200 }), color: color('') }, ['width', 'color']),
 });
+/** A font given by its bare name ("Bebas Neue") as a text clip stores it. */
+const asFont = (v: string) => (v.includes(',') ? v : fontValue(firstFamily(v)));
 
 /** What set_keyframes may animate: how a clip looks and sounds, never where it sits or which part of its source plays. */
 const KEYED = /^(x|y|scale|rotation|opacity|volume|audio\.pan|(adjust|mask|crop|chroma|text)\.[\w.]+)$/;
@@ -142,6 +149,7 @@ function applyProps(c: Clip, a: Args): Clip {
   if (a.chroma) must(a.chroma, CHROMA_IN, 'chroma');
   if (a.adjust) must(a.adjust, ADJUST_IN, 'adjust');
   if (a.text) must(a.text, TEXT_IN, 'text');
+  if (a.text?.font) a.text = { ...a.text, font: asFont(a.text.font) };
   for (const k of SIMPLE_KEYS) if (a[k] !== undefined) (n as unknown as Args)[k] = a[k];
   if (a.crop) {
     n.crop = { ...c.crop, ...a.crop };
@@ -475,7 +483,7 @@ defineTools([
       y: num('Center y 0..1 (0 = top; e.g. 0.15 top title, 0.5 middle, 0.82 lower third)', POS),
       size: num('Font size in px on a 1080p canvas', { min: 6, max: 600 }),
       color: color('Text color #rrggbb'),
-      font: str('CSS font family, e.g. "Avenir Next" or "Georgia, serif"'),
+      font: str('Font name from list_fonts, e.g. "Bebas Neue"'),
       bold: bool('Bold'),
       align: str('Alignment', ['left', 'center', 'right']),
       background: str('Box behind the text: a #rrggbb color, or "none"'),
@@ -499,6 +507,7 @@ defineTools([
       if (a.size !== undefined) ov.size = a.size;
       if (a.color) ov.color = a.color;
       if (a.font) ov.font = a.font;
+      if (ov.font) ov.font = asFont(ov.font);
       if (a.bold !== undefined) ov.bold = a.bold;
       if (a.align) ov.align = a.align;
       if (a.background && a.background !== 'none') must(a.background, color(''), 'background');

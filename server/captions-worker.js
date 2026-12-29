@@ -16,6 +16,7 @@
 // shared among its words by length, and trimmed to where there is speech.
 
 import { spawn } from 'node:child_process';
+import { dropLoops, findLoop, joinEndings, joinsPrevious } from './captions-text.js';
 
 const RATE = 16000;
 const BLOCK_MAX = 28; // s; Whisper's window is 30 s
@@ -272,6 +273,37 @@ function toSegments(words) {
   return segs.map((s) => ({ ...s, text: s.words.map((w) => w.text).join(' ') }));
 }
 
+/** Words of one stretch of audio, in seconds from its start. A stretch Whisper loops on is cut in two and heard again. */
+async function listen(model, slice, language, depth = 0) {
+  const dur = slice.length / RATE;
+  const res = await model(slice, { return_timestamps: 'word', language, task: 'transcribe' });
+  const words = [];
+  for (const c of res.chunks ?? []) {
+    const text = String(c.text).trim();
+    if (!text) continue;
+    let [t0, t1] = c.timestamp;
+    if (t0 == null) continue;
+    if (t1 == null || t1 < t0) t1 = Math.min(dur, t0 + 0.4);
+    if (t0 >= dur) continue;
+    words.push({ t0, t1: Math.min(t1, dur), text, ...(joinsPrevious(String(c.text)) ? { joins: true } : {}) });
+  }
+  // Loops are looked for before endings are joined: ".4 .4 .4" would become one long word.
+  if (!findLoop(words)) return snapWords(joinEndings(words), slice);
+  if (depth >= 3 || dur < 4) return snapWords(joinEndings(dropLoops(words)), slice);
+  // At the quietest moment near the middle.
+  const e = energy(slice), lo = Math.floor(e.length * 0.35), hi = Math.ceil(e.length * 0.65);
+  let cut = lo, least = Infinity;
+  for (let i = lo; i < hi; i++) {
+    let s = 0;
+    for (let k = -5; k <= 5; k++) s += e[i + k] ?? 0;
+    if (s < least) { least = s; cut = i; }
+  }
+  const at = cut * FRAME;
+  const left = await listen(model, slice.subarray(0, at), language, depth + 1);
+  const right = await listen(model, slice.subarray(at), language, depth + 1);
+  return [...left, ...right.map((w) => ({ ...w, t0: w.t0 + at / RATE, t1: w.t1 + at / RATE }))];
+}
+
 async function run(msg) {
   const model = await loadModel(msg);
   send({ type: 'progress', id: msg.id, phase: 'transcribe', progress: 0 });
@@ -298,18 +330,7 @@ async function run(msg) {
         send({ type: 'progress', id: msg.id, phase: 'transcribe', progress: done / totalSamples });
         continue;
       }
-      const res = await model(slice, { return_timestamps: 'word', language, task: 'transcribe' });
-      const blockWords = [];
-      for (const c of res.chunks ?? []) {
-        const text = String(c.text).trim();
-        if (!text) continue;
-        let [t0, t1] = c.timestamp;
-        if (t0 == null) continue;
-        if (t1 == null || t1 < t0) t1 = Math.min(blockDur, t0 + 0.4);
-        if (t0 >= blockDur) continue;
-        blockWords.push({ t0, t1: Math.min(t1, blockDur), text });
-      }
-      for (const w of snapWords(blockWords, slice)) words.push({ t0: +(offset + w.t0).toFixed(3), t1: +(offset + w.t1).toFixed(3), text: w.text });
+      for (const w of await listen(model, slice, language)) words.push({ t0: +(offset + w.t0).toFixed(3), t1: +(offset + w.t1).toFixed(3), text: w.text });
     }
     done += b - a;
     send({ type: 'progress', id: msg.id, phase: 'transcribe', progress: done / totalSamples });

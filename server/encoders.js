@@ -4,6 +4,7 @@
 // software encoder (libx264 / libx265), which always works.
 // QVE_SOFTWARE_ENCODER=1 skips the hardware (tests, a broken graphics driver).
 
+import { spawnSync } from 'node:child_process';
 import { FFMPEG, spawnTool } from './bin.js';
 
 const FAMILIES = process.env.QVE_SOFTWARE_ENCODER ? [] : {
@@ -34,6 +35,13 @@ export function hardwareArgs(encoder, rate, { peak = false } = {}) {
     ...(peak || family === 'amf' || family === 'qsv' ? ['-maxrate', String(Math.round(rate * 1.5)), '-bufsize', String(rate * 2)] : []),
     ...FAMILY_ARGS[family](),
   ];
+}
+
+let builtIn = null;
+/** Whether this ffmpeg was built with an encoder: the ones for Mac, Intel Mac and Windows differ. */
+export function hasEncoder(name) {
+  builtIn ??= spawnSync(FFMPEG, ['-hide_banner', '-encoders'], { encoding: 'utf8', windowsHide: true }).stdout || '';
+  return builtIn.includes(` ${name} `);
 }
 
 const checks = new Map(); // `${encoder} ${w}x${h}` -> Promise<boolean>

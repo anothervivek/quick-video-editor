@@ -1,0 +1,17 @@
+.sh-panel { gap: 12px; }
+.sh-panel .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.sh-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.sh-item { display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--panel-2); }
+.sh-item:not(.on) .sh-title, .sh-item:not(.on) .sh-text { opacity: 0.55; }
+.sh-top { display: flex; align-items: center; gap: 8px; }
+.sh-top input[type='checkbox'] { flex: none; accent-color: var(--accent); }
+.sh-title { flex: 1; min-width: 0; padding: 3px 5px; margin: -3px 0; border: 1px solid transparent; border-radius: 5px; background: none; color: var(--text); font: 600 12.5px/1.35 inherit; font-weight: 600; outline: 0; text-overflow: ellipsis; }
+.sh-title:hover { border-color: var(--line-2); }
+.sh-title:focus { border-color: var(--accent); background: var(--bg); }
+.sh-text { margin: 0; color: var(--muted); font-size: 11.5px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.sh-foot { display: flex; align-items: center; gap: 8px; }
+.sh-foot > .btn { flex: none; }
+.sh-why { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sh-opts { display: flex; flex-direction: column; gap: 9px; }
+.sh-opts .check { align-items: center; min-height: 24px; }
+.sh-opts .check .select { margin-left: auto; flex: none; width: 118px; height: 26px; }

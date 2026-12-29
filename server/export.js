@@ -4,7 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { DIRS, uniquePath } from './paths.js';
 import { probe, mediaPath, inputColor } from './media.js';
-import { pickEncoder, hardwareArgs } from './encoders.js';
+import { hardwareArgs, hasEncoder, pickEncoder } from './encoders.js';
 import { graphPath } from '../shared/audiofx.js';
 import { vignetteAt } from '../shared/vignette.js';
 import { FFMPEG, spawnTool } from './bin.js';
@@ -45,6 +45,12 @@ export function videoCodecArgs(format, quality, w, h, fps, encoder, bitrate = 'r
     return ['-c:v', 'prores_ks', '-profile:v', quality === 'high' ? '3' : '2', '-vendor', 'apl0'];
   }
   const scale = BITRATE[bitrate] || 1;
+  // About half the size of H.264 for the same picture.
+  if (format === 'av1') {
+    const crf = (quality === 'high' ? 26 : 32) + (scale < 1 ? 6 : scale > 1 ? -4 : 0), g = ['-g', String(Math.round(fps * 5))];
+    if (hasEncoder('libsvtav1')) return ['-c:v', 'libsvtav1', '-preset', '10', '-crf', String(crf), ...g];
+    return ['-c:v', 'libaom-av1', '-usage', 'realtime', '-cpu-used', '8', '-row-mt', '1', '-tiles', '2x2', '-crf', String(crf + 4), '-b:v', '0', ...g];
+  }
   if (!encoder) {
     const crf = (quality === 'high' ? 16 : 20) + (scale < 1 ? 4 : scale > 1 ? -2 : 0);
     return format === 'hevc'

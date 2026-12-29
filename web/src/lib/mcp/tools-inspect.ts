@@ -5,7 +5,8 @@ import { clipEnd } from '../project';
 import { LIBRARY_EFFECTS } from '../effects';
 import { TRANSITIONS, DEFAULT_TRANSITION_DUR } from '../transitions';
 import { ANIMATIONS } from '../animations';
-import { TEXT_LOOKS, TITLES } from '../text-styles';
+import { BUNDLED, FONT_CATEGORIES, installedFonts } from '../fonts';
+import { LOOK_GROUPS, TEXT_LOOKS, TITLES } from '../text-styles';
 import { TEXT_PRESETS } from '../actions';
 import { TEMPLATES, TEMPLATE_DURATION } from '../templates';
 import { LAYOUTS } from '../layouts';
@@ -110,15 +111,34 @@ defineTools([
     run: () => reply(`${ANIMATIONS.length} animations`, ANIMATIONS.map((a) => ({ id: a.id, name: a.name, kinds: a.kinds, ...(a.textOnly ? { textOnly: true } : {}) }))),
   },
   {
-    name: 'list_text_styles', title: 'List text styles', readOnly: true, input: none,
-    description: 'Ids for the `style` of add_text and for captions: looks (one-click text styles), basic presets (title, subtitle, caption, outline, lower, serif), multi-line titles (lower thirds, countdown...) and caption styles for generate_captions.',
-    run: () => reply('Text styles', {
-      looks: TEXT_LOOKS.map((l) => ({ id: l.id, name: l.name, group: l.group })),
-      presets: TEXT_PRESETS.map((p) => ({ id: p.id, name: p.label })),
-      titles: TITLES.map((t) => ({ id: t.id, name: t.name, clips: t.clips.length })),
-      captionStyles: CAPTION_STYLES.map((c) => ({ id: c.id, name: c.label, highlight: c.mode ?? 'color' })),
-      captionLanguages: LANGUAGES.map((l) => l.value),
-    }),
+    name: 'list_text_styles', title: 'List text styles', readOnly: true,
+    input: obj({ group: str('Only the looks of this group', LOOK_GROUPS.map((g) => g.id)), query: str('Only looks whose name contains this') }),
+    description: 'Ids for the `style` of add_text and for captions: looks (one-click text styles; without group or query, only the group sizes and the basic ones), basic presets (title, subtitle, caption, outline, lower, serif), multi-line titles (lower thirds, countdown...) and caption styles for generate_captions.',
+    run: (a) => {
+      const q = String(a.query ?? '').toLowerCase(), group = a.group ?? (q ? undefined : 'basic');
+      return reply('Text styles', {
+        looks: TEXT_LOOKS.filter((l) => (!group || l.group === group) && l.name.toLowerCase().includes(q)).map((l) => ({ id: l.id, name: l.name, group: l.group })),
+        ...(q || a.group ? {} : {
+          groups: LOOK_GROUPS.map((g) => ({ id: g.id, looks: TEXT_LOOKS.filter((l) => l.group === g.id).length })),
+          presets: TEXT_PRESETS.map((p) => ({ id: p.id, name: p.label })),
+          titles: TITLES.map((t) => ({ id: t.id, name: t.name, clips: t.clips.length })),
+          captionStyles: CAPTION_STYLES.map((c) => ({ id: c.id, name: c.label, highlight: c.mode ?? 'color' })),
+          captionLanguages: LANGUAGES.map((l) => l.value),
+        }),
+      });
+    },
+  },
+  {
+    name: 'list_fonts', title: 'List fonts', readOnly: true,
+    input: obj({ query: str('Only names containing this'), category: str('Only this kind', FONT_CATEGORIES.map((c) => c.id)), installed: bool("Also the fonts installed on this computer (they may be missing on another one)") }),
+    description: `Fonts for the \`font\` of a text clip. ${BUNDLED.length} come with the app and look the same on every computer: bold (headlines), sans, serif, fun, hand, script, retro, mono. Set installed to include the computer's own.`,
+    run: async (a) => {
+      const q = String(a.query ?? '').toLowerCase(), hit = (n: string) => n.toLowerCase().includes(q);
+      const ours = BUNDLED.filter((f) => hit(f.name) && (!a.category || f.cat === a.category)).map((f) => ({ name: f.name, category: f.cat }));
+      const have = new Set(BUNDLED.map((f) => f.name));
+      const own = a.installed && !a.category ? (await installedFonts()).filter((n) => hit(n) && !have.has(n)) : undefined;
+      return reply(`${ours.length + (own?.length ?? 0)} fonts`, { fonts: ours, ...(own ? { installed: own } : {}) });
+    },
   },
   {
     name: 'list_templates', title: 'List templates', readOnly: true, input: none,

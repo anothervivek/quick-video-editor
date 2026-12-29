@@ -18,6 +18,7 @@ import { startReverse, reverseStatus } from './reverse.js';
 import { startAudioFx, audioFxStatus, measureAudio, speechRanges, finePeaks } from './audiofx.js';
 import { streamFrames } from './frames.js';
 import { startRenderExport, postFrames, finishRender } from './render-export.js';
+import { installedFonts } from './fonts.js';
 import { listVoices, makeSpeech, previewSpeech } from './tts.js';
 import { PROJECTS_DIR, registerProjects } from './projects.js';
 import { registerSettings } from './settings.js';
@@ -28,6 +29,10 @@ import { MODELS_DIR, modelStatus, ensureSegmenter, mediapipeWasmDir } from './mo
 import { SFX_DIR, listSfx, useSfx } from './sfx.js';
 import { extractAudio, saveRecording } from './extract.js';
 import { registerVision } from './vision.js';
+import { registerVoices } from './voices.js';
+import { registerUpscale } from './upscale.js';
+import { registerCapcut } from './capcut.js';
+import { registerUpdate } from './update.js';
 import { registerRecordings } from './recordings.js';
 import { registerVersions } from './versions.js';
 import { syncMedia } from './sync.js';
@@ -130,10 +135,14 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1',
   app.post('/api/media/:name/extract-audio', h(async (req, res) => res.json(await extractAudio(req.params.name))));
   app.post('/api/voiceover', h(async (req, res) => res.json(await saveRecording(req, req.query.name))));
 
+  app.get('/api/fonts', h(async (req, res) => res.json(await installedFonts(req.query.fresh === '1'))));
+
   // ---------- Text to speech ----------
+  /** Aborted when the page stops waiting for the answer. */
+  const gone = (res) => { const a = new AbortController(); res.on('close', () => { if (!res.writableEnded) a.abort(); }); return a.signal; };
   app.get('/api/tts/voices', h(async (req, res) => res.json(await listVoices())));
-  app.post('/api/tts', express.json({ limit: '1mb' }), h(async (req, res) => res.json(await makeSpeech(req.body))));
-  app.post('/api/tts/preview', express.json({ limit: '64kb' }), h(async (req, res) => res.type('audio/wav').send(await previewSpeech(req.body))));
+  app.post('/api/tts', express.json({ limit: '1mb' }), h(async (req, res) => res.json(await makeSpeech(req.body, gone(res)))));
+  app.post('/api/tts/preview', express.json({ limit: '64kb' }), h(async (req, res) => res.type('audio/wav').send(await previewSpeech(req.body, gone(res)))));
 
   // ---------- AI (on-device models, smart tools) ----------
   app.post('/api/captions', express.json({ limit: '1mb' }), h(async (req, res) => res.json(startCaptions(req.body))));
@@ -152,6 +161,10 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1',
 
   // ---------- Vision tools (reframe, tracking, object cutout models; smooth slow motion) ----------
   registerVision(app, h);
+  registerVoices(app, h);
+  registerUpscale(app, h);
+  registerCapcut(app, h);
+  registerUpdate(app, h);
 
   // ---------- Stabilization ----------
   app.get('/api/media/:name/stabilize', h(async (req, res) => res.json(await stabilizeStatus(req.params.name, String(req.query.level)))));

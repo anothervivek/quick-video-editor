@@ -1,5 +1,6 @@
-// Text to speech with the voices built into the system: `say` on a Mac,
-// Windows' own speech voices (System.Speech, through PowerShell) on a PC. The
+// Text to speech: natural voices and the user's own (voices.js), and the voices
+// built into the system: `say` on a Mac, Windows' own speech voices
+// (System.Speech, through PowerShell) on a PC. The
 // result is saved as an .m4a in the media folder, so it behaves like any
 // imported audio clip.
 
@@ -10,6 +11,7 @@ import { DIRS, uniquePath } from './paths.js';
 import { rename } from './files.js';
 import { FFMPEG } from './bin.js';
 import { run, probe } from './media.js';
+import { aiVoices, isAiVoice, speakAi } from './voices.js';
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
 let voiceList = null;
@@ -60,9 +62,13 @@ const system = { darwin: mac, win32: windows }[process.platform];
 
 // ----------------------------------------------------------------
 
-/** [{id, name, lang, sample?}]. `id` is what POST /api/tts takes. */
+/** [{id, name, lang, sample?, group?, note?}]. `id` is what POST /api/tts takes. Our own voices come first. */
 export async function listVoices() {
-  if (!system) throw fail(501, 'Text to speech needs macOS or Windows');
+  return [...aiVoices(), ...(await systemVoices().catch(() => []))];
+}
+
+async function systemVoices() {
+  if (!system) return [];
   if (!voiceList) {
     voiceList = system.voices().then((all) => all.filter((v, i) => v && all.findIndex((o) => o && o.id === v.id) === i))
       .catch((err) => { voiceList = null; throw err; });
@@ -79,8 +85,8 @@ function fileTitle(text) {
 }
 
 /** Speak into a temporary WAV and hand it to `use`. */
-async function speak({ text, voice, rate }, use) {
-  const voices = await listVoices();
+async function speak({ text, voice, rate, signal }, use) {
+  const voices = isAiVoice(voice) ? aiVoices() : await listVoices();
   const chosen = voice ? voices.find((v) => v.id === voice || v.name.toLowerCase() === String(voice).toLowerCase()) : null;
   if (voice && !chosen) throw fail(400, `Unknown voice "${voice}"`);
   const wpm = Math.round(Math.min(500, Math.max(60, Number(rate) || 175)));
@@ -89,7 +95,9 @@ async function speak({ text, voice, rate }, use) {
     const textFile = path.join(tmp, 'text.txt');
     const wav = path.join(tmp, 'speech.wav');
     fs.writeFileSync(textFile, text);
-    await system.speak({ voice: chosen, wpm, textFile, wav });
+    if (chosen?.group) await speakAi({ voice: chosen, text, wpm, wav, dir: tmp, signal });
+    else if (system) await system.speak({ voice: chosen, wpm, textFile, wav });
+    else throw fail(501, 'The system voices need macOS or Windows');
     return await use(wav, tmp);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
@@ -97,13 +105,13 @@ async function speak({ text, voice, rate }, use) {
 }
 
 /** Speak `text` and save it to the media folder. Returns the media item (as listMedia). */
-export async function makeSpeech({ text, voice, rate } = {}) {
+export async function makeSpeech({ text, voice, rate } = {}, signal) {
   text = String(text || '').trim();
   if (!text) throw fail(400, 'Type some text to speak');
   if (text.length > 20000) throw fail(400, 'The text is too long (20,000 characters at most)');
-  return speak({ text, voice, rate }, async (wav, tmp) => {
+  return speak({ text, voice, rate, signal }, async (wav, tmp) => {
     const m4a = path.join(tmp, 'speech.m4a');
-    await run(FFMPEG, ['-v', 'error', '-y', '-i', wav, '-ar', '48000', '-ac', '2', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', m4a]);
+    await run(FFMPEG, ['-v', 'error', '-y', '-i', wav, '-ar', '48000', '-ac', '2', '-c:a', 'aac', '-b:a', '192k', ...(isAiVoice(voice) ? ['-metadata', 'comment=AI-generated voice'] : []), '-movflags', '+faststart', m4a]);
     const dest = uniquePath(DIRS.media, fileTitle(text), '.m4a');
     fs.copyFileSync(m4a, dest + '.part');
     await rename(dest + '.part', dest);
@@ -112,7 +120,7 @@ export async function makeSpeech({ text, voice, rate } = {}) {
 }
 
 /** A short spoken sample as WAV bytes, for auditioning a voice. Nothing is saved. */
-export async function previewSpeech({ text, voice, rate } = {}) {
+export async function previewSpeech({ text, voice, rate } = {}, signal) {
   text = String(text || '').trim().slice(0, 300) || 'Hello, this is my voice.';
-  return speak({ text, voice, rate }, (wav) => fs.readFileSync(wav));
+  return speak({ text, voice, rate, signal }, (wav) => fs.readFileSync(wav));
 }

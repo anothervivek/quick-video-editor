@@ -2,8 +2,10 @@
 // and combinations. A look is a partial TextStyle plus a default animation;
 // a title is one or more text clips with their own words and placement.
 
-import { ClipAnim, DEFAULT_TEXT, TextStyle } from './project';
+import { ClipAnim, DEFAULT_TEXT, HighlightMode, TextStyle } from './project';
 import { fontByLabel } from './layout';
+import { fontValue } from './fonts';
+import { PACK, TREATMENTS } from './text-style-pack';
 
 export interface TextLook {
   id: string;
@@ -12,7 +14,7 @@ export interface TextLook {
   sample: string;
   style: Partial<TextStyle>;
   anim?: ClipAnim;
-  group: 'basic' | 'bold' | 'glow' | 'boxed' | 'caption' | 'fancy';
+  group: string;
 }
 
 const f = fontByLabel;
@@ -24,7 +26,7 @@ const inOut = (id: string, out: string, dur = 0.5): ClipAnim => ({ in: { id, dur
 const NO_SHADOW = { shadow: false };
 const HARD = (color: string, dist = 8, angle = 90) => ({ shadow: true, shadowColor: color, shadowBlur: 0, shadowDist: dist, shadowAngle: angle });
 
-export const TEXT_LOOKS: TextLook[] = [
+const CLASSIC: TextLook[] = [
   // Basic
   { id: 'clean', name: 'Clean', group: 'basic', sample: 'Clean', style: { font: f('SF Pro'), bold: true }, anim: fadeIn() },
   { id: 'soft-shadow', name: 'Soft shadow', group: 'basic', sample: 'Soft', style: { font: f('Avenir Next'), bold: true, shadowBlur: 36, shadowDist: 10, shadowColor: '#000000b3' }, anim: inAnim('rise', 0.6) },
@@ -74,16 +76,52 @@ export const TEXT_LOOKS: TextLook[] = [
   { id: 'chalk', name: 'Chalk', group: 'fancy', sample: 'Lesson 1', style: { font: f('Chalkduster'), bold: false, color: '#f4f4ee', opacity: 94, shadowColor: '#000000a6', shadowBlur: 18, shadowDist: 2 }, anim: inAnim('typewriter', 1) },
 ];
 
-export const LOOK_GROUPS: { id: TextLook['group']; name: string }[] = [
+const MODES: Record<string, HighlightMode> = { box: 'box', pop: 'pop', fill: 'fill', dim: 'dim' };
+
+/** One line of the style pack as a look (the format is described in text-style-pack.ts). */
+function packLook(row: string, group: string): TextLook {
+  const [name, font, treatment, colors, sample, anim, extras = ''] = row.split('|');
+  const p = colors.split(',');
+  const style: Partial<TextStyle> = { font: fontValue(font), bold: false, color: '#' + p[0], ...TREATMENTS[treatment](p) };
+  const hl: Partial<NonNullable<TextStyle['highlight']>> = {};
+  for (const x of extras.split(' ').filter(Boolean)) {
+    const [k, v] = x.split('=');
+    if (k === 'caps') style.caps = 'upper';
+    else if (k === 'lower') style.caps = 'lower';
+    else if (k === 'b') style.bold = true;
+    else if (k === 'i') style.italic = true;
+    else if (k === 'sp') style.spacing = +v;
+    else if (k === 'sz') style.size = +v;
+    else if (k === 'cv') style.curve = +v;
+    else if (k === 'r') style.bgRadius = +v;
+    else if (k === 'hl') hl.color = '#' + v;
+    else if (k === 'm') hl.mode = MODES[v];
+    else if (k === 'ht') hl.textColor = '#' + v;
+  }
+  if (hl.color) style.highlight = hl as TextStyle['highlight'];
+  const slow = /^(letters|wipe|typewriter|blur|rise-blur)/.test(anim);
+  return {
+    id: 'p-' + name.toLowerCase().replace(/[^a-z0-9]+/g, '-'), name, group, sample: sample.replace(/\\n/g, '\n').replace(/\\\\/g, '\\'), style,
+    anim: { in: { id: anim, dur: group === 'spoken' ? 0.2 : slow ? 0.8 : 0.45 } },
+  };
+}
+
+export const TEXT_LOOKS: TextLook[] = [...CLASSIC, ...PACK.flatMap((g) => g.rows.trim().split('\n').map((row) => packLook(row, g.id)))];
+
+export const LOOK_GROUPS: { id: string; name: string }[] = [
   { id: 'basic', name: 'Basic' },
   { id: 'bold', name: 'Bold' },
   { id: 'glow', name: 'Glow' },
   { id: 'boxed', name: 'Boxed' },
   { id: 'caption', name: 'Captions' },
   { id: 'fancy', name: 'Fancy' },
+  ...PACK.map((g) => ({ id: g.id, name: g.name })),
 ];
 
-export const lookById = (id: string | undefined) => TEXT_LOOKS.find((l) => l.id === id);
+const byId = new Map(TEXT_LOOKS.map((l) => [l.id, l]));
+export const lookById = (id: string | undefined) => (id === undefined ? undefined : byId.get(id));
+/** Looks meant for spoken words sit low, like captions. */
+const isCaption = (l: TextLook) => l.group === 'caption' || l.group === 'spoken';
 
 /** Fields that belong to the words, not the look. */
 const KEEP: (keyof TextStyle)[] = ['content', 'size', 'align'];
@@ -175,7 +213,7 @@ export function titleClips(t: TitleTemplate, defaultDur: number): TextClipSpec[]
 /** Clips to add for a look id or a title id (null if neither). */
 export function textClipsFor(id: string, defaultDur: number): TextClipSpec[] | null {
   const look = lookById(id);
-  if (look) return [{ text: lookStyle(look), x: 0.5, y: look.group === 'caption' ? 0.82 : 0.5, at: 0, dur: defaultDur, anim: look.anim ?? {} }];
+  if (look) return [{ text: lookStyle(look), x: 0.5, y: isCaption(look) ? 0.82 : 0.5, at: 0, dur: defaultDur, anim: look.anim ?? {} }];
   const title = titleById(id);
   return title ? titleClips(title, defaultDur) : null;
 }

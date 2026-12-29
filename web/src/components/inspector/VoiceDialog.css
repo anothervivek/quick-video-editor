@@ -1,0 +1,7 @@
+.voice-modal { width: 420px; max-width: calc(100vw - 40px); padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+.voice-modal h2 { margin: 0; font-size: 15px; }
+.voice-modal .field { display: grid; grid-template-columns: 60px 1fr; align-items: center; gap: 8px; }
+.voice-modal .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none; }
+.voice-modal .hint { margin: 0; }
+.voice-modal audio { flex: 1; min-width: 0; height: 32px; }
+.voice-read { margin: 0; padding: 12px; border-radius: 8px; background: var(--bg); color: var(--text); font-size: 13px; line-height: 1.6; }

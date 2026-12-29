@@ -15,6 +15,7 @@ import { TopBar } from './components/topbar/TopBar';
 import { registerActions } from './lib/keymap';
 import { loadSettings } from './lib/settings';
 import { app as appState, openSettings, useApp } from './lib/appState';
+import { checkFromMenu } from './lib/update';
 import { HomeScreen } from './components/home/HomeScreen';
 import { maybeStartTour } from './components/tour/start';
 import { later, loadTheRest } from './components/later';
@@ -65,6 +66,7 @@ export function App() {
       settings: () => openSettings(),
       tour: () => appState.set({ homeOpen: false, tourOpen: true }),
       help: () => editor.set({ helpOpen: true }),
+      checkUpdates: () => checkFromMenu(),
     };
   }, []);
 

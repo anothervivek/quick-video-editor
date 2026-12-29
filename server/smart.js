@@ -21,8 +21,10 @@ function range(q) {
 function input(file, t0, t1) {
   const a = ['-v', 'info', '-nostdin', '-hide_banner'];
   if (t0 > 0) a.push('-ss', t0.toFixed(3));
-  a.push('-i', file);
+  // Before -i: as an output option, a filter that drops most frames (scenes)
+  // would read on to the end of the file looking for the last one.
   if (t1 > t0) a.push('-t', (t1 - t0).toFixed(3));
+  a.push('-i', file);
   return a;
 }
 

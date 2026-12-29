@@ -4,7 +4,7 @@
 
 import { editor, setProject } from '../editor';
 import { select } from '../actions';
-import { Clip, clipEnd, ASPECT_PRESETS } from '../project';
+import { Clip, clipEnd, ASPECT_PRESETS, projectDuration } from '../project';
 import { localTimeOf } from '../anim';
 import { mainTrack } from '../timeline-actions';
 import {
@@ -13,11 +13,13 @@ import {
 } from '../ai/captions';
 import { DEFAULT_SILENCE, cutFillerWords, markBeats, removeSilences, splitScenes } from '../ai/smart';
 import { aiApi } from '../ai/api';
+import { cancelUpscale, upscaleClip, upscaleIssue } from '../ai/upscale';
 import { cutToBeats, musicFor } from '../audio/beats';
 import { autoReframe, cancelReframe, reframeState } from '../ai/reframe';
 import { cancelTracking, trackMotion, trackState } from '../ai/tracking';
 import { ensureStab, stabKey } from '../stabilize';
-import { bool, defineTools, fail, ids, int, num, obj, reply, str, text } from './registry';
+import { DEFAULT_SHORT_OPTIONS, cancelShorts, findShorts, makeShorts } from '../shorts/shorts';
+import { arr, bool, defineTools, fail, ids, int, num, obj, reply, str, text } from './registry';
 import { clipSummary, findClip, findClips, r3, stamp } from './describe';
 import { WAIT_DEFAULT, startJob, waitJob } from './jobs';
 
@@ -49,6 +51,45 @@ async function onClip<T>(id: string, fn: () => Promise<T>): Promise<T> {
 const styleIds = CAPTION_STYLES.map((s) => s.id);
 
 defineTools([
+  {
+    name: 'find_shorts', title: 'Find moments for shorts', label: () => 'Finding moments for shorts',
+    input: obj({
+      min: num('Shortest length in seconds (default 28)', { min: 5, max: 170 }), max: num('Longest length in seconds (default 60)', { min: 8, max: 180 }),
+      count: int('How many (default 5)', { min: 1, max: 20 }), language: str('Spoken language code or "auto" (default)', LANGUAGES.map((l) => l.value)), wait_seconds: waitArg,
+    }),
+    description: 'Listen to the open edit (on-device) and list the moments that work on their own as shorts, best first: start, end, score, title, text and why. Changes nothing. Judge them yourself, or pick your own ranges from get_transcript, then call make_shorts.',
+    run: (a, ctx) => {
+      const min = a.min ?? 28, max = a.max ?? 60;
+      if (max <= min) fail('max must be more than min');
+      const job = startJob('shorts', 'Finding moments for shorts', ctx.client, async (progress, signal) => {
+        const found = await findShorts({ min, max, count: a.count ?? 5, language: a.language }, progress, signal);
+        return reply(`${found.length} moments`, found.map((m) => ({ start: r3(m.t0), end: r3(m.t1), score: m.score, title: m.title, why: m.reasons, text: m.text })));
+      });
+      return waitJob(job, a.wait_seconds ?? WAIT_DEFAULT, ctx);
+    },
+  },
+  {
+    name: 'make_shorts', title: 'Make shorts', label: (a) => `Making ${a.moments?.length ?? ''} shorts`,
+    input: obj({
+      moments: arr(obj({ start: num('Timeline time', { min: 0 }), end: num('Timeline time', { min: 0 }), title: str('Title shown at the start, and the project\'s name') }, ['start', 'end', 'title']), 'What to make', { min: 1, max: 20 }),
+      aspect: str('Shape (default 9:16)', ['9:16', '4:5', '1:1']), follow: bool('Keep the person in the picture (default true)'),
+      captions: bool('Word-by-word captions (default true)'), caption_style: str('Caption style id (default "hype")', styleIds),
+      show_title: bool('Show the title for the first seconds (default true)'), cut_pauses: bool('Cut long pauses (default true)'),
+      export: bool('Also export a video of each (default false: only save projects)'), wait_seconds: waitArg,
+    }, ['moments']),
+    description: 'Make a vertical short of each moment of the open edit. Each is saved as a project of its own ("Short - title"), cut to its moment, framed on whoever is talking, with captions and a title. The open edit is not changed. Start and end on whole sentences.',
+    run: (a, ctx) => {
+      const end = projectDuration(P());
+      for (const m of a.moments) if (m.end - m.start < 1 || m.start >= end) fail(`"${m.title}" needs at least 1 s inside the edit (it is ${stamp(end)} long)`);
+      const job = startJob('shorts', 'Making shorts', ctx.client, async (progress, signal) => {
+        const made = await makeShorts(a.moments.map((m: { start: number; end: number; title: string }) => ({ t0: m.start, t1: Math.min(end, m.end), title: m.title })), {
+          aspect: a.aspect ?? '9:16', follow: a.follow ?? true, captions: a.captions ?? true, captionStyle: a.caption_style ?? DEFAULT_SHORT_OPTIONS.captionStyle, title: a.show_title ?? true, pauses: a.cut_pauses === false ? 0 : DEFAULT_SHORT_OPTIONS.pauses,
+        }, !!a.export, progress, signal);
+        return reply(`Made ${made.length} short(s)`, made.map((m) => ({ project: m.project, duration: r3(m.duration), ...(m.job ? { export_job: m.job } : {}) })));
+      }, cancelShorts);
+      return waitJob(job, a.wait_seconds ?? WAIT_DEFAULT, ctx);
+    },
+  },
   {
     name: 'generate_captions', title: 'Generate captions', label: () => 'Generating captions',
     input: obj({
@@ -83,9 +124,9 @@ defineTools([
     name: 'style_captions', title: 'Restyle captions', label: () => 'Restyling captions',
     input: obj({ style: str('Caption style id', styleIds), highlight: bool('Word highlight (default true)'), position: str('Position', CAPTION_POSITIONS.map((p) => p.value)), size: num('Size %', { min: 30, max: 300 }) }, ['style']),
     description: 'Change the look of all existing captions (keeps the words and timing).',
-    run: (a) => {
+    run: async (a) => {
       if (!captionClips().length) fail('There are no captions yet (generate_captions)');
-      restyleCaptions({ style: a.style, highlight: a.highlight ?? true, position: a.position, size: a.size });
+      await restyleCaptions({ style: a.style, highlight: a.highlight ?? true, position: a.position, size: a.size });
       return text(`Captions restyled to ${a.style}`);
     },
   },
@@ -230,6 +271,21 @@ defineTools([
         const c = P().canvas;
         return reply(`Reframed ${list.length} clip(s); canvas is ${c.w}×${c.h}`, list.map((id) => clipSummary(findClip(id))));
       }, cancelReframe);
+      return waitJob(job, a.wait_seconds ?? WAIT_DEFAULT, ctx);
+    },
+  },
+  {
+    name: 'enlarge_clip', title: 'Enlarge with AI', label: () => 'Enlarging with AI',
+    input: obj({ clip_id: str('A video or photo clip (at most 2048 px on its long side)'), wait_seconds: waitArg }, ['clip_id']),
+    description: 'Make a small or old video or photo sharp at twice its size (AI, on this computer) and put it in the clip\'s place. Slow for video: roughly 10 to 40 s of work per second of footage, so trim first.',
+    run: (a, ctx) => {
+      const c = findClip(a.clip_id), issue = upscaleIssue(c);
+      if (issue) fail(issue);
+      const job = startJob('enlarge', 'Enlarging with AI', ctx.client, async (progress) => {
+        const item = await upscaleClip(c.id, (p, left) => progress(p, left ? `About ${left} s left` : 'Starting'));
+        if (!item) throw new Error('Canceled');
+        return reply(`Enlarged to ${item.width}×${item.height}`, clipSummary(findClip(c.id)));
+      }, cancelUpscale);
       return waitJob(job, a.wait_seconds ?? WAIT_DEFAULT, ctx);
     },
   },

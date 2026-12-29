@@ -44,14 +44,14 @@ function recorder<T extends object>(store: Store<T>, reads: Set<PropertyKey>): T
  * and the hundreds of components that don't show the time shouldn't run for it.
  */
 export function useStore<T extends object, U>(store: Store<T>, selector: (s: T) => U): U {
-  const { subscribe, state } = useMemo(() => {
+  const { subscribe, state, reads } = useMemo(() => {
     const reads = new Set<PropertyKey>();
-    return { subscribe: (l: () => void) => store.subscribe(l, reads), state: recorder(store, reads) };
+    return { subscribe: (l: () => void) => store.subscribe(l, reads), state: recorder(store, reads), reads };
   }, [store]);
   const read = () => {
     const v = selector(state);
     if ((v as unknown) !== state) return v;
-    Object.keys(state); // the whole state is wanted: depend on everything
+    reads.add(ALL); // the whole state is wanted: depend on everything
     return store.get() as unknown as U;
   };
   return useSyncExternalStore(subscribe, read);

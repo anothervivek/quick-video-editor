@@ -33,8 +33,13 @@ function checkContents(resources) {
   if (extra.length) throw new Error(`These don't belong in the app: ${extra.join(', ')}. Check "files" in package.json.`);
 }
 
-export default async function afterPack({ electronPlatformName, appOutDir, packager }) {
+export default async function afterPack({ electronPlatformName, appOutDir, packager, arch }) {
   checkContents(electronPlatformName === 'darwin' ? path.join(appOutDir, `${packager.appInfo.productFilename}.app`, 'Contents', 'Resources') : path.join(appOutDir, 'resources'));
+  if (electronPlatformName === 'darwin') { // the speech engine for the other kind of Mac
+    const bin = path.join(appOutDir, `${packager.appInfo.productFilename}.app`, 'Contents', 'Resources', 'app.asar.unpacked', 'node_modules', 'onnxruntime-node', 'bin');
+    for (const d of fs.globSync(`napi-v*/darwin/${arch === 1 ? 'arm64' : 'x64'}`, { cwd: bin })) fs.rmSync(path.join(bin, d), { recursive: true });
+    if (!fs.globSync(`napi-v*/darwin/${arch === 1 ? 'x64' : 'arm64'}/*.node`, { cwd: bin }).length) throw new Error('The speech engine for this Mac is missing from the package');
+  }
   if (electronPlatformName !== 'win32') return;
   const bin = path.join(appOutDir, 'resources', 'app.asar.unpacked', 'node_modules', 'onnxruntime-node', 'bin');
   const [dir] = fs.globSync('napi-v*/win32/x64', { cwd: bin });

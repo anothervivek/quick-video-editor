@@ -5,6 +5,7 @@ import { BLEND_MODES } from '../../lib/renderer';
 import { BlendMode, Clip, Crop, DEFAULT_CROP } from '../../lib/project';
 import { Section, Slider } from '../Controls';
 import { KfSlider, KeyframeStrip, setValuesNow, valueAt, localTime } from './keyframes';
+import { UpscaleSection } from './Upscale';
 import { StabilizeSection } from './Stabilize';
 import { BackgroundSection } from './Background';
 import { startCrop } from '../viewer/CropOverlay';
@@ -153,6 +154,7 @@ export function BasicTab({ clip }: { clip: Clip }) {
       <TrackSection clip={clip} />
       {media && <CropSection clip={clip} />}
       {clip.kind === 'video' && <StabilizeSection clip={clip} />}
+      {media && <UpscaleSection clip={clip} />}
       {media && <BackgroundSection id="clip-canvas-bg" defaultOpen={false} />}
     </>
   );

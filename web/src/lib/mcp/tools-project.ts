@@ -9,6 +9,7 @@ import { ensureStab, pendingStab, stabKey } from '../stabilize';
 import { pendingSmooth } from '../ai/smooth';
 import { ALPHA_FORMATS, OutputOptions, VideoFormat, exportRange, outputLayout } from '../exporter';
 import { cancelExport, enqueueExport, enqueueStems, queue, QueueItem } from '../exportQueue';
+import { capcutProjects, importCapcut } from '../capcut';
 import { chaptersFrom, chaptersText } from '../chapters';
 import { PRESETS, presetFps, presetSize } from '../../components/export/presets';
 import { listProjects, newProject, openProject, saveProjectAs, files } from '../../components/topbar/projectFiles';
@@ -94,6 +95,23 @@ defineTools([
     },
   },
   {
+    name: 'import_capcut_project', title: 'Import a CapCut project', label: () => 'Importing from CapCut',
+    input: obj({ name: str('Project name as CapCut shows it. Leave out to list the CapCut projects on this computer'), folder: str('Or the absolute path of a CapCut project folder kept somewhere else') }),
+    description: 'Bring a CapCut (or JianyingPro) project in as a new saved project: its files, cuts, layers, text, speed, sound, masks and keyframes. CapCut\'s own effects, stickers and filters can\'t come along; the answer says what was left out. The open edit isn\'t touched: open_project opens the result.',
+    run: async (a, ctx) => {
+      let folder = a.folder as string | undefined;
+      if (!folder) {
+        const all = await capcutProjects();
+        if (!a.name) return reply(`${all.length} CapCut project(s) on this computer`, all.map((p) => ({ name: p.name, app: p.app, duration: r3(p.duration), modified: new Date(p.modified).toISOString(), ...(p.locked ? { locked: 'saved in CapCut\'s locked format: can\'t be read' } : {}) })));
+        folder = all.find((p) => p.name.toLowerCase() === String(a.name).toLowerCase())?.folder;
+        if (!folder) fail(`No CapCut project "${a.name}". Found: ${all.map((p) => p.name).join(', ') || 'none'}`);
+      }
+      const r = await importCapcut(folder!, (p, label) => ctx.progress(p, label), () => ctx.signal.aborted);
+      if (!r) fail('Canceled');
+      return reply(`Saved as "${r!.project}" (open_project opens it)`, { clips: r!.clips, files_not_found: r!.missing, not_brought_over: r!.left, worth_checking: r!.check });
+    },
+  },
+  {
     name: 'new_project', title: 'New project', label: () => 'New project', destructive: true,
     input: obj({ aspect: str('Canvas shape (default: the user\'s default)', ['16:9', '9:16', '1:1', '4:5', '4:3', '21:9']) }),
     description: 'Start an empty edit (the old one can be brought back with undo; its Media panel starts empty; files stay on disk).',
@@ -104,7 +122,7 @@ defineTools([
     input: obj({
       preset: str('Export preset id from list_export_presets (tiktok, reels, shorts, yt1080, yt4k, ig45, ig11, x). Leave out for a custom export.'),
       name: str('File name without extension (default: the project name)'),
-      format: str('Custom: h264 (MP4, default), hevc, prores (MOV), gif; with transparency when the canvas background is transparent: prores4444 (MOV), webm (VP9), png (a folder of numbered PNG frames + audio.wav); or mp3 / wav for sound only', ['h264', 'hevc', 'prores', 'prores4444', 'webm', 'png', 'gif', 'mp3', 'wav']),
+      format: str('Custom: h264 (MP4, default), hevc, av1 (MP4, about half the size of h264, slower), prores (MOV), gif; with transparency when the canvas background is transparent: prores4444 (MOV), webm (VP9), png (a folder of numbered PNG frames + audio.wav); or mp3 / wav for sound only', ['h264', 'hevc', 'av1', 'prores', 'prores4444', 'webm', 'png', 'gif', 'mp3', 'wav']),
       stems: bool('With format mp3 or wav: one audio file per track that has sound (dialogue, music, effects...) instead of one mix'),
       resolution: num('Custom: short side in px (default: the canvas size)', { min: 144, max: 4320 }),
       fps: num('Custom: frame rate (default: the project\'s)', { min: 1, max: 120 }),

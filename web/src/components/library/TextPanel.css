@@ -13,6 +13,9 @@
 .text-add-copy { display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 1px; }
 
 .text-groups { gap: 4px; }
+.text-search { display: flex; align-items: center; gap: 7px; height: 30px; flex: none; padding: 0 9px; border-radius: 6px; border: 1px solid var(--line-2); background: var(--panel-2); color: var(--muted); }
+.text-search:focus-within { border-color: var(--accent); }
+.text-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--text); font: inherit; }
 
 .text-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
 .text-grid.titles { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); }

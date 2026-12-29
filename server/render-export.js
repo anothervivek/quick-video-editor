@@ -29,6 +29,7 @@ const fail = (status, message) => Object.assign(new Error(message), { status });
 const FORMATS = {
   h264: { ext: '.mp4', video: true },
   hevc: { ext: '.mp4', video: true },
+  av1: { ext: '.mp4', video: true },
   prores: { ext: '.mov', video: true },
   // With an alpha channel (a transparent canvas stays transparent).
   prores4444: { ext: '.mov', video: true, alpha: true },
@@ -40,7 +41,7 @@ const FORMATS = {
   wav: { ext: '.wav', video: false },
 };
 /** Outputs that are 4:2:0 8-bit anyway, so their frames can arrive as NV12. */
-const NV12_OK = new Set(['h264', 'hevc', 'webm']);
+const NV12_OK = new Set(['h264', 'hevc', 'av1', 'webm']);
 const HELD_BYTES = 8 << 20; // received but not yet taken by ffmpeg
 const IDLE_MS = 10 * 60 * 1000; // a job that gets no frames for this long is dropped
 const BT709 = ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv'];
@@ -177,7 +178,7 @@ export async function startRenderExport(body) {
     }];
   } else if (spec.video) {
     // NV12 frames go to the encoder untouched (hardware encoders take NV12 as is).
-    const toYuv = nv12 ? 'format=nv12|yuv420p' : `${even},${TO_YUV},format=${format === 'prores' ? 'yuv422p10le' : 'yuv420p'}`;
+    const toYuv = nv12 ? `format=${format === 'av1' ? 'yuv420p' : 'nv12|yuv420p'}` : `${even},${TO_YUV},format=${format === 'prores' ? 'yuv422p10le' : 'yuv420p'}`;
     const aCodec = format === 'prores' ? ['-c:a', 'pcm_s16le'] : ['-c:a', 'aac', '-b:a', output.quality === 'high' ? '320k' : '256k'];
     passes = [{
       stdin: true,

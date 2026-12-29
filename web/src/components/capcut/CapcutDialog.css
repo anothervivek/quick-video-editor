@@ -1,0 +1,15 @@
+.cc-modal { width: 460px; max-width: calc(100vw - 40px); max-height: calc(100vh - 60px); overflow: auto; padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+.cc-modal h2 { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
+.cc-modal .hint { margin: 0; }
+.cc-modal .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none; }
+.cc-list { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow: auto; }
+.cc-list p { margin: 8px 0; }
+.cc-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--panel-2); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.cc-item:hover:not(:disabled), .cc-item:focus-visible { border-color: var(--accent); }
+.cc-item:disabled { opacity: 0.55; cursor: default; }
+.cc-item b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.cc-item span { flex: none; }
+.cc-item svg { vertical-align: -1px; }
+.cc-file { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cc-notes { padding: 10px 12px; border-radius: 8px; background: var(--bg); font-size: 12px; line-height: 1.5; }
+.cc-notes ul { margin: 4px 0 0; padding-left: 16px; color: var(--muted); overflow-wrap: anywhere; }

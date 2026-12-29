@@ -10,7 +10,7 @@ import { pipeline } from 'node:stream/promises';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const BUSY = new Set(['EBUSY', 'EPERM', 'EACCES']);
 /** Unfinished files: hidden, never listed as media, removed by cleanLeftovers(). */
-const tempName = (dir) => path.join(dir, `.qve-${crypto.randomBytes(6).toString('hex')}.uploading`);
+export const tempName = (dir) => path.join(dir, `.qve-${crypto.randomBytes(6).toString('hex')}.uploading`);
 const TEMP = /^\.qve-[0-9a-f]{12}\.uploading$/;
 
 /** Rename, waiting a moment when Windows says the file is in use (virus scanner, player). */

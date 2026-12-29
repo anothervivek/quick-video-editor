@@ -56,7 +56,7 @@ export function shapeMismatch(p: ExportPreset, canvas: { w: number; h: number })
 }
 
 export const FORMAT_LABEL: Record<VideoFormat, string> = {
-  h264: 'MP4 · H.264', hevc: 'MP4 · HEVC', prores: 'MOV · ProRes', gif: 'GIF',
+  h264: 'MP4 · H.264', hevc: 'MP4 · HEVC', av1: 'MP4 · AV1', prores: 'MOV · ProRes', gif: 'GIF',
   prores4444: 'MOV · ProRes 4444', webm: 'WebM · VP9', png: 'PNG sequence',
 };
 export const BITRATE_LABEL: Record<Bitrate, string> = { low: 'Smaller file', recommended: 'Recommended quality', high: 'High quality' };

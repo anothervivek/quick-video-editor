@@ -19,6 +19,7 @@ import { FFMPEG, track } from './bin.js';
 import { mediaPath } from './media.js';
 import { writeAtomic } from './files.js';
 import { touch } from './cache.js';
+import { findLoop } from './captions-text.js';
 import { WHISPER, ensureModelsDir } from './models.js';
 
 const WORKER = path.join(path.dirname(fileURLToPath(import.meta.url)), 'captions-worker.js');
@@ -129,6 +130,8 @@ export function startCaptions(body = {}) {
   const id = `cap${Date.now().toString(36)}${(seq++).toString(36)}`;
   try {
     const cached = JSON.parse(fs.readFileSync(cacheFile(key), 'utf8'));
+    // Made before loops were caught: do it again.
+    if (findLoop(cached.segments.flatMap((s) => s.words))) throw new Error('looped');
     touch(cacheFile(key));
     const job = { id, media: name, in: t0, out: t1, state: 'done', progress: 1, cached: true, ...cached, _key: key };
     jobs.set(id, job);

@@ -1,3 +1,4 @@
+import { checkForUpdates, update, useUpdate } from '../../lib/update';
 import { useEffect, useMemo, useState } from 'react';
 import { Info, Keyboard, MonitorPlay, Plus, RotateCcw, Settings2, Share, Sparkles, X } from 'lucide-react';
 import { toast } from '../../lib/editor';
@@ -9,7 +10,7 @@ import {
 } from '../../lib/keymap';
 import { useProxies, runningProxies, PROXY_SIZE } from '../../lib/proxy';
 import { QUALITY, setQuality, useView } from '../viewer/viewState';
-import { Segmented } from '../Controls';
+import { Segmented, Switch } from '../Controls';
 import { Dialog } from '../Dialog';
 import { tabKeys } from '../focus';
 import { SITE_URL, FEEDBACK_EMAIL, feedbackHref, useAppVersion } from '../about/MadeBy';
@@ -230,21 +231,12 @@ function ShortcutRow({ id, label, custom, conflicts }: { id: string; label: stri
   );
 }
 
-interface UpdateInfo { configured: boolean; current: string; latest?: string; newer?: boolean; url: string; notes?: string; error?: string }
-
 function About() {
   const version = useAppVersion();
-  const updateUrl = useSettings((s) => s.updateUrl);
-  const [draft, setDraft] = useState(updateUrl);
-  const [check, setCheck] = useState<UpdateInfo | 'checking' | null>(null);
-  useEffect(() => setDraft(updateUrl), [updateUrl]);
-  const runCheck = async () => {
-    setCheck('checking');
-    await flushSettings();
-    const r = await fetch('/api/update-check').then((x) => x.json()).catch((e) => ({ configured: true, current: version, url: '', error: e.message }));
-    setCheck(r);
-    if (!r.configured) window.open(r.url, '_blank');
-  };
+  const auto = useSettings((s) => s.autoUpdate);
+  const { info, checking } = useUpdate();
+  const [asked, setAsked] = useState('');
+  const look = () => { setAsked(''); checkForUpdates().then((i) => setAsked(i.newer ? '' : i.error ? `Couldn’t check: ${i.error}` : `You’re up to date (${i.current})`), (e) => setAsked((e as Error).message)); };
   return (
     <>
       <div className="about-hero">
@@ -265,21 +257,12 @@ function About() {
       </div>
 
       <h3 className="about-sub">Updates</h3>
-      <Row label="Where to look" hint="Optional: a link to a file that holds the latest version number. Leave it empty to open the releases page instead.">
-        <input className="text-input" aria-label="Link to the version file" placeholder="https://…/latest.json" value={draft} onChange={(e) => setDraft(e.target.value)}
-          onBlur={() => draft.trim() !== updateUrl && updateSettings({ updateUrl: draft.trim() })}
-          onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
+      <Row label="Look for new versions" hint="Asks GitHub twice a day. Nothing is downloaded until you say so.">
+        <Switch checked={auto} onChange={(v) => updateSettings({ autoUpdate: v })} label="Look for new versions" />
       </Row>
       <div className="row">
-        <button className="btn sm" onClick={runCheck} disabled={check === 'checking'}>{check === 'checking' ? 'Checking…' : 'Check for updates'}</button>
-        {check && check !== 'checking' && (
-          <span className="small">
-            {check.error ? <span className="warn-text">Couldn't check: {check.error}</span>
-              : !check.configured ? <span className="dim">Opened the releases page.</span>
-              : check.newer ? <>Version {check.latest} is available. <a href={check.url} target="_blank" rel="noreferrer">Download</a></>
-              : <span className="dim">You're up to date ({check.current}).</span>}
-          </span>
-        )}
+        <button className="btn sm" onClick={look} disabled={checking}>{checking ? 'Checking…' : 'Check for updates'}</button>
+        {info?.newer ? <button className="btn ghost sm" onClick={() => update.set({ open: true })}>Version {info.latest} is out</button> : asked && <span className="small dim">{asked}</span>}
       </div>
     </>
   );

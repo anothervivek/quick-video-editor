@@ -7,6 +7,7 @@ import { app, BrowserWindow, Menu, desktopCapturer, dialog, nativeImage, screen,
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { leastSize, windowSize } from './fit.mjs';
+import { installUpdate } from './update.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -117,26 +118,6 @@ async function showAbout() {
   await aboutWin.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
 }
 
-/**
- * Help → Check for Updates…: with a version file URL in Settings, compare it with
- * this version (through the local server, no tokens); without one, open the releases page.
- */
-async function checkForUpdates() {
-  let info = null;
-  try { info = await (await fetch(`${serverUrl}/api/update-check`)).json(); } catch { /* server not reachable */ }
-  if (!info || !info.configured) { openExternalSafe(RELEASES_URL); return; }
-  const opts = { type: 'info', title: 'Check for Updates', buttons: ['OK'] };
-  if (info.error) {
-    const r = await dialog.showMessageBox(win, { ...opts, type: 'warning', message: 'Couldn’t check for updates', detail: `${info.error}\n\nYou can look at the releases page instead.`, buttons: ['Open Releases Page', 'OK'], defaultId: 1 });
-    if (r.response === 0) openExternalSafe(RELEASES_URL);
-  } else if (info.newer) {
-    const r = await dialog.showMessageBox(win, { ...opts, message: `Quick Video Editor ${info.latest} is available`, detail: `You have ${info.current}.${info.notes ? `\n\n${info.notes}` : ''}`, buttons: ['Download', 'Later'], defaultId: 0, cancelId: 1 });
-    if (r.response === 0) openExternalSafe(info.url || RELEASES_URL);
-  } else {
-    await dialog.showMessageBox(win, { ...opts, message: 'You’re up to date', detail: `Quick Video Editor ${info.current} is the latest version.` });
-  }
-}
-
 function buildMenu() {
   const send = (code) => () => win?.webContents.executeJavaScript(`window.__qve?.${code}`, true);
   const file = (code) => () => win?.webContents.executeJavaScript(`window.__qveFile?.${code}`, true);
@@ -148,7 +129,7 @@ function buildMenu() {
       label: app.name,
       submenu: [
         { label: 'About Quick Video Editor', click: () => showAbout() },
-        { label: 'Check for Updates…', click: () => checkForUpdates() },
+        { label: 'Check for Updates…', click: send('checkUpdates()') },
         { type: 'separator' },
         { label: 'Settings…', accelerator: 'CmdOrCtrl+,', ...editorKey, click: send('settings()') },
         { type: 'separator' },
@@ -215,7 +196,7 @@ function buildMenu() {
         { label: 'Send Feedback…', click: () => openExternalSafe(feedbackUrl()) },
         { label: 'Visit anothervivek.com', click: () => openExternalSafe(SITE_URL) },
         { type: 'separator' },
-        { label: 'Check for Updates…', click: () => checkForUpdates() },
+        { label: 'Check for Updates…', click: send('checkUpdates()') },
         ...(isMac ? [] : [{ label: 'About Quick Video Editor', click: () => showAbout() }]),
       ],
     },
@@ -352,6 +333,9 @@ const access = (kind) => (isMac || (isWin && kind !== 'screen') ? systemPreferen
 
 /** Native helpers the local server uses (server/native.js, server/recordings.js). */
 globalThis.__qveNative = {
+  packaged: app.isPackaged,
+  arch: () => (app.runningUnderARM64Translation ? 'arm64' : process.arch),
+  installUpdate,
   permissions: async () => ({ screen: access('screen'), camera: access('camera'), microphone: access('microphone') }),
   captureSources: async ({ thumb = 320 } = {}) => {
     const sources = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: thumb, height: Math.round(thumb * 0.5625) }, fetchWindowIcons: true });

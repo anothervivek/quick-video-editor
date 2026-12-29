@@ -9,6 +9,8 @@ import { setGain, normalizeClips, setRole } from '../audio/actions';
 import { AUDIO_PRESETS, FX_LIST, VOICE_IDS, addFx, applyPreset, fxDef, setAudio } from '../audio/fx';
 import { listSfx, useSfx } from '../library-actions';
 import { mainTrack } from '../timeline-actions';
+import { DEFAULT_RATE, langBase, ttsGenerate, ttsVoices, voiceStatus } from '../tts';
+import { WAIT_DEFAULT, startJob, waitJob } from './jobs';
 import { bool, defineTools, fail, ids, must, num, obj, reply, str, text } from './registry';
 import { clipSummary, findClips, unlocked } from './describe';
 
@@ -27,6 +29,39 @@ const roles = ['dialogue', 'music', 'sfx', 'ambience', 'auto'] as const;
 const soundIds = ids('Clips with sound (videos with audio, audio clips). Default: every clip with sound.');
 
 defineTools([
+  {
+    name: 'list_voices', title: 'List voices', readOnly: true, label: () => 'Looking at the voices',
+    input: obj({ language: str('Language code (default "en")') }),
+    description: 'Voices for speak_text: the user\'s own (own:...), natural ones (natural:..., English) and the system\'s. "needs_download" voices fetch their model the first time.',
+    run: async (a) => {
+      const [all, s] = await Promise.all([ttsVoices(), voiceStatus()]);
+      const list = all.filter((v) => langBase(v.lang) === (a.language ?? 'en').toLowerCase());
+      return reply(`${list.length} voices`, list.map((v) => ({ id: v.id, name: v.name, kind: v.group ?? 'system', ...(v.note ? { note: v.note } : {}), ...(v.group && !s.ready[v.group] ? { needs_download: true } : {}) })));
+    },
+  },
+  {
+    name: 'speak_text', title: 'Speak text', label: () => 'Making a voiceover',
+    input: obj({
+      text: str('What to say'), voice: str('Voice id from list_voices (default "natural:F1")'), start: num('Timeline time (default: the playhead)', { min: 0 }),
+      speed: num('1 = normal (0.5..2)', { min: 0.5, max: 2 }), wait_seconds: num(`Seconds to wait before returning a job id to poll (default ${WAIT_DEFAULT})`, { min: 0, max: 600 }),
+    }, ['text']),
+    description: 'Say text in a voice (made on this computer) and put it on an audio track. Returns the clip with its length, so pictures and text can be timed to it. New voices can only be made by the user, in the app.',
+    run: (a, ctx) => {
+      if (!a.text.trim()) fail('text is empty');
+      const at = a.start ?? editor.get().time;
+      const job = startJob('speech', 'Making a voiceover', ctx.client, async (progress) => {
+        const look = setInterval(() => voiceStatus().then((s) => s.state !== 'idle' && progress(s.progress, s.state === 'download' ? 'Downloading the voice (first time only)' : 'Speaking')).catch(() => {}), 700);
+        try {
+          const item = await ttsGenerate(a.text, a.voice ?? 'natural:F1', Math.round(DEFAULT_RATE * (a.speed ?? 1)));
+          const media = (await refreshMedia()).find((m) => m.name === item.name) ?? item;
+          const before = new Set(P().clips.map((c) => c.id));
+          addMedia(media, { track: null, start: at });
+          return reply(`Added speech (${media.duration.toFixed(1)} s)`, summaries(P().clips.filter((c) => !before.has(c.id)).map((c) => c.id)));
+        } finally { clearInterval(look); }
+      });
+      return waitJob(job, a.wait_seconds ?? WAIT_DEFAULT, ctx);
+    },
+  },
   {
     name: 'audio_gain', title: 'Audio gain', label: () => 'Adjusting gain',
     input: obj({ clip_ids: soundIds, db: num('Gain in dB (-60..24)', { min: -60, max: 24 }), mode: str('set (default) or adjust (add to the current gain)', ['set', 'adjust']) }, ['db']),

@@ -14,7 +14,7 @@ export interface Settings {
   exportFolder: string; // '' = <data>/exports
   accent: string; // ACCENTS id
   keymap: Record<string, string[]>; // only the changed actions
-  updateUrl: string;
+  autoUpdate: boolean; // look for a new version now and then
   tourDone: boolean;
   /** AI assistants see a short core tool list plus find_tools / run_tool. */
   mcpLean: boolean;
@@ -28,7 +28,7 @@ export const DEFAULT_SETTINGS: Settings = {
   exportFolder: '',
   accent: 'teal',
   keymap: {},
-  updateUrl: '',
+  autoUpdate: true,
   tourDone: false,
   mcpLean: true,
 };

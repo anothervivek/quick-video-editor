@@ -13,7 +13,7 @@
 
 import { createStore, useStore } from '../store';
 import { editor, setProject, toast } from '../editor';
-import { Canvas, Clip, DEFAULT_CROP, Keyframe, canvasFor } from '../project';
+import { Canvas, Clip, DEFAULT_CROP, Keyframe, Project, canvasFor } from '../project';
 import { localTimeOf } from '../anim';
 import { stabUrl } from '../stabilize';
 import { api } from '../api';
@@ -209,46 +209,60 @@ async function reframeClip(c: Clip, canvas: { w: number; h: number }, opts: Refr
   return { x: r4(samples[0].v[0]), y: r4(samples[0].v[1]), keys: moving ? keys : null, found: aims.length };
 }
 
+/**
+ * The project in a new shape, with the given clips following their subject.
+ * Pure but for the analysis; null when it was canceled.
+ */
+export async function reframeProject(p: Project, opts: ReframeOptions, report: (progress: number, label: string) => void = () => {}): Promise<{ project: Project; found: number } | null> {
+  const canvas: Canvas = { ...p.canvas, ...canvasFor(opts.aspect, Math.min(p.canvas.w, p.canvas.h)), auto: false };
+  const clips = p.clips.filter((c) => opts.clips.includes(c.id) && (c.kind === 'video' || c.kind === 'image') && c.media);
+  await Promise.all([loadFaceDetector(), loadObjectDetector()]);
+  const results = new Map<string, Awaited<ReturnType<typeof reframeClip>>>();
+  for (let i = 0; i < clips.length; i++) {
+    const label = clips.length > 1 ? `Finding the subject · clip ${i + 1} of ${clips.length}` : 'Finding the subject…';
+    report(i / clips.length, label);
+    results.set(clips[i].id, await reframeClip(clips[i], canvas, opts, (q) => report((i + q) / clips.length, label)));
+  }
+  if (cancelFlag) return null;
+  const project = {
+    ...p,
+    canvas,
+    clips: p.clips.map((c) => {
+      const r = results.get(c.id);
+      if (!r) return c;
+      const kf: Record<string, Keyframe[]> = { ...c.kf };
+      delete kf.x; delete kf.y; delete kf.scale;
+      if (r.keys) {
+        kf.x = toKeyframes(r.keys, 0, (v) => Math.round(v * 10000) / 10000);
+        kf.y = toKeyframes(r.keys, 1, (v) => Math.round(v * 10000) / 10000);
+        if (kf.x.every((k) => k.v === kf.x[0].v)) delete kf.x;
+        if (kf.y.every((k) => k.v === kf.y[0].v)) delete kf.y;
+      }
+      return { ...c, fit: 'cover' as const, scale: opts.zoom, rotation: 0, x: r.x, y: r.y, kf };
+    }),
+  };
+  return { project, found: [...results.values()].filter((r) => r && r.found > 0).length };
+}
+
+/** Hold the subject finder for a job made of several reframes (the shorts maker). */
+export function beginReframing() { cancelFlag = false; }
+
 /** Run auto reframe: set the canvas aspect, then reframe the given clips. */
 export async function autoReframe(opts: ReframeOptions): Promise<boolean> {
   if (reframeState.get().running) return false;
   cancelFlag = false;
-  const s = editor.get();
-  const cur = s.project.canvas;
-  const size = canvasFor(opts.aspect, Math.min(cur.w, cur.h));
-  const canvas: Canvas = { ...cur, ...size, auto: false };
-  const clips = s.project.clips.filter((c) => opts.clips.includes(c.id) && (c.kind === 'video' || c.kind === 'image') && c.media);
   reframeState.set({ running: true, label: 'Loading the subject finder…', progress: 0 });
   try {
-    await Promise.all([loadFaceDetector(), loadObjectDetector()]);
-    const results = new Map<string, Awaited<ReturnType<typeof reframeClip>>>();
-    for (let i = 0; i < clips.length; i++) {
-      const c = clips[i];
-      reframeState.set({ label: clips.length > 1 ? `Finding the subject · clip ${i + 1} of ${clips.length}` : 'Finding the subject…', progress: i / clips.length });
-      const r = await reframeClip(c, canvas, opts, (p) => reframeState.set({ progress: (i + p) / clips.length }));
-      results.set(c.id, r);
-    }
-    if (cancelFlag) return false;
+    const r = await reframeProject(editor.get().project, opts, (progress, label) => reframeState.set({ progress, label }));
+    if (!r) return false;
+    const framed = new Map(r.project.clips.filter((c) => opts.clips.includes(c.id)).map((c) => [c.id, c]));
     // One undo step: canvas + every clip's new framing.
     setProject((p) => ({
       ...p,
-      canvas,
-      clips: p.clips.map((c) => {
-        const r = results.get(c.id);
-        if (!r) return c;
-        const kf: Record<string, Keyframe[]> = { ...c.kf };
-        delete kf.x; delete kf.y; delete kf.scale;
-        if (r.keys) {
-          kf.x = toKeyframes(r.keys, 0, (v) => Math.round(v * 10000) / 10000);
-          kf.y = toKeyframes(r.keys, 1, (v) => Math.round(v * 10000) / 10000);
-          if (kf.x.every((k) => k.v === kf.x[0].v)) delete kf.x;
-          if (kf.y.every((k) => k.v === kf.y[0].v)) delete kf.y;
-        }
-        return { ...c, fit: 'cover' as const, scale: opts.zoom, rotation: 0, x: r.x, y: r.y, kf };
-      }),
+      canvas: r.project.canvas,
+      clips: p.clips.map((c) => { const f = framed.get(c.id); return f ? { ...c, fit: f.fit, scale: f.scale, rotation: f.rotation, x: f.x, y: f.y, kf: f.kf } : c; }),
     }));
-    const found = [...results.values()].filter((r) => r && r.found > 0).length;
-    toast(found ? `Reframed to ${opts.aspect}` : `Reframed to ${opts.aspect} (no subject found, centered)`);
+    toast(r.found ? `Reframed to ${opts.aspect}` : `Reframed to ${opts.aspect} (no subject found, centered)`);
     return true;
   } catch (err) {
     if ((err as Error).message !== 'canceled' && (err as Error).name !== 'AbortError') toast(`Auto reframe failed: ${(err as Error).message}`);

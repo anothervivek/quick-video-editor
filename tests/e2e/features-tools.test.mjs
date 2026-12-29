@@ -22,7 +22,7 @@ test('no input breaks a tool or the project', async () => {
     // Ids that make a call reach past validation, by argument name.
     const known = { clip_id: V, clip_ids: [V], reference_id: I, from_id: V, to_ids: [I], media: 'photo.jpg', track_id: base.tracks[0].id, marker_ids: [base.markers[0].id], effect_id: 'glow', transition_id: 'dissolve', template_id: 'lt-line', layout_id: 'side', sticker_id: 'fun-0', style: 'clean', time: 1, start: 1, text: 'x', property: 'x', properties: { opacity: 50 }, keyframes: [{ time: 0, value: 0 }], edge: 'end', by: 0.5, db: 1, role: 'music', preset_id: 'podcast', look: 'mono' };
     // These leave the edit, write files or need a model; they have tests of their own.
-    const skip = /^(export|new_project|open_project|save_project|send_to_editing_app|generate_captions|stabilize|auto_reframe|track_motion|check_edit|get_job_status|_after_import)$/;
+    const skip = /^(export|new_project|open_project|save_project|send_to_editing_app|generate_captions|find_shorts|make_shorts|speak_text|enlarge_clip|import_capcut_project|stabilize|auto_reframe|track_motion|check_edit|get_job_status|_after_import)$/;
     const problems = (p) => {
       const r = [], P = q.project, tracks = new Map(p.tracks.map((t) => [t.id, t]));
       const same = (v, d, at) => {

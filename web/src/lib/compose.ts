@@ -9,6 +9,7 @@ import {
   Box, Clip, ClipAdjust, DEFAULT_ADJUST, Project, clipDur, clipEnd, fadeAt, isFilter, layerBox,
 } from './project';
 import { animOffset, applyKeyframes, sourceTimeAt } from './anim';
+import { fontStore } from './fonts';
 import { activeWordAt, clipBox, rawSourceSize, renderTextCanvas } from './layout';
 import { effectById } from './effects';
 import type { AnimOffset } from './animations';
@@ -134,7 +135,7 @@ export function resolveLayer(c: Clip, t: number, st: ComposeState, r: Renderer, 
     const style = typing ? { ...rc.text, content: revealText(rc.text.content, off.reveal) } : rc.text;
     const opts = { activeWord: activeWordAt(rc.text, local), reveal: typing ? 1 : off.reveal, revealStyle: off.revealStyle };
     key = 'txt:' + c.id;
-    const hash = JSON.stringify([style, p.canvas.w, p.canvas.h, r.scale, opts.activeWord, opts.reveal < 1 ? opts.reveal : 1, opts.revealStyle]);
+    const hash = JSON.stringify([style, p.canvas.w, p.canvas.h, r.scale, opts.activeWord, opts.reveal < 1 ? opts.reveal : 1, opts.revealStyle, fontStore.get().epoch]);
     if (textHashes.get(key + r.canvas.width) !== hash || !r.hasTexture(key)) {
       const cv = renderTextCanvas(style, p.canvas, r.scale, opts);
       r.upload(key, cv, cv.width, cv.height);

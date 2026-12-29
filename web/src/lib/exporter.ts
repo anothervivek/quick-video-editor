@@ -12,6 +12,7 @@ import {
   Clip, Project, clipDur, hasSource, projectDuration, visibleAt,
 } from './project';
 import { TIE, sourceTimeAt } from './anim';
+import { ensureFonts } from './fonts';
 import { SourceProvider, Timed, composeFrame, timing } from './compose';
 import { ReadLayout, Renderer, YuvFrame } from './renderer';
 import { loadSticker } from './stickers';
@@ -19,7 +20,7 @@ import { exportSegmenter, needsMatte } from './matte';
 import { smoothSource } from './ai/smooth';
 import { flattenProject } from './compound';
 
-export type VideoFormat = 'h264' | 'hevc' | 'prores' | 'prores4444' | 'webm' | 'png' | 'gif';
+export type VideoFormat = 'h264' | 'hevc' | 'av1' | 'prores' | 'prores4444' | 'webm' | 'png' | 'gif';
 /** Formats that can carry an alpha channel (used when the canvas background is transparent). */
 export const ALPHA_FORMATS: ReadonlySet<string> = new Set(['prores4444', 'webm', 'png']);
 export type AudioFormat = 'mp3' | 'wav';
@@ -232,7 +233,7 @@ export interface ExportRun {
 }
 
 /** Outputs that are 8-bit 4:2:0 in the end: their frames are converted on the GPU and sent as NV12. */
-const NV12_FORMATS: ReadonlySet<string> = new Set(['h264', 'hevc', 'webm']);
+const NV12_FORMATS: ReadonlySet<string> = new Set(['h264', 'hevc', 'av1', 'webm']);
 /** Frames on their way back from the GPU at once. */
 const READS = 3;
 
@@ -321,7 +322,7 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
   });
   if (!audioOnly) for (const x of videos) if (from >= x.from && from < x.to) open(x, from);
   // Letterboxed: the picture is rendered at its own size and placed in a black frame (startRead).
-  const drawing = audioOnly ? null : ensureLuts(p, s.params).then(() => {
+  const drawing = audioOnly ? null : Promise.all([ensureLuts(p, s.params), ensureFonts(p)]).then(() => {
     const r = new Renderer(new OffscreenCanvas(L.iw, L.ih));
     r.setLut(bakeGrade(s.params, getLut(s.params.lut.id), 64));
     return r;

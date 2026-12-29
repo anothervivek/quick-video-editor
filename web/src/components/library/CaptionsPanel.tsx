@@ -80,7 +80,7 @@ export function CaptionsPanel() {
   const onSrt = async (file: File | undefined) => {
     if (!file) return;
     try {
-      const n = importSrt(await file.text(), opts);
+      const n = await importSrt(await file.text(), opts);
       toast(`Imported ${n} caption${n === 1 ? '' : 's'}`);
     } catch (err) { toast((err as Error).message); }
   };

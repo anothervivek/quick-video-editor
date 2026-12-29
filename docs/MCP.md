@@ -65,18 +65,18 @@ Long tasks report progress (`notifications/progress`) when the client sends a pr
 
 ### Save tokens (lean mode, on by default)
 
-Listing all 124 tools costs a client about 24k tokens of context before it does anything. With **Settings → AI assistants → Save tokens** on, the server lists only the ~22 core tools (timeline, clips, text, effects, captions, silences, frames, export, undo) plus two helpers, about 6.7k tokens:
+Listing all 131 tools costs a client about 24k tokens of context before it does anything. With **Settings → AI assistants → Save tokens** on, the server lists only the ~22 core tools (timeline, clips, text, effects, captions, silences, frames, export, undo) plus two helpers, about 6.7k tokens:
 
 - `find_tools`: search the rest by keyword (`query: "color grade"`) or get full schemas by name (`names: ["auto_color"]`). With no arguments it lists every tool as a one-line signature.
 - `run_tool`: run any tool by name with its arguments. Undo, history labels, validation and the activity log work exactly as for a listed tool.
 
 The server instructions tell the assistant about this. Turning the switch off sends `tools/list_changed` and every tool is listed again. The Settings status shows both costs.
 
-**Inspect**: `describe_timeline`, `get_project`, `get_clip`, `list_media` (files from other projects are marked `otherProject`), `get_transcript`, `get_job_status`, `cancel_job`, `list_effects`, `list_transitions`, `list_animations`, `list_text_styles`, `list_templates`, `list_layouts`, `list_stickers`, `list_audio_effects`, `list_sound_effects`, `list_export_presets`
+**Inspect**: `describe_timeline`, `get_project`, `get_clip`, `list_media` (files from other projects are marked `otherProject`), `get_transcript`, `get_job_status`, `cancel_job`, `list_effects`, `list_transitions`, `list_animations`, `list_text_styles`, `list_fonts`, `list_voices`, `list_templates`, `list_layouts`, `list_stickers`, `list_audio_effects`, `list_sound_effects`, `list_export_presets`
 
 **See**: `render_frame` (a frame as an image, exactly as it will export), `render_contact_sheet` (a labeled grid of frames)
 
-**Media**: `import_media` (copy files from disk into the media library, optionally onto the timeline)
+**Media**: `import_media` (copy files from disk into the media library, optionally onto the timeline), `import_capcut_project`
 
 **Edit**: `add_to_timeline`, `split_clip`, `trim_clip`, `move_clip`, `delete_clips`, `duplicate_clips`, `set_clip_properties` (including `speed_curve`: one of the 16 built-in speed ramps such as `velocity`, `bullet`, `whoosh`, or `none`), `set_keyframes`, `apply_effect` (with an optional named `style` from `list_effects`), `remove_effects`, `apply_transition`, `apply_animation`, `add_text`, `apply_template`, `apply_layout`, `add_sticker`, `set_canvas`, `add_marker`, `delete_markers`, `set_track`, `select_clips`, `seek`, `play`, `pause`, `undo`, `redo`
 
@@ -84,7 +84,7 @@ The server instructions tell the assistant about this. Turning the switch off se
 
 **Audio**: `audio_gain`, `normalize_audio`, `add_audio_effect`, `remove_audio_effects`, `apply_audio_preset`, `set_audio_role`, `set_ducking`, `set_clip_audio`, `add_music`, `add_sfx`
 
-**AI (on device)**: `generate_captions`, `style_captions`, `remove_captions`, `remove_silences`, `remove_filler_words`, `detect_scenes`, `split_scenes`, `beat_markers`, `cut_to_beats`, `remove_background`, `auto_reframe`, `stabilize`, `track_motion`
+**AI (on device)**: `generate_captions`, `style_captions`, `remove_captions`, `remove_silences`, `remove_filler_words`, `detect_scenes`, `split_scenes`, `beat_markers`, `cut_to_beats`, `remove_background`, `auto_reframe`, `stabilize`, `track_motion`, `find_shorts`, `make_shorts`, `speak_text`, `enlarge_clip`
 
 **Text-based editing**: `get_edit_transcript`, `cut_words`, `restore_words`, `remove_fillers_from_transcript`, `shorten_pauses`, `tag_speaker`, `export_transcript`
 

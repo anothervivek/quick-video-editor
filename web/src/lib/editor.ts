@@ -9,7 +9,7 @@ import { Lut3D, decodeImage, lutFromImage, parseCube, sampleLut } from './lut';
 import { EMPTY_PROJECT, Project, newClip, newTrack, normalizeProject, sortOffline, tidyProject, usedMedia } from './project';
 import { sampleFor, sampleThumb } from './samples';
 
-export type LeftTab = 'media' | 'audio' | 'text' | 'stickers' | 'effects' | 'transitions' | 'captions' | 'transcript' | 'multicam' | 'script' | 'review' | 'filters';
+export type LeftTab = 'media' | 'audio' | 'text' | 'stickers' | 'effects' | 'transitions' | 'captions' | 'transcript' | 'multicam' | 'script' | 'shorts' | 'review' | 'filters';
 /** 'clip' shows the selected clip, or the project settings when nothing is selected. */
 export type RightTab = 'clip' | 'color';
 export type ColorSection = 'basic' | 'curves' | 'wheels' | 'hsl' | 'effects';

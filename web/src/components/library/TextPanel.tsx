@@ -1,8 +1,9 @@
-import { ReactNode, useEffect, useState } from 'react';
-import { Plus, Type } from 'lucide-react';
+import { ReactNode, useEffect, useRef, useState } from 'react';
+import { Plus, Search, Type } from 'lucide-react';
 import { addText } from '../../lib/actions';
 import { TextStyle } from '../../lib/project';
 import { renderTextCanvas, textLayout, TextDrawOpts } from '../../lib/layout';
+import { loadFonts } from '../../lib/fonts';
 import { ANIMATIONS } from '../../lib/animations';
 import { LOOK_GROUPS, TEXT_LOOKS, TITLES, TextLook, TitleTemplate, lookStyle, titleClips } from '../../lib/text-styles';
 import { TEMPLATES, TEMPLATE_GROUPS, TEMPLATE_PREFIX, Template, TemplateGroup, insertTemplate, templateThumb } from '../../lib/templates';
@@ -18,24 +19,44 @@ import './TextPanel.css';
 const thumbCache = new Map<string, string>();
 const SQUARE = { w: 1080, h: 1080 };
 
+/** True once the element has come close to being seen: hundreds of cards draw (and load their fonts) only when scrolled to. */
+function useNear() {
+  const [near, setNear] = useState(false);
+  const ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const el = ref.current?.parentElement;
+    if (!el) { setNear(true); return; }
+    const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { setNear(true); io.disconnect(); } }, { rootMargin: '160px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+  return [near, ref] as const;
+}
+
 /** A text style drawn by the real text renderer, fitted into w×h CSS px. */
 export function TextThumb({ id, style, w, h, opts }: { id: string; style: TextStyle; w: number; h: number; opts?: TextDrawOpts }) {
   const key = `${id}:${w}x${h}:${JSON.stringify(style)}`;
   const [url, setUrl] = useState(() => thumbCache.get(key) ?? '');
+  const [near, ref] = useNear();
   useEffect(() => {
+    if (!near) return;
     const hit = thumbCache.get(key);
     if (hit) { setUrl(hit); return; }
-    return drawSoon(() => {
+    let live = true, off = () => {};
+    const draw = () => {
       const L = textLayout(style, SQUARE);
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       const k = Math.min((w - 10) / L.w, (h - 10) / L.h, 1) * dpr;
       const data = renderTextCanvas(style, SQUARE, k, opts).toDataURL();
       thumbCache.set(key, data);
-      if (thumbCache.size > 400) thumbCache.delete(thumbCache.keys().next().value!);
+      if (thumbCache.size > 900) thumbCache.delete(thumbCache.keys().next().value!);
       setUrl(data);
-    });
-  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
-  return url ? <img className="text-thumb-img" src={url} alt="" draggable={false} /> : <span className="text-thumb-img" />;
+    };
+    // Cards are drawn once their font is here, in the letters it really has.
+    loadFonts([style]).then(() => { if (live) off = drawSoon(draw); });
+    return () => { live = false; off(); };
+  }, [key, near]); // eslint-disable-line react-hooks/exhaustive-deps
+  return url ? <img className="text-thumb-img" src={url} alt="" draggable={false} /> : <span ref={ref} className="text-thumb-img" />;
 }
 
 const animName = (id?: string) => ANIMATIONS.find((a) => a.id === id)?.name;
@@ -117,11 +138,25 @@ function TemplatesTab() {
   );
 }
 
+const FIRST_GROUPS = new Set(['basic', 'headline', 'block', 'gradient', 'neon', 'sticker', 'spoken']);
+const groupName = new Map(LOOK_GROUPS.map((g) => [g.id, g.name.toLowerCase()]));
+
+/** Looks of a group, or of every group when searching (by name, group, sample words or font). */
+export function findLooks(query: string, group: string): TextLook[] {
+  const q = query.trim().toLowerCase();
+  if (q) return TEXT_LOOKS.filter((l) => `${l.name} ${groupName.get(l.group)} ${l.sample} ${l.style.font ?? ''}`.toLowerCase().includes(q));
+  return group === 'all' ? TEXT_LOOKS : TEXT_LOOKS.filter((l) => l.group === group);
+}
+
 export function TextPanel() {
   const [tab, setTab] = useState<Tab>(() => (localStorage.getItem('qve.textTab') as Tab) || 'templates');
   const [group, setGroup] = useState<string>('all');
   useEffect(() => { localStorage.setItem('qve.textTab', tab); }, [tab]);
-  const looks = group === 'all' ? TEXT_LOOKS : TEXT_LOOKS.filter((l) => l.group === group);
+  const [query, setQuery] = useState('');
+  const [allGroups, setAllGroups] = useState(false);
+  const looks = findLooks(query, group);
+  // The first groups, and the one in use; the rest behind "More".
+  const groups = allGroups ? LOOK_GROUPS : LOOK_GROUPS.filter((g) => FIRST_GROUPS.has(g.id) || g.id === group);
   return (
     <>
       <PanelHead title="Text" />
@@ -143,12 +178,15 @@ export function TextPanel() {
 
         {tab === 'templates' ? <TemplatesTab /> : tab === 'styles' ? (
           <>
+            <label className="text-search"><Search size={13} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Search ${TEXT_LOOKS.length} styles`} aria-label="Search text styles" /></label>
             <div className="chips text-groups">
-              <button className={group === 'all' ? 'on' : ''} onClick={() => setGroup('all')}>All</button>
-              {LOOK_GROUPS.map((g) => (
-                <button key={g.id} className={group === g.id ? 'on' : ''} onClick={() => setGroup(g.id)}>{g.name}</button>
+              <button className={!query && group === 'all' ? 'on' : ''} onClick={() => { setQuery(''); setGroup('all'); }}>All</button>
+              {groups.map((g) => (
+                <button key={g.id} className={!query && group === g.id ? 'on' : ''} onClick={() => { setQuery(''); setGroup(g.id); }}>{g.name}</button>
               ))}
+              <button onClick={() => setAllGroups(!allGroups)} aria-expanded={allGroups}>{allGroups ? 'Less' : 'More…'}</button>
             </div>
+            {!looks.length && <p className="hint">No style called “{query}”.</p>}
             <div className="text-grid">
               {looks.map((l) => (
                 <Card key={l.id} id={l.id} label={l.name} hint={lookHint(l)}>

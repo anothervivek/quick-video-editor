@@ -30,9 +30,15 @@ jobs:
               release/*.zip
           - name: Mac
             os: macos-15 # Apple silicon
+            folder: mac-arm64
             artifacts: |
               release/*.dmg
               release/*.zip
+          - name: Mac Intel
+            os: macos-15-intel
+            folder: mac
+            artifacts: |
+              release/*.dmg
     defaults:
       run:
         shell: bash
@@ -68,13 +74,19 @@ jobs:
         env:
           QVE_SOFTWARE_ENCODER: '1'
       - name: Tests in the real app
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os != 'Windows' }} # Windows: the job below
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.name == 'Mac' }} # Windows: the job below. Intel: the packaged app is tested
         run: npm run test:e2e:only
 
       - name: Package
         id: package
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: npx electron-builder --publish never
+        run: |
+          if [ "${{ matrix.name }}" = "Mac Intel" ]; then
+            node scripts/intel-mac.mjs
+            npx electron-builder --mac dmg --x64 --publish never
+          else
+            npx electron-builder --publish never
+          fi
 
       - name: Install it (Windows)
         if: ${{ !cancelled() && steps.package.outcome == 'success' && runner.os == 'Windows' }}
@@ -87,10 +99,15 @@ jobs:
           "QVE_TEST_APP=$exe" >> $env:GITHUB_ENV
       - name: Find it (Mac)
         if: ${{ !cancelled() && steps.package.outcome == 'success' && runner.os == 'macOS' }}
-        run: echo "QVE_TEST_APP=$PWD/release/mac-arm64/Quick Video Editor.app/Contents/MacOS/Quick Video Editor" >> "$GITHUB_ENV"
+        run: echo "QVE_TEST_APP=$PWD/release/${{ matrix.folder }}/Quick Video Editor.app/Contents/MacOS/Quick Video Editor" >> "$GITHUB_ENV"
       - name: Tests in the packaged app
         if: ${{ !cancelled() && steps.package.outcome == 'success' && env.QVE_TEST_APP != '' }}
-        run: node --test --test-concurrency=1 --test-timeout=600000 tests/e2e/smoke.test.mjs tests/e2e/platform-shell.test.mjs
+        run: node --test --test-concurrency=1 --test-timeout=600000 tests/e2e/smoke.test.mjs tests/e2e/platform-shell.test.mjs tests/e2e/features-enlarge.test.mjs
+      - name: The packaged app updates itself
+        if: ${{ !cancelled() && steps.package.outcome == 'success' && env.QVE_TEST_APP != '' }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          node tests/e2e/packaged-update.mjs "$QVE_TEST_APP" "$(ls release/*Setup*.exe release/*.dmg 2>/dev/null | head -1)" "$version"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}

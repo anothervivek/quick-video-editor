@@ -4,6 +4,7 @@
 import type { MediaItem } from './api';
 import { Box, Canvas, Clip, TextStyle, layerBox } from './project';
 import { shapeSize } from './shapes';
+import { needFont, onFont } from './fonts';
 
 const SF = '-apple-system, "SF Pro Display", "Helvetica Neue", sans-serif';
 
@@ -122,13 +123,14 @@ const shadowExtent = (s: TextStyle, fontPx: number) =>
 const MAX_ARC = Math.PI * 1.7; // curve 100 bends the widest line through 306°
 
 const layoutCache = new Map<string, TextLayout>();
+onFont(() => layoutCache.clear()); // measured with the font it had to do without
 
 /** Text size in canvas px. Font size is defined on a 1080p short side. */
 export function textLayout(s: TextStyle, canvas: Pick<Canvas, 'w' | 'h'>): TextLayout {
   const unit = Math.min(canvas.w, canvas.h) / 1080;
   const key = JSON.stringify([
     s.content, s.font, s.size, s.bold, s.italic, s.align, s.stroke, s.background, s.shadow, s.spacing, s.underline,
-    s.lineHeight, s.shadowBlur, s.shadowDist, s.glow, s.bgPad, s.curve, s.caps, unit, s.highlight?.mode,
+    s.lineHeight, s.shadowBlur, s.shadowDist, s.glow, s.bgPad, s.curve, s.caps, unit, s.highlight?.mode, s.outline2?.width, s.depth?.size,
   ]);
   const hit = layoutCache.get(key);
   if (hit) return hit;
@@ -138,7 +140,29 @@ export function textLayout(s: TextStyle, canvas: Pick<Canvas, 'w' | 'h'>): TextL
   return L;
 }
 
+/** Canvas px of a length given on a 1080p canvas, for a text already laid out. */
+const pxOf = (s: TextStyle, L: TextLayout, v: number) => (v * L.fontPx) / Math.max(1e-6, s.size);
+/** Both outlines together. */
+const outerStroke = (s: TextStyle, L: TextLayout) => L.strokePx + (s.outline2?.width ? pxOf(s, L, s.outline2.width) : 0);
+
+/** How far swashes, slanted letters and tall capitals reach past the lines they are set in. */
+function overhang(lines: string[], lineW: number[], lineH: number, fontPx: number): number {
+  const was = measureCtx.textBaseline;
+  measureCtx.textBaseline = 'middle'; // as they are drawn
+  let over = 0;
+  lines.forEach((line, i) => {
+    if (!line.trim()) return;
+    const m = measureCtx.measureText(line);
+    over = Math.max(over, num(m.actualBoundingBoxLeft, 0), num(m.actualBoundingBoxRight, 0) - lineW[i]);
+    if (i === 0) over = Math.max(over, num(m.actualBoundingBoxAscent, 0) - lineH / 2);
+    if (i === lines.length - 1) over = Math.max(over, num(m.actualBoundingBoxDescent, 0) - lineH / 2);
+  });
+  measureCtx.textBaseline = was;
+  return Math.min(over + fontPx * 0.02, fontPx * 2);
+}
+
 function computeLayout(s: TextStyle, unit: number): TextLayout {
+  needFont(s);
   const fontPx = Math.max(1, s.size * unit);
   const strokePx = s.stroke * unit;
   const lines = displayText(s).split('\n');
@@ -147,16 +171,18 @@ function computeLayout(s: TextStyle, unit: number): TextLayout {
   const lineW = lines.map((l) => measureCtx.measureText(l || ' ').width);
   const textW = Math.max(...lineW);
   const lineH = fontPx * lineHeightOf(s);
+  const over = overhang(lines, lineW, lineH, fontPx);
   const glow = glowBlur(s, fontPx);
-  const reach = Math.max(strokePx, shadowExtent(s, fontPx), glow > 0 ? glow + strokePx : 0);
+  const edge = strokePx + num(s.outline2?.width, 0) * unit + (num(s.depth?.size, 0) / 100) * fontPx;
+  const reach = Math.max(edge, shadowExtent(s, fontPx), glow > 0 ? glow + strokePx : 0);
   // Karaoke pop / box reach a little past the letters.
   // A popped word also pushes its line apart by 8% of its width on each side.
   const popPush = s.highlight?.mode === 'pop'
     ? 0.08 * Math.max(0, ...lines.flatMap((l) => l.split(/\s+/)).map((w) => measureCtx.measureText(w).width)) : 0;
   const hlReach = s.highlight?.mode === 'pop' || s.highlight?.mode === 'box' ? fontPx * 0.16 + popPush : 0;
-  const pad = s.background ? Math.max(fontPx * bgPadOf(s), hlReach) : reach + fontPx * 0.06 + hlReach;
+  const pad = s.background ? Math.max(fontPx * bgPadOf(s), hlReach) : reach + Math.max(fontPx * 0.06, over) + hlReach;
   const margin = s.background
-    ? Math.max(0, Math.max(strokePx, glow > 0 ? glow + strokePx : 0) + fontPx * 0.06 - pad, shadowExtent(s, fontPx))
+    ? Math.max(0, Math.max(edge, glow > 0 ? glow + strokePx : 0) + Math.max(fontPx * 0.06, over) - pad, shadowExtent(s, fontPx))
     : 0;
   const words = lines.reduce((n, l) => n + (l.match(/\S+/g)?.length ?? 0), 0);
   const base = { lines, fontPx, lineH, pad, strokePx, margin, lineW, words };
@@ -249,7 +275,7 @@ export function shadowRGBA(hex: string | undefined): string {
   return `rgba(${v(0)},${v(2)},${v(4)},${a})`;
 }
 
-interface Piece { t: string; x: number; y: number; rot: number; align: CanvasTextAlign; a: number; dy: number; word: number; /** Grow around the piece's center (karaoke pop). */ sc?: number; w?: number }
+interface Piece { line: number; t: string; x: number; y: number; rot: number; align: CanvasTextAlign; a: number; dy: number; word: number; /** Grow around the piece's center (karaoke pop). */ sc?: number; w?: number }
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 const outCubic = (x: number) => 1 - Math.pow(1 - x, 3);
@@ -264,13 +290,13 @@ function lineStart(s: TextStyle, L: TextLayout, i: number) {
 function pieces(ctx: CanvasRenderingContext2D, s: TextStyle, L: TextLayout, split: 'lines' | 'words' | 'chars'): Piece[] {
   const out: Piece[] = [];
   if (L.glyphs) {
-    for (const g of L.glyphs) out.push({ t: g.ch, x: g.x, y: g.y, rot: g.rot, align: 'center', a: 1, dy: 0, word: g.word });
+    for (const g of L.glyphs) out.push({ line: g.line, t: g.ch, x: g.x, y: g.y, rot: g.rot, align: 'center', a: 1, dy: 0, word: g.word });
     return out;
   }
   const yOf = (i: number) => L.margin + L.pad + L.lineH * (i + 0.5);
   if (split === 'lines') {
     const x = s.align === 'left' ? L.margin + L.pad : s.align === 'right' ? L.w - L.margin - L.pad : L.w / 2;
-    L.lines.forEach((line, i) => out.push({ t: line, x, y: yOf(i), rot: 0, align: s.align, a: 1, dy: 0, word: -1 }));
+    L.lines.forEach((line, i) => out.push({ line: i, t: line, x, y: yOf(i), rot: 0, align: s.align, a: 1, dy: 0, word: -1 }));
     return out;
   }
   let word = 0;
@@ -279,7 +305,7 @@ function pieces(ctx: CanvasRenderingContext2D, s: TextStyle, L: TextLayout, spli
     if (split === 'words') {
       for (const m of line.matchAll(/\S+/g)) {
         const x = x0 + (m.index ? ctx.measureText(line.slice(0, m.index)).width : 0);
-        out.push({ t: m[0], x, y, rot: 0, align: 'left', a: 1, dy: 0, word: word++ });
+        out.push({ line: i, t: m[0], x, y, rot: 0, align: 'left', a: 1, dy: 0, word: word++ });
       }
       return;
     }
@@ -290,7 +316,7 @@ function pieces(ctx: CanvasRenderingContext2D, s: TextStyle, L: TextLayout, spli
       const space = /^\s+$/.test(ch);
       if (space) { if (inWord) word++; inWord = false; continue; }
       inWord = true;
-      out.push({ t: ch, x, y, rot: 0, align: 'left', a: 1, dy: 0, word });
+      out.push({ line: i, t: ch, x, y, rot: 0, align: 'left', a: 1, dy: 0, word });
     }
     if (inWord) word++;
   });
@@ -338,11 +364,68 @@ function put(ctx: CanvasRenderingContext2D, p: Piece, op: 'fill' | 'stroke') {
   else ctx.strokeText(p.t, p.x, p.y + p.dy);
 }
 
+/** The letters' own color: plain, or a gradient over their line, in the coordinates `put` draws the piece in. */
+function letterFill(ctx: CanvasRenderingContext2D, s: TextStyle, L: TextLayout, p: Piece): string | CanvasGradient {
+  if (!s.gradient) return s.color;
+  let cx = lineStart(s, L, p.line) + L.lineW[p.line] / 2, cy = p.y + p.dy, w = L.lineW[p.line];
+  if (L.glyphs) { w = L.fontPx * 0.7; cx = p.rot ? 0 : p.x; cy = p.rot ? p.dy : p.y + p.dy; }
+  else if (p.sc && p.sc !== 1 && p.w) { cx -= p.x + p.w / 2; cy = 0; }
+  const a = (s.gradient.angle * Math.PI) / 180, dx = Math.cos(a), dy = Math.sin(a);
+  const r = (Math.abs(dx) * w + Math.abs(dy) * L.fontPx * 0.74) / 2;
+  const g = ctx.createLinearGradient(cx - dx * r, cy - dy * r, cx + dx * r, cy + dy * r);
+  g.addColorStop(0, s.color);
+  g.addColorStop(1, s.gradient.color);
+  return g;
+}
+
+/** What lies under the letters and their outline: the block they stand on and the second outline. True if anything was drawn. */
+function drawUnder(ctx: CanvasRenderingContext2D, s: TextStyle, L: TextLayout, k: number, ps: Piece[], setShadow: (() => void) | null): boolean {
+  const size = (num(s.depth?.size, 0) / 100) * L.fontPx, outer = outerStroke(s, L), second = outer > L.strokePx + 1e-6;
+  if (size <= 0 && !second) return false;
+  if (setShadow) setShadow();
+  if (size > 0) {
+    const a = (s.depth!.angle * Math.PI) / 180;
+    const steps = Math.min(60, Math.max(1, Math.ceil(size * k)));
+    ctx.fillStyle = ctx.strokeStyle = s.depth!.color;
+    ctx.lineWidth = outer * 2;
+    for (let n = steps; n >= 1; n--) {
+      ctx.save();
+      ctx.translate((Math.cos(a) * size * n) / steps, (Math.sin(a) * size * n) / steps);
+      for (const p of ps) {
+        ctx.globalAlpha = p.a;
+        if (outer > 0) put(ctx, p, 'stroke');
+        put(ctx, p, 'fill');
+      }
+      ctx.restore();
+      ctx.shadowColor = 'transparent'; // only the far end casts the shadow
+    }
+  }
+  if (second) {
+    ctx.strokeStyle = s.outline2!.color;
+    ctx.lineWidth = outer * 2;
+    for (const p of ps) { ctx.globalAlpha = p.a; put(ctx, p, 'stroke'); }
+  }
+  ctx.shadowColor = 'transparent';
+  ctx.globalAlpha = 1;
+  return true;
+}
+
+/** The background: one box, or one per line of text joined into a single shape. */
+function boxPath(ctx: CanvasRenderingContext2D, s: TextStyle, L: TextLayout, inset = 0) {
+  const m = L.margin, r = Math.max(0, L.fontPx * bgRadiusOf(s) - inset);
+  ctx.beginPath();
+  if (s.bgMode !== 'lines' || L.glyphs) { ctx.roundRect(m + inset, m + inset, L.w - (m + inset) * 2, L.h - (m + inset) * 2, r); return; }
+  const over = L.pad * 0.45;
+  L.lines.forEach((line, i) => {
+    if (!line.trim()) return;
+    ctx.roundRect(lineStart(s, L, i) - L.pad + inset, m + L.pad + L.lineH * i - over + inset, L.lineW[i] + (L.pad - inset) * 2, L.lineH + (over - inset) * 2, r);
+  });
+}
+
 /** Draw the text block with its top-left at (0,0), `k` device px per canvas px. */
 export function drawText(ctx: CanvasRenderingContext2D, s: TextStyle, L: TextLayout, k: number, opts: TextDrawOpts = {}) {
   ctx.save();
   ctx.scale(k, k);
-  const m = L.margin;
   const setShadow = () => {
     const d = L.fontPx * shadowDistOf(s);
     const ang = (num(s.shadowAngle, 90) * Math.PI) / 180;
@@ -357,11 +440,17 @@ export function drawText(ctx: CanvasRenderingContext2D, s: TextStyle, L: TextLay
     if (s.shadow) setShadow();
     ctx.globalAlpha = s.bgOpacity / 100;
     ctx.fillStyle = s.bgColor;
-    ctx.beginPath();
-    ctx.roundRect(m, m, L.w - m * 2, L.h - m * 2, L.fontPx * bgRadiusOf(s));
+    boxPath(ctx, s, L);
     ctx.fill();
     ctx.globalAlpha = 1;
     ctx.shadowColor = 'transparent';
+    if (s.bgLine?.width) {
+      const w = pxOf(s, L, s.bgLine.width);
+      boxPath(ctx, s, L, w / 2);
+      ctx.strokeStyle = s.bgLine.color;
+      ctx.lineWidth = w;
+      ctx.stroke();
+    }
   }
   ctx.font = fontString(s, L.fontPx);
   ctx.letterSpacing = `${(s.spacing / 100) * L.fontPx}px`;
@@ -379,7 +468,7 @@ export function drawText(ctx: CanvasRenderingContext2D, s: TextStyle, L: TextLay
   if (revealStyle) applyReveal(ps, L, reveal, revealStyle);
   const visible = ps.filter((p) => p.a > 0.001);
 
-  const doShadow = s.shadow && !s.background;
+  let doShadow = s.shadow && !s.background;
 
   // Outer glow: only the shadow of copies drawn off to the side lands on the canvas.
   const glow = glowBlur(s, L.fontPx);
@@ -404,6 +493,11 @@ export function drawText(ctx: CanvasRenderingContext2D, s: TextStyle, L: TextLay
     ctx.restore();
   }
 
+  // The popped word of a karaoke line is placed below, so its pieces go down then.
+  const popping = active >= 0 && s.highlight?.mode === 'pop' && !L.glyphs;
+  const under = () => { if (drawUnder(ctx, s, L, k, visible, doShadow ? setShadow : null)) doShadow = false; };
+  if (!popping) under();
+
   if (split === 'lines' && !L.glyphs) {
     // Line by line, as the text has always been drawn.
     for (const p of visible) {
@@ -414,7 +508,7 @@ export function drawText(ctx: CanvasRenderingContext2D, s: TextStyle, L: TextLay
         put(ctx, p, 'stroke');
         ctx.shadowColor = 'transparent';
       }
-      ctx.fillStyle = s.color;
+      ctx.fillStyle = letterFill(ctx, s, L, p);
       ctx.globalAlpha = fillA;
       put(ctx, p, 'fill');
       ctx.globalAlpha = 1;
@@ -455,6 +549,7 @@ export function drawText(ctx: CanvasRenderingContext2D, s: TextStyle, L: TextLay
         ctx.restore();
       }
     }
+    if (popping) under();
     const wordColor = (p: Piece) => {
       if (active < 0) return s.color;
       if (mode === 'box') return p.word === active ? s.highlight?.textColor || s.color : s.color;
@@ -475,7 +570,8 @@ export function drawText(ctx: CanvasRenderingContext2D, s: TextStyle, L: TextLay
     }
     for (const p of visible) {
       if (doShadow && L.strokePx <= 0) setShadow();
-      ctx.fillStyle = wordColor(p);
+      const own = wordColor(p);
+      ctx.fillStyle = own === s.color ? letterFill(ctx, s, L, p) : own;
       ctx.globalAlpha = fillA * p.a;
       put(ctx, p, 'fill');
       ctx.shadowColor = 'transparent';

@@ -1,0 +1,11 @@
+.update-chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border: 1px solid var(--accent); border-radius: 13px; background: var(--accent-soft); color: var(--accent); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
+.update-chip:hover { background: var(--accent); color: var(--accent-ink); }
+.update-modal { width: 440px; max-width: calc(100vw - 40px); padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+.update-modal h2 { margin: 0; font-size: 15px; }
+.update-modal .hint { margin: 0; }
+.update-notes { max-height: 260px; overflow: auto; padding: 10px 12px; border-radius: 8px; background: var(--bg); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.update-notes p { margin: 0 0 4px; color: var(--muted); }
+.update-notes b { display: block; margin: 8px 0 4px; }
+.update-notes b:first-child { margin-top: 0; }
+.update-notes .item { padding-left: 12px; text-indent: -10px; }
+.update-notes .item::before { content: '• '; }

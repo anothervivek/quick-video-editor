@@ -35,6 +35,16 @@ export interface TextStyle {
   bgRadius: number; // % of font size
   bgPad: number; // % of font size
   curve: number; // -100..100 arc
+  /** Letters run from `color` to this one. Degrees: 90 = top to bottom, 0 = left to right. */
+  gradient?: { color: string; angle: number };
+  /** A second outline around the first. Width in px on a 1080p canvas. */
+  outline2?: { width: number; color: string };
+  /** Letters stand out of the picture like a block. Size in % of font size, degrees as for the shadow. */
+  depth?: { size: number; color: string; angle: number };
+  /** One box behind the whole text (default), or one behind every line. */
+  bgMode?: 'block' | 'lines';
+  /** A line around the background box. Width in px on a 1080p canvas. */
+  bgLine?: { width: number; color: string };
   caps: 'none' | 'upper' | 'lower';
   preset?: string; // style preset id that produced this look
   /** Karaoke-style word highlight (captions). */

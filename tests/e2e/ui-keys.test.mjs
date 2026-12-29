@@ -183,7 +183,8 @@ test('a picture that fails to load is never shown broken', async () => {
   await state(() => window.__qveDebug.editor.set({ leftTab: 'text' }));
   await state(() => window.__qveDebug.editor.set({ leftTab: 'media' }));
   await page.waitForTimeout(400 * SLOW);
-  const shown = await state(() => [...document.querySelectorAll('.media-card img')].filter((i) => i.complete && !i.naturalWidth && getComputedStyle(i).visibility !== 'hidden').length);
-  assert.equal(shown, 0);
+  const shown = () => state(() => [...document.querySelectorAll('.media-card img')].filter((i) => i.complete && !i.naturalWidth && getComputedStyle(i).visibility !== 'hidden').length);
+  for (let i = 0; i < 20 && await shown(); i++) await page.waitForTimeout(100 * SLOW); // a busy computer hides it a moment later
+  assert.equal(await shown(), 0);
   assert.equal(await page.locator('.media-card .kind-icon svg').count(), await page.locator('.media-card').count());
 });

@@ -12,6 +12,7 @@ import { editor, setProject, toast } from '../editor';
 import { select } from '../actions';
 import { Clip, DEFAULT_TEXT, HighlightMode, Project, TextStyle, clipDur, clipEnd, insertTrack, newClip, newTrack } from '../project';
 import { fontByLabel, textLayout } from '../layout';
+import { loadFonts } from '../fonts';
 import { localTimeOf } from '../anim';
 import { CaptionJob, Word, transcribe } from './api';
 
@@ -109,7 +110,7 @@ export function captionText(style: CaptionStyle, opts: Pick<CaptionOptions, 'siz
 export function fitCaption(text: TextStyle, canvas: { w: number; h: number }): TextStyle {
   const words = text.content.split(/\s+/).filter(Boolean);
   const one = { ...text, content: words.join(' ') };
-  const maxW = canvas.w * 0.9;
+  const maxW = canvas.w * (canvas.h > canvas.w ? 0.84 : 0.9); // on a phone, clear of the edges and of the buttons
   if (words.length < 2 || textLayout(one, canvas).w <= maxW) return one;
   // Try every way to cut into 2 (then 3) lines and keep the one whose widest line is narrowest.
   let best = one, bestW = Infinity;
@@ -303,6 +304,15 @@ export function captionStyle(id: string): CaptionStyle {
   return CAPTION_STYLES.find((s) => s.id === id) ?? CAPTION_STYLES[0];
 }
 
+/** The project with captions for these words (timeline times), replacing the ones it had. Load the look's font first (captionFont). */
+export function withCaptions(p0: Project, words: TimedWord[], opts: CaptionOptions): Project {
+  const style = captionStyle(opts.style);
+  const { p, track } = captionTrack(p0);
+  const clips = toPhrases(words, Math.max(1, opts.maxWords)).map((ph) => phraseClip(ph, track, style, opts, p.canvas));
+  return { ...p, clips: [...p.clips.filter((c) => c.track !== track), ...clips] };
+}
+export const captionFont = (style: string, content: string) => loadFonts([captionText(captionStyle(style), { size: 100 }, content)]);
+
 function phraseClip(ph: Phrase, track: string, style: CaptionStyle, opts: Pick<CaptionOptions, 'highlight' | 'size' | 'position'>, canvas: { w: number; h: number }): Clip {
   const content = ph.words.map((w) => w.text).join(' ');
   const text = fitCaption(captionText(style, opts, content), canvas);
@@ -330,6 +340,8 @@ export async function generateCaptions(opts: CaptionOptions, onProgress: (p: num
   const kept = opts.dropFillers ? withoutFillers(words) : words;
   const phrases = toPhrases(kept, Math.max(1, opts.maxWords));
   if (!phrases.length) throw new Error('No speech found in the edit');
+  const style = captionStyle(opts.style);
+  await loadFonts(phrases.map((ph) => captionText(style, opts, ph.words.map((w) => w.text).join(' ')))); // lines are broken by width
   placeCaptions(phrases, opts);
   return { count: phrases.length, language };
 }
@@ -340,9 +352,10 @@ export function captionClips(p: Project = editor.get().project): Clip[] {
 }
 
 /** Change the look of every caption (keeps words and timing). */
-export function restyleCaptions(o: LookOptions) {
+export async function restyleCaptions(o: LookOptions) {
   const opts = withDefaults(o);
   const style = captionStyle(opts.style);
+  await loadFonts(captionClips().map((c) => captionText(style, opts, c.text!.content))); // lines are broken by width
   const ids = new Set(captionClips().map((c) => c.id));
   if (!ids.size) return;
   setProject((p) => ({
@@ -428,11 +441,12 @@ export function parseSrt(src: string): { t0: number; t1: number; text: string }[
   return cues;
 }
 
-export function importSrt(src: string, o: LookOptions): number {
+export async function importSrt(src: string, o: LookOptions): Promise<number> {
   const cues = parseSrt(src);
   if (!cues.length) throw new Error('No captions found in that file');
   const opts = withDefaults(o);
   const style = captionStyle(opts.style);
+  await loadFonts(cues.map((c) => captionText(style, opts, c.text)));
   setProject((p0) => {
     const { p, track } = captionTrack(p0);
     const clips = cues.map((cue, i) => {

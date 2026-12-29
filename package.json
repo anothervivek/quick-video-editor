@@ -87,6 +87,7 @@
       "node_modules/@huggingface/transformers/**",
       "node_modules/sharp/**",
       "node_modules/@img/**",
+      "assets/ai/**",
       "server/mcp-stdio.mjs",
       "server/mcp/discovery.mjs"
     ],
@@ -140,7 +141,7 @@
         "package.json",
         "!node_modules/onnxruntime-node/bin/napi-v*/darwin/**",
         "!node_modules/onnxruntime-node/bin/napi-v*/win32/arm64/**",
-        "!node_modules/onnxruntime-node/bin/napi-v*/win32/x64/{DirectML,dxcompiler,dxil}.dll"
+        "!node_modules/onnxruntime-node/bin/napi-v*/win32/x64/DirectML.dll"
       ],
       "icon": "build/icon.ico",
       "artifactName": "Quick-Video-Editor-${version}-windows-${arch}.${ext}"

@@ -5,7 +5,7 @@ import { api, MediaItem, MediaKind } from '../lib/api';
 import { dnd } from './Timeline';
 import { fmtTime } from './Controls';
 import { Film, Lut, Plus, Folder, Trash, Music, TextIcon } from './Icons';
-import { Sticker, Sparkles, Blend, Captions, LayoutGrid, List, FileText, Grid2x2, ScrollText, MessageSquareText, Image as ImageIcon } from 'lucide-react';
+import { Sticker, Sparkles, Blend, Captions, LayoutGrid, List, FileText, Grid2x2, ScrollText, GalleryVerticalEnd, MessageSquareText, Image as ImageIcon } from 'lucide-react';
 import { PanelHead } from './library/PanelHead';
 import { later } from './later';
 import { tabKeys } from './focus';
@@ -22,6 +22,7 @@ const CaptionsPanel = later(() => import('./library/CaptionsPanel').then((m) => 
 const TranscriptPanel = later(() => import('./transcript/TranscriptPanel').then((m) => m.TranscriptPanel));
 const MulticamPanel = later(() => import('./multicam/MulticamPanel').then((m) => m.MulticamPanel));
 const ScriptPanel = later(() => import('./review/ScriptPanel').then((m) => m.ScriptPanel));
+const ShortsPanel = later(() => import('./shorts/ShortsPanel').then((m) => m.ShortsPanel));
 const ReviewPanel = later(() => import('./review/ReviewPanel').then((m) => m.ReviewPanel));
 
 const RAIL: { value: LeftTab; label: string; icon: ReactNode }[] = [
@@ -35,6 +36,7 @@ const RAIL: { value: LeftTab; label: string; icon: ReactNode }[] = [
   { value: 'transcript', label: 'Transcript', icon: <FileText size={20} strokeWidth={1.6} /> },
   { value: 'multicam', label: 'Multicam', icon: <Grid2x2 size={20} strokeWidth={1.6} /> },
   { value: 'script', label: 'Script', icon: <ScrollText size={20} strokeWidth={1.6} /> },
+  { value: 'shorts', label: 'Shorts', icon: <GalleryVerticalEnd size={20} strokeWidth={1.6} /> },
   { value: 'review', label: 'Review', icon: <MessageSquareText size={20} strokeWidth={1.6} /> },
   { value: 'filters', label: 'Filters', icon: <Lut width={20} height={20} /> },
 ];
@@ -68,6 +70,7 @@ export function LeftPanel() {
       {tab === 'transcript' && <TranscriptPanel />}
       {tab === 'multicam' && <MulticamPanel />}
       {tab === 'script' && <ScriptPanel />}
+      {tab === 'shorts' && <ShortsPanel />}
       {tab === 'review' && <ReviewPanel />}
       {tab === 'filters' && <FiltersPanel />}
     </aside>

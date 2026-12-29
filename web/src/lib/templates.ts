@@ -10,6 +10,7 @@
 import { editor, setProject, toast } from './editor';
 import { ClipAnim, Clip, DEFAULT_TEXT, Project, TextStyle, Track, clipEnd, collides, fpsOf, frameFloor, insertTrack, newClip, newTrack, toFrame, uid } from './project';
 import { fontByLabel, renderTextCanvas, textLayout } from './layout';
+import { loadFonts } from './fonts';
 import { ShapeSpec, shapeId, shapeSvg } from './shapes';
 import { loadSticker } from './stickers';
 import { mainTrack } from './timeline-actions';
@@ -457,6 +458,7 @@ export function templateThumb(t: Template, cw = 320, ch = 180): Promise<string> 
   if (p) return p;
   p = (async () => {
     const canvas = cw >= ch ? { w: 1920, h: 1080 } : { w: 1080, h: 1920 };
+    await loadFonts(placeTemplate(t, canvas).flatMap((pl) => (pl.text ? [pl.text] : [])));
     const k = cw / canvas.w;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     const cv = document.createElement('canvas');

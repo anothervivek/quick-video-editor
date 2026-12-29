@@ -3,12 +3,13 @@
 // so it matches the export pixel for pixel.
 
 import { api } from '../../lib/api';
+import { ensureFonts } from '../../lib/fonts';
 import { editor, ensureLuts, getLut, toast } from '../../lib/editor';
 import * as engine from '../../lib/engine';
 import { bakeGrade, finishUniforms } from '../../lib/grade';
 import { Renderer } from '../../lib/renderer';
 import { ComposeState, SourceProvider, composeFrame } from '../../lib/compose';
-import { Clip, clipEnd } from '../../lib/project';
+import { Clip, Project, clipEnd } from '../../lib/project';
 import { exportSegmenter, needsMatte } from '../../lib/matte';
 import { stabUrl } from '../../lib/stabilize';
 import { revUrl } from '../../lib/reverse';
@@ -46,11 +47,11 @@ function loadImage(url: string): Promise<HTMLImageElement | null> {
  * Render the frame at the playhead (or `opts.t`) at project resolution (or with
  * the long side at most `opts.maxSide`) and return it as a PNG (or JPEG) blob.
  */
-export async function renderFrame(opts: { t?: number; maxSide?: number; type?: 'image/png' | 'image/jpeg'; quality?: number } = {}): Promise<Blob> {
+export async function renderFrame(opts: { project?: Project; t?: number; maxSide?: number; type?: 'image/png' | 'image/jpeg'; quality?: number } = {}): Promise<Blob> {
   const s = editor.get();
-  const p = s.project;
+  const p = opts.project ?? s.project;
   const t = opts.t ?? s.time;
-  await ensureLuts(p, s.params);
+  await Promise.all([ensureLuts(p, s.params), ensureFonts(p)]);
   const k = opts.maxSide ? Math.min(1, opts.maxSide / Math.max(p.canvas.w, p.canvas.h)) : 1;
   const W = Math.max(2, Math.round(p.canvas.w * k)), H = Math.max(2, Math.round(p.canvas.h * k));
   const fps = p.canvas.fps || 30;

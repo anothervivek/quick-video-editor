@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Copy, FolderOpen, MoreHorizontal, Pencil, Plus, Settings, Trash2, Upload } from 'lucide-react';
+import { ArrowRight, Copy, FolderInput, FolderOpen, MoreHorizontal, Pencil, Plus, Settings, Trash2, Upload } from 'lucide-react';
 import { editor, toast, useEditor } from '../../lib/editor';
 import { api } from '../../lib/api';
 import { app, openSettings } from '../../lib/appState';
+import { UpdateChip } from '../update/Update';
 import { fmtTime } from '../Controls';
 import { useDialog, useMenu } from '../focus';
 import { MadeBy, useAppVersion } from '../about/MadeBy';
 import {
   ProjectEntry, deleteProject, duplicateProject, listProjects, newProject, openProject, projectThumbUrl, renameProject, useFiles,
 } from '../topbar/projectFiles';
+import { CapcutDialog } from '../capcut/CapcutDialog';
 import './HomeScreen.css';
 import { keys, trashLabel } from '../../lib/platform';
 
@@ -33,6 +35,7 @@ export function HomeScreen({ onImport }: { onImport: () => void }) {
   const load = () => listProjects().then(setItems).catch(() => setItems([]));
   useEffect(() => { load(); }, []);
 
+  const [capcut, setCapcut] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useDialog(box, project.clips.length ? close : undefined);
 
@@ -51,6 +54,7 @@ export function HomeScreen({ onImport }: { onImport: () => void }) {
           {version && <span className="dim small">v{version}</span>}
         </div>
         <div className="row">
+          <UpdateChip />
           <button className="btn ghost" onClick={() => openSettings()} title={keys('Settings (⌘,)')}><Settings size={14} /> Settings</button>
           {hasEdit && (
             <button className="btn primary" onClick={close}>
@@ -76,6 +80,7 @@ export function HomeScreen({ onImport }: { onImport: () => void }) {
           <div className="home-actions">
             <button className="btn" onClick={() => { close(); onImport(); }}><Upload size={14} /> Import media</button>
             <button className="btn ghost" onClick={() => { api.reveal('media'); }}><FolderOpen size={14} /> Media folder</button>
+            <button className="btn ghost" onClick={() => setCapcut(true)}><FolderInput size={14} /> From CapCut</button>
           </div>
           {!hasEdit && <button className="home-skip" onClick={close}>Go to the editor with an empty project</button>}
         </section>
@@ -102,6 +107,7 @@ export function HomeScreen({ onImport }: { onImport: () => void }) {
       </div>
 
       <footer className="home-foot"><MadeBy /></footer>
+      {capcut && <CapcutDialog onClose={() => { setCapcut(false); load(); }} onOpen={(name) => { setCapcut(false); open(name); }} />}
     </div>
   );
 }
