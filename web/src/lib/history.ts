@@ -5,7 +5,7 @@
 import { editor, redo, undo, Snapshot } from './editor';
 import { createStore, useStore } from './store';
 import { GradeParams } from './grade';
-import { Clip, Project, filterName, isFilter } from './project';
+import { Clip, Project, filterName, isFilter, remapped } from './project';
 import { stickerById } from './stickers';
 import { effectById } from './effects';
 
@@ -112,6 +112,7 @@ export function describeChange(a: Snapshot, b: Snapshot): string {
     const fields = new Set(changed.flatMap((c) => changedFields(before.get(c.id)!, c)));
     const what = changed.length === 1 ? clipName(changed[0], pb) : plural(changed.length, 'clip');
     const only = (...ks: string[]) => [...fields].every((f) => ks.includes(f));
+    if (changed.some((c) => { const o = before.get(c.id)!; return remapped(c) !== remapped(o) || (c.start === o.start && c.track === o.track && c.out === o.out && JSON.stringify(c.kf?.time) !== JSON.stringify(o.kf?.time)); })) return `Time remap ${what}`;
     if (only('start', 'track', 'kf')) return `Move ${what}`;
     if (only('start', 'in', 'out', 'kf', 'fadeIn', 'fadeOut', 'transition', 'curve') && (fields.has('in') || fields.has('out'))) return `Trim ${what}`;
     if (only('group')) return changed.some((c) => c.group) ? `Group ${what}` : `Ungroup ${what}`;

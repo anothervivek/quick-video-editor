@@ -3,7 +3,9 @@
 
 import type { MediaItem } from '../api';
 import { addToProject, editor, refreshMedia, setProject, toast } from '../editor';
-import { Clip } from '../project';
+import { Clip, remapped } from '../project';
+import { sourceSpan } from '../anim';
+import { slipTime } from '../time-remap';
 import { startTask } from '../busy';
 import { createStore, useStore } from '../store';
 
@@ -44,7 +46,7 @@ export async function upscaleClip(id: string, report: (p: number, left: number |
   const ids = new Set(editor.get().project.clips.map((x) => x.id));
   const task = startTask('Enlarging with AI', 0);
   try {
-    let job = await call(`/api/media/${encodeURIComponent(c.media)}/upscale`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ in: Math.min(c.in, c.out), out: Math.max(c.in, c.out) }) });
+    let job = await call(`/api/media/${encodeURIComponent(c.media)}/upscale`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ in: sourceSpan(c).from, out: sourceSpan(c).to }) });
     upscaling.set({ clip: id, job });
     while (job.state === 'running') {
       await new Promise((r) => setTimeout(r, 500));
@@ -59,10 +61,10 @@ export async function upscaleClip(id: string, report: (p: number, left: number |
     const item = (await refreshMedia()).find((m) => m.name === job.item!.name) ?? job.item;
     // The clip may have been cut or trimmed meanwhile: its pieces follow, as far as the new file reaches.
     const end = job.offset + (item.duration || 0), near = 1 / (item.fps || 30);
-    const fits = (x: Clip) => x.media === c.media && (x.id === id || !ids.has(x.id)) && (x.kind === 'image' || (x.in >= job.offset - 1e-3 && x.out <= end + near));
+    const fits = (x: Clip) => x.media === c.media && (x.id === id || !ids.has(x.id)) && (x.kind === 'image' || (sourceSpan(x).from >= job.offset - 1e-3 && sourceSpan(x).to <= end + near));
     const n = editor.get().project.clips.filter(fits).length;
     if (n) {
-      setProject((p) => ({ ...p, clips: p.clips.map((x) => (!fits(x) ? x : x.kind === 'image' ? { ...x, media: item.name } : { ...x, media: item.name, in: Math.max(0, x.in - job.offset), out: Math.min(item.duration || Infinity, x.out - job.offset) })) }));
+      setProject((p) => ({ ...p, clips: p.clips.map((x) => (!fits(x) ? x : x.kind === 'image' ? { ...x, media: item.name } : remapped(x) ? { ...slipTime(x, -job.offset), media: item.name } : { ...x, media: item.name, in: Math.max(0, x.in - job.offset), out: Math.min(item.duration || Infinity, x.out - job.offset) })) }));
     }
     addToProject([item.name]);
     toast(n ? `Enlarged to ${item.width}×${item.height}` : `${item.name} is in your media; the clip was changed meanwhile`);

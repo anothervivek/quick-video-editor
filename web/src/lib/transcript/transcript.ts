@@ -12,7 +12,7 @@ import { editor, labelNext, setProject, toast } from '../editor';
 import { seek } from '../actions';
 import { localTimeOf } from '../anim';
 import { createStore } from '../store';
-import { Clip, Project, SpeakerTag, TranscriptMeta, clipDur, clipEnd, fpsOf } from '../project';
+import { Clip, Project, SpeakerTag, TranscriptMeta, clipDur, clipEnd, fpsOf, soundless } from '../project';
 import { Word, transcribe } from '../ai/api';
 import { isFiller, toPhrases } from '../ai/captions';
 import { mainTrack } from '../timeline-actions';
@@ -111,7 +111,7 @@ function hasAudio(c: Clip): boolean {
 
 /** A clip whose words belong in the transcript: video with sound or audio, audible, not reversed / frozen / disabled. */
 export function speaks(p: Project, c: Clip): boolean {
-  if (!c.media || c.freeze || c.reverse || c.disabled || c.audio?.mute || c.volume <= 0) return false;
+  if (!c.media || soundless(c) || c.reverse || c.disabled || c.audio?.mute || c.volume <= 0) return false;
   const t = p.tracks.find((x) => x.id === c.track);
   if (!t || t.muted) return false;
   return hasAudio(c);

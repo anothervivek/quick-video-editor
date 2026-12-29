@@ -9,9 +9,11 @@
 
 import { createStore, useStore } from './store';
 import { editor, labelNext, setProject, toast } from './editor';
-import { Clip, Project, clipDur, clipEnd, clipsOn, fpsOf, nextAdjacent, prevAdjacent, tidyProject, toFrame } from './project';
+import { Clip, Project, clipDur, clipEnd, clipsOn, fpsOf, nextAdjacent, prevAdjacent, tidyProject, toFrame, remapped } from './project';
 import { applyLinkage, mediaDuration, rippleTrim, trimClip, trimRange, trimsSource } from './timeline-actions';
 import { isLocked } from './track-tools';
+import { sourceSpan } from './anim';
+import { slipTime } from './time-remap';
 
 export type EditTool = 'select' | 'ripple' | 'roll' | 'slip' | 'slide';
 
@@ -72,6 +74,11 @@ export function rollEdit(p: Project, left: Clip, right: Clip, cut: number): Proj
 
 /** How far (source seconds) a clip's source can slip: [lo, hi] added to in and out. */
 export function slipRange(c: Clip): { lo: number; hi: number } {
+  if (remapped(c)) {
+    // The time keys move; every moment shown has to stay inside the media.
+    const { from, to } = sourceSpan(c), len = editor.get().media.find((m) => m.name === c.media)?.duration;
+    return { lo: -from, hi: len ? Math.max(0, len - to) : 0 };
+  }
   if (!trimsSource(c)) return { lo: 0, hi: 0 };
   const md = mediaDuration(c);
   return { lo: -c.in, hi: Number.isFinite(md) ? Math.max(0, md - c.out) : 0 };
@@ -82,7 +89,7 @@ export function slipEdit(p: Project, c: Clip, ds: number): Project {
   const { lo, hi } = slipRange(c);
   const d = Math.max(lo, Math.min(hi, ds));
   if (Math.abs(d) < EPS) return p;
-  return swap(p, { ...c, in: c.in + d, out: c.out + d });
+  return swap(p, remapped(c) ? slipTime(c, d) : { ...c, in: c.in + d, out: c.out + d });
 }
 
 // ---------------------------------------------------------------- slide
@@ -157,7 +164,7 @@ export function rollCutBy(id: string, side: 'l' | 'r', dt: number) {
 export function slipBy(id: string, ds: number) {
   const c = find(id);
   if (!guard(c, 'slip')) return;
-  if (!trimsSource(c)) { toast('Slip works on video, audio and compound clips'); return; }
+  if (!trimsSource(c) && !remapped(c)) { toast('Slip works on video, audio and compound clips'); return; }
   labelNext(`Slip ${name(c)}`);
   setProject((p) => slipEdit(p, c, ds));
 }

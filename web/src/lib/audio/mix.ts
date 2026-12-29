@@ -5,7 +5,7 @@
 // gain envelopes for server/audio.js.
 
 import { editor } from '../editor';
-import { Clip, Project, Track, avgSpeed, clipDur, clipEnd, fadeAt } from '../project';
+import { Clip, Project, Track, avgSpeed, clipDur, clipEnd, fadeAt, soundless } from '../project';
 import { keyframeValue, localTimeOf } from '../anim';
 import { audioOf, roleOf } from './fx';
 import { loudness, speech } from './analysis';
@@ -32,7 +32,7 @@ export const masterGain = (p: Project) => fader(p.masterVolume ?? 0);
 
 /** Can this clip make sound at all? */
 export function hasSound(c: Clip): boolean {
-  if (!c.media || c.freeze) return false;
+  if (!c.media || soundless(c)) return false;
   if (c.kind === 'audio') return true;
   return c.kind === 'video' && !!editor.get().media.find((m) => m.name === c.media)?.hasAudio;
 }

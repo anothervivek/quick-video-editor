@@ -10,7 +10,7 @@
 
 import { editor, setProject, toast } from '../editor';
 import { select } from '../actions';
-import { Clip, DEFAULT_TEXT, HighlightMode, Project, TextStyle, clipDur, clipEnd, insertTrack, newClip, newTrack } from '../project';
+import { Clip, DEFAULT_TEXT, HighlightMode, Project, TextStyle, clipDur, clipEnd, insertTrack, newClip, newTrack, soundless } from '../project';
 import { fontByLabel, textLayout } from '../layout';
 import { loadFonts } from '../fonts';
 import { localTimeOf } from '../anim';
@@ -177,7 +177,7 @@ export function speechSources(p: Project = editor.get().project): { sources: Spe
   const sources: SpeechSource[] = [];
   let skipped = 0;
   for (const c of p.clips) {
-    if (!c.media || muted.has(c.track) || c.freeze) continue;
+    if (!c.media || muted.has(c.track) || soundless(c)) continue;
     const ok = c.kind === 'audio' || (c.kind === 'video' && media.find((m) => m.name === c.media)?.hasAudio);
     if (!ok) continue;
     if (c.reverse) { skipped++; continue; }

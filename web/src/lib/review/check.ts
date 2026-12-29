@@ -5,7 +5,7 @@
 
 import { editor, rootProject } from '../editor';
 import { closeGaps } from '../actions';
-import { localTimeOf } from '../anim';
+import { localTimeOf, sourceSpan } from '../anim';
 import { Clip, Project, clipDur, clipEnd } from '../project';
 import { loadCachedTranscripts, loadMediaTranscript, transcriptStore } from '../transcript/transcript';
 import { mainTrack } from '../timeline-actions';
@@ -99,9 +99,9 @@ export async function checkEdit(o: CheckOptions = {}): Promise<EditIssue[]> {
     for (let j = i + 1; j < vids.length; j++) {
       const a = vids[i], b = vids[j];
       if (a.media !== b.media || a.mc || b.mc) continue;
-      const ov = Math.min(a.out, b.out) - Math.max(a.in, b.in);
-      if (ov >= 0.5 && ov >= 0.5 * Math.min(a.out - a.in, b.out - b.in)) {
-        add({ kind: 'duplicate', severity: 'warn', t: b.start, title: 'Same shot used twice', detail: `${a.media} ${fmt(Math.max(a.in, b.in))}–${fmt(Math.min(a.out, b.out))} plays at ${fmt(a.start)} and again at ${fmt(b.start)}.`, clips: [a.id, b.id] });
+      const x = sourceSpan(a), y = sourceSpan(b), from = Math.max(x.from, y.from), to = Math.min(x.to, y.to), ov = to - from;
+      if (ov >= 0.5 && ov >= 0.5 * Math.min(x.to - x.from, y.to - y.from)) {
+        add({ kind: 'duplicate', severity: 'warn', t: b.start, title: 'Same shot used twice', detail: `${a.media} ${fmt(from)}–${fmt(to)} plays at ${fmt(a.start)} and again at ${fmt(b.start)}.`, clips: [a.id, b.id] });
       }
     }
   }

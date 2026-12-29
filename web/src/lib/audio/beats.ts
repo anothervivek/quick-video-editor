@@ -2,7 +2,7 @@
 // in lib/ai/smart.ts) and lay video clips out so every cut lands on a beat.
 
 import { editor, setProject, toast } from '../editor';
-import { Clip, Project, clipDur, clipEnd, collides } from '../project';
+import { Clip, Project, clipDur, clipEnd, collides, soundless } from '../project';
 import { localTimeOf } from '../anim';
 import { aiApi } from '../ai/api';
 import { estimateTempo, onsetEnvelope, trackBeats } from '../ai/smart';
@@ -40,7 +40,7 @@ export function musicFor(p: Project, sel: Clip[], span?: [number, number]): Clip
 
 /** Longest timeline duration a clip can have from its in point (source length permitting). */
 function maxDur(c: Clip): number {
-  if (c.kind === 'image' || c.kind === 'sticker' || c.kind === 'text' || c.freeze) return Infinity;
+  if (c.kind === 'image' || c.kind === 'sticker' || c.kind === 'text' || soundless(c)) return Infinity;
   const media = editor.get().media.find((m) => m.name === c.media);
   if (!media?.duration || c.reverse) return clipDur(c);
   return (media.duration - c.in) / Math.max(0.01, c.speed || 1);
@@ -105,7 +105,7 @@ export async function cutToBeats(every: 1 | 2 | 4): Promise<string> {
       clips: p.clips.map((c) => {
         const pl = placed.get(c.id);
         if (!pl) return c;
-        const span = c.kind === 'video' && !c.freeze ? pl.dur * (c.speed || 1) : pl.dur;
+        const span = c.kind === 'video' && !soundless(c) ? pl.dur * (c.speed || 1) : pl.dur;
         return { ...c, start: pl.start, out: c.in + span, fadeIn: Math.min(c.fadeIn, pl.dur / 2), fadeOut: Math.min(c.fadeOut, pl.dur / 2) };
       }),
     };

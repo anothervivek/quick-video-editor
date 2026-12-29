@@ -5,7 +5,7 @@
 
 import { editor, labelNext, pushHistory, rootProject, toast } from '../editor';
 import { GradeParams, normalizeParams } from '../grade';
-import { Clip, Project, normalizeProject, projectDuration, sortOffline } from '../project';
+import { Clip, Project, normalizeProject, projectDuration, sortOffline, clipDur } from '../project';
 import { createStore, useStore } from '../store';
 import { closeAllCompounds } from '../compound';
 import { renderFrame } from '../../components/viewer/snapshot';
@@ -92,7 +92,7 @@ export function drawSchematic(ctx: CanvasRenderingContext2D | OffscreenCanvasRen
     for (const c of p.clips) {
       if (c.track !== t.id) continue;
       const x0 = pad + ((w - pad * 2) * c.start) / dur;
-      const x1 = pad + ((w - pad * 2) * (c.start + clipDurOf(c))) / dur;
+      const x1 = pad + ((w - pad * 2) * (c.start + clipDur(c))) / dur;
       ctx.fillStyle = KIND_COLOR[c.kind] ?? '#888';
       ctx.globalAlpha = t.hidden || t.muted ? 0.4 : 0.9;
       const r = Math.min(3, rh / 4);
@@ -102,7 +102,6 @@ export function drawSchematic(ctx: CanvasRenderingContext2D | OffscreenCanvasRen
     }
   });
 }
-const clipDurOf = (c: Clip) => ((c.kind === 'video' || c.kind === 'audio') && !c.freeze ? (c.out - c.in) / Math.max(0.01, c.speed || 1) : c.out - c.in);
 function roundRect(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
   ctx.beginPath();
   ctx.moveTo(x + r, y);

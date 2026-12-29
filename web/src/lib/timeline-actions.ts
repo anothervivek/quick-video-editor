@@ -9,7 +9,7 @@ import { applyKeyframes, localTimeOf, shiftKeyframes, sourceTimeAt, splitClip } 
 import {
   Clip, Keyframe, Marker, Project, Track, TrackType,
   avgSpeed, clipDur, clipEnd, clipsOn, collides, filterName, fpsOf, frameCeil, frameFloor, freeStart, hasSource, insertTrack, isFilter, maxTransitionDur, newClip, newTrack,
-  fitFades, srcSpan, tidyProject, toFrame, trackFor, uid,
+  fitFades, srcSpan, tidyProject, toFrame, trackFor, uid, atSpeed, remapped, soundless
 } from './project';
 import { stickerById } from './stickers';
 import { defaultParams, effectById } from './effects';
@@ -68,7 +68,12 @@ export function followersOf(p: Project, leader: Clip, mainId: string): Clip[] {
 function followStart(lead: Clip, moved: Clip, fStart: number): number | null {
   const shift = fStart + (moved.start - lead.start);
   const local = fStart - lead.start;
-  const footage = (lead.kind === 'video' || lead.kind === 'audio') && !lead.freeze && !moved.freeze && lead.reverse === moved.reverse;
+  if (remapped(lead) && remapped(moved)) {
+    // Trims move the keys, so they say where a moment of the picture went.
+    const at = local + moved.kf.time[0].t - lead.kf.time[0].t;
+    return at < -EPS || at > clipDur(moved) + EPS ? null : moved.start + at;
+  }
+  const footage = (lead.kind === 'video' || lead.kind === 'audio') && !soundless(lead) && !soundless(moved) && lead.reverse === moved.reverse;
   if (!footage || local < 0) return shift;
   const src = sourceTimeAt(lead, Math.min(local, clipDur(lead)));
   if (src < moved.in - EPS || src > moved.out + EPS) return null;
@@ -76,7 +81,7 @@ function followStart(lead: Clip, moved: Clip, fStart: number): number | null {
 }
 
 /** Sound detached from (or linked to) a clip that still runs exactly along with it: it trims, slips and retimes with it too. */
-const runsAlong = (f: Clip, lead: Clip) => f.kind === 'audio' && f.linkedTo === lead.id && f.reverse === lead.reverse
+const runsAlong = (f: Clip, lead: Clip) => f.kind === 'audio' && !remapped(lead) && f.linkedTo === lead.id && f.reverse === lead.reverse
   && Math.abs(f.start - lead.start) < 1e-3 && Math.abs(clipEnd(f) - clipEnd(lead)) < 1e-3 && Math.abs(avgSpeed(f) - avgSpeed(lead)) < 1e-3;
 
 /**
@@ -99,11 +104,11 @@ export function applyLinkage(before: Project, after: Project, skip: Set<string> 
     const moved = now.get(lead.id);
     if (!moved || moved === lead || (moved.start === lead.start && moved.in === lead.in && moved.out === lead.out && moved.speed === lead.speed && moved.curve === lead.curve)) continue;
     // Pieces cut off this clip by the same edit (a freeze frame puts one later): their part of the footage is there now.
-    const pieces = added.filter((c) => c.media === lead.media && !c.freeze && c.kind === lead.kind && c.track === moved.track && c.in < lead.out && c.out > lead.in);
+    const pieces = added.filter((c) => c.media === lead.media && !c.freeze && c.kind === lead.kind && c.track === moved.track && (remapped(lead) || (c.in < lead.out && c.out > lead.in)));
     for (const f of followersOf(before, lead, mainId)) {
       const cur = now.get(f.id);
       if (!cur || skip.has(f.id) || next.has(f.id) || locked.has(f.track)) continue;
-      if (runsAlong(f, lead) && !pieces.length) {
+      if (runsAlong(f, lead) && !remapped(moved) && !pieces.length) {
         const along: Clip = { ...cur, start: moved.start, in: f.in + moved.in - lead.in, out: f.out + moved.out - lead.out, speed: moved.speed, curve: moved.curve };
         if (along.in > -EPS && along.out <= mediaDuration(along) + EPS) { next.set(f.id, { ...along, in: Math.max(0, along.in) }); continue; }
       }
@@ -197,7 +202,7 @@ export function splitClipsAt(p: Project, ids: Set<string>, t: number): { p: Proj
 // ---------------------------------------------------------------- trimming (speed aware)
 
 /** Is the clip's length tied to its source (so speed applies)? */
-export const timedSource = (c: Clip) => hasSource(c) && !c.freeze;
+export const timedSource = (c: Clip) => hasSource(c) && atSpeed(c);
 
 /** Trims move the source in/out (videos, audio and compound clips, whose "source" is their nested timeline). */
 export const trimsSource = (c: Clip) => timedSource(c) || c.kind === 'compound';

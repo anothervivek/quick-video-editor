@@ -386,6 +386,9 @@ export const remapped = (c: Partial<Pick<Clip, 'kind' | 'kf'>>) => c.kind === 'v
 /** Does the clip play its source from in to out at its speed? (Not a still, not time keyframes.) */
 export const atSpeed = (c: Clip) => (c.kind === 'video' || c.kind === 'audio') && !c.freeze && !remapped(c);
 
+/** A clip whose own sound is never heard: a still, or time keyframes. */
+export const soundless = (c: Clip) => c.freeze || remapped(c);
+
 /** A clip with time keyframes in the one form everything expects: see remapped(). */
 export function tidyRemap(c: Clip): Clip {
   if (!remapped(c) || (c.in === 0 && c.speed === 1 && !c.curve && !c.reverse && !c.freeze)) return c;

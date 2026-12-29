@@ -120,13 +120,18 @@ function remapTime(c: Clip, local: number): number {
   return Math.max(0, v);
 }
 
+const spans = new WeakMap<Clip, { from: number; to: number }>();
 /** The first and last moment of the source the clip shows. */
 export function sourceSpan(c: Clip): { from: number; to: number } {
   if (!remapped(c)) return { from: c.in, to: c.out };
+  const hit = spans.get(c);
+  if (hit) return hit;
   const n = Math.max(2, Math.ceil(clipDur(c) * 60));
   let from = Infinity, to = -Infinity;
   for (let i = 0; i <= n; i++) { const v = sourceTimeAt(c, (clipDur(c) * i) / n); from = Math.min(from, v); to = Math.max(to, v); }
-  return { from, to };
+  const span = { from, to };
+  spans.set(c, span);
+  return span;
 }
 
 /** Instantaneous speed of the clip at `local` timeline seconds (for playbackRate). With time keyframes: below 0 while it runs backwards. */

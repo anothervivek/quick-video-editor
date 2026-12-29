@@ -5,9 +5,10 @@
 
 import { editor, rootProject } from './editor';
 import { MediaItem } from './api';
-import { Clip, Project, clipDur, clipEnd } from './project';
+import { Clip, Project, clipDur, clipEnd, soundless } from './project';
 import { trackAudible } from './audio/mix';
 import { flattenProject } from './compound';
+import { sourceSpan } from './anim';
 
 export type NleFormat = 'fcpxml' | 'xmeml';
 export const NLE_FORMATS: { value: NleFormat; label: string; apps: string; ext: string }[] = [
@@ -52,14 +53,14 @@ function collect(p: Project, media: MediaItem[], fr: (t: number) => number): { i
       skipped.set(what, (skipped.get(what) ?? 0) + 1);
       continue;
     }
-    if (c.speed !== 1 || c.curve || c.reverse || c.freeze) notes.add('Speed changes, reverse and freeze frames are not carried over (the clips keep their length on the timeline, as far as the file reaches).');
+    if (c.speed !== 1 || c.curve || c.reverse || soundless(c)) notes.add('Speed changes, time remaps, reverse and freeze frames are not carried over (the clips keep their length on the timeline, as far as the file reaches).');
     if (c.effects.length || c.transition || Object.keys(c.kf ?? {}).length) notes.add('Effects, transitions and keyframes stay in Quick Video Editor.');
     const video = c.kind !== 'audio';
     const lane = video ? videoTracks.indexOf(c.track) : audioTracks.indexOf(c.track);
     // Both ends are rounded, not start and length: neighbours then still touch when a cut falls between
     // two frames (fr leans a hair up, so the same moment worked out two ways can't round apart).
     const s = fr(c.start);
-    let d = Math.max(1, fr(clipEnd(c)) - s), src = c.kind === 'image' ? 0 : fr(c.in);
+    let d = Math.max(1, fr(clipEnd(c)) - s), src = c.kind === 'image' ? 0 : fr(sourceSpan(c).from);
     if (c.kind !== 'image' && m.duration) {
       // A slowed clip is longer here than the piece of file it plays.
       const have = Math.max(1, Math.floor(m.duration * p.canvas.fps + 1e-6));
@@ -70,7 +71,7 @@ function collect(p: Project, media: MediaItem[], fr: (t: number) => number): { i
     const sounds = c.kind === 'audio' || (c.kind === 'video' && m.hasAudio);
     items.push({
       c, m, lane, video, s, d, src, see: video && !track?.hidden,
-      hear: sounds && !c.freeze && !c.audio?.mute && trackAudible(flat, track),
+      hear: sounds && !soundless(c) && !c.audio?.mute && trackAudible(flat, track),
       db: 20 * Math.log10(Math.max(1e-4, c.volume / 100)) + (c.audio?.gain ?? 0) + (track?.volume ?? 0),
     });
   }
