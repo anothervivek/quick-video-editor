@@ -340,6 +340,7 @@ function release(o: Chain) {
   el.removeAttribute('src');
   el.load(); // forgets the picture and position too
   el.playbackRate = 1;
+  el.muted = false;
   Object.assign(o, { aim: NaN, asked: 0, late: 0 });
   if (o.gain) o.gain.gain.value = 0;
   o.out?.disconnect();
@@ -548,6 +549,7 @@ function sync(t: number) {
       setGain(sl.o, 0, 1, 1); // time keyframes play without sound
     } else if (active) {
       const rate = Math.min(16, Math.max(0.0625, Math.abs(speedAt(c, local)) || 1));
+      if (sl.o.el.muted) sl.o.el.muted = false; // it had time keyframes before
       drive(sl.o, rate, target, still(target));
       if (snd) {
         if (sndTarget >= 0 && sndTarget < snd.len) drive(snd.o, rate, sndTarget, sndTarget);
@@ -585,6 +587,8 @@ const pool = new FramePool(() => { fresh = true; if (!clock.playing) invalidate(
 /** What was last uploaded for a clip from the pool, and where its element should be now. */
 const pooled = new Map<string, PoolFrame>();
 const aims = new Map<string, { at: number; tol: number; local: number; speed: number }>();
+/** Where a playing element's clock last was, and since when. */
+const clocks = new WeakMap<HTMLMediaElement, { at: number; since: number }>();
 const POOL_SIDE = 960; // longest side of pool frames: they only show while playing
 
 const forward = (speed: number) => speed >= 0.06 && speed <= 16;
@@ -592,6 +596,7 @@ const forward = (speed: number) => speed >= 0.06 && speed <= 16;
 function driveRemap(c: Clip, sl: Slot, local: number, target: number, still: number, item: MediaItem | undefined) {
   const { o } = sl, m = o.el;
   ensureSmooth(c); // also inside compound clips
+  if (!m.muted) m.muted = true; // silent: its clock needn't wait for the sound card
   const speed = speedAt(c, local), one = 1 / (sl.fps || item?.fps || 30);
   if (!clock.playing) {
     if (!m.paused) m.pause();
@@ -603,8 +608,12 @@ function driveRemap(c: Clip, sl: Slot, local: number, target: number, still: num
     o.aim = NaN;
     const off = target - m.currentTime;
     aims.set(c.id, { at: target, tol: Math.max(0.1, 0.12 * speed), local, speed });
+    // Just started, an element's clock can stand still while its picture runs: nothing to steer by until it moves.
+    const was = clocks.get(m), t = performance.now();
+    if (!was || was.at !== m.currentTime || m.paused) clocks.set(m, { at: m.currentTime, since: t });
+    const stuck = !!was && was.at === m.currentTime && t - was.since > 60;
     // The speed may change with every frame: a little faster or slower brings it back without a jump.
-    const rate = Math.min(16, Math.max(0.0625, speed + Math.max(-speed / 2, Math.min(speed / 2 + 0.25, off * 3))));
+    const rate = Math.min(16, Math.max(0.0625, stuck ? speed : speed + Math.max(-speed / 2, Math.min(speed / 2 + 0.25, off * 3))));
     if (Math.abs(m.playbackRate - rate) > 0.01) m.playbackRate = rate;
     if (m.paused) {
       if (Math.abs(off) > one) { m.currentTime = target; o.asked = performance.now(); }

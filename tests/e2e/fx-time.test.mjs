@@ -171,7 +171,8 @@ const play = (spec) => page.evaluate(async (spec) => {
   while (performance.now() - t0 < spec.dur * 1000 - 200) {
     await new Promise((x) => requestAnimationFrame(x));
     const t = q.editor.get().time;
-    seen.push({ t, n: __number(), want: q.anim.sourceTimeAt(c, t) * 30 });
+    const el = q.engine.elementFor(c.id);
+    seen.push({ t, n: __number(), want: q.anim.sourceTimeAt(c, t) * 30, el: el && `${(el.currentTime * 30).toFixed(1)}${el.seeking ? ' seeking' : ''}${el.paused ? ' paused' : ''} x${el.playbackRate.toFixed(2)}` });
   }
   q.engine.pause();
   return seen;
@@ -189,7 +190,7 @@ for (const [what, keys, dur, lag] of [
   const off = seen.map((x) => Math.abs(x.n - x.want)).sort((p, q) => p - q), at = (k) => off[Math.floor((off.length - 1) * k)];
   const shown = new Set(seen.map((x) => x.n)).size;
   console.log(`  ${what}: ${seen.length} looks, ${shown} different frames, off by ${at(0.5).toFixed(1)} (median), ${at(0.9).toFixed(1)} (90%), ${at(1).toFixed(1)} (most)`);
-  if (SLOW === 1) assert.ok(at(0.9) <= lag, `90% within ${at(0.9)} frames`);
+  if (SLOW === 1) assert.ok(at(0.9) <= lag, `90% within ${at(0.9)} frames: ${seen.filter((x) => Math.abs(x.n - x.want) > lag).filter((_, i) => i % 5 === 0).slice(0, 12).map((x) => `${x.t.toFixed(2)} s ${x.n} for ${x.want.toFixed(1)}, video ${x.el}`).join('; ')}`);
 });
 
 for (const mode of ['blend', 'flow']) test(`in-between frames (${mode}): the export waits for them; paused, rendered and exported pictures match`, async () => {
