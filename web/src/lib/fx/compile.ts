@@ -1,12 +1,11 @@
-// Compiles a custom shader the way the renderer will, and says what is wrong and where.
+// What is wrong with a custom shader, and where: the renderer's own compiler, in words.
 
+import { ShaderError, compileShader } from '../shader-compile';
 import type { ShaderDef } from '../shaders';
 
-/** `part`: 'final', 'common' or 'buffer <name>'. `line` counts from 1 inside that part's own text (0 = unknown). */
-export interface ShaderError { part: string; line: number; message: string }
+export type { ShaderError };
 
-export function compileErrors(_def: ShaderDef): ShaderError[] {
-  return [];
-}
+/** `part`: 'main', 'common', 'setup' or a buffer's name. `line` counts from 1 inside that part's own text (0 = unknown). */
+export const compileErrors = (def: ShaderDef): ShaderError[] => compileShader(def).errors;
 
 export const errorText = (e: ShaderError) => `${e.part}${e.line ? `, line ${e.line}` : ''}: ${e.message}`;
