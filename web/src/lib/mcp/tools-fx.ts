@@ -8,10 +8,10 @@ import { editor, setProject } from '../editor';
 import { clipDur, collides, fpsOf, insertTrack, newClip, newTrack, projectDuration, toFrame, type Clip, type EffectRef, type ModelLook, type Project } from '../project';
 import { DEFAULT_MODEL } from '../project';
 import { ShaderDef, isShaderId, shaderDefaults } from '../shaders';
-import { beatsOf, musicFor } from '../audio/beats';
 import { renderFrame } from '../../components/viewer/snapshot';
 import { checkDef } from '../fx/check';
-import { MAX_BPM, MIN_BPM, gridFrom } from '../fx/beats';
+import { MAX_BPM, MIN_BPM } from '../fx/beats';
+import { beatFromSong } from '../fx/beat-view';
 import { compileErrors, errorText } from '../fx/compile';
 import { likeness } from '../fx/compare';
 import { simplifyKeyframes } from '../fx/keyfit';
@@ -275,10 +275,7 @@ defineTools([
       if (a.off) { setProject((p) => { const { beat: _, ...canvas } = p.canvas; return { ...p, canvas }; }); return 'The beat grid is off'; }
       let beat = P().canvas.beat;
       if (a.from_song) {
-        const m = musicFor(P(), []);
-        if (!m) fail('There is no music on the timeline');
-        const b = await beatsOf(m!);
-        beat = gridFrom(b.times, b.bpm) ?? fail('No steady beat found in the music; give bpm and offset');
+        beat = await beatFromSong(P(), editor.get().selection);
       } else if (a.bpm === undefined && !(beat && a.offset !== undefined)) fail('Give bpm, or from_song: true');
       const next = { bpm: a.bpm ?? beat!.bpm, offset: a.offset ?? beat?.offset ?? 0 };
       setProject((p) => ({ ...p, canvas: { ...p.canvas, beat: next } }));

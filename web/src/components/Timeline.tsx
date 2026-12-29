@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { MessageSquare } from 'lucide-react';
+import { BeatButton, BeatLines } from './fx/BeatGrid';
+import { snapBeats } from '../lib/fx/beat-view';
 import './review/Review.css';
 import { editor, toast, useEditor } from '../lib/editor';
 import { seek, select, addMedia, addText, IMAGE_DURATION, TEXT_DURATION } from '../lib/actions';
@@ -95,6 +97,7 @@ function snapPoints(p: Project, ignore: Set<string>, playhead: number) {
   const pts = [0, toFrame(playhead, fps)];
   for (const m of p.markers) pts.push(toFrame(m.t, fps));
   for (const b of timelineBeats(p)) pts.push(toFrame(b, fps)); // music beats (ticks on music clips)
+  for (const b of snapBeats(p, 0, projectDuration(p) + 60)) pts.push(toFrame(b, fps)); // the beat grid
   for (const c of p.clips) if (!ignore.has(c.id)) pts.push(c.start, clipEnd(c));
   return pts;
 }
@@ -727,11 +730,13 @@ export function Timeline() {
           <div className="tl-row tl-ruler-row">
             <div className="tl-corner">
               <span className="dim small">{project.tracks.length} track{project.tracks.length === 1 ? '' : 's'}</span>
+              <BeatButton />
             </div>
             <div className="tl-ruler" ref={rulerRef} style={{ width: contentW }} onPointerDown={scrub} onDoubleClick={(e) => e.preventDefault()}>
               {ticks.map((t) => (
                 <span key={t} style={{ left: t * pps }}>{fmtTime(t)}{step < 1 && t % 1 ? `.${Math.round((t % 1) * 10)}` : ''}</span>
               ))}
+              {project.canvas.beat && <BeatLines beat={project.canvas.beat} pps={pps} from={from} to={Math.min(to, contentW)} />}
               <MarkerFlags markers={project.markers} pps={pps} onEdit={editMarker} />
               <CommentPins pps={pps} />
               <Playhead pps={pps} knob />

@@ -1,0 +1,9 @@
+/* Beat grid */
+.bt-btn { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 7px; border-radius: 9px; font: 10.5px var(--mono); color: var(--dim); background: none; }
+.bt-btn:hover { color: var(--text); background: var(--panel-3); }
+.bt-btn.on { color: var(--accent); background: var(--accent-soft); }
+.bt-lines { position: absolute; inset: 0; pointer-events: none; }
+.bt-lines i { position: absolute; bottom: 0; width: 1px; height: 5px; background: var(--accent); opacity: 0.4; }
+.bt-lines i.bar { height: 9px; opacity: 0.95; }
+.bt-lines b { position: absolute; left: 3px; bottom: -1px; font: 600 8.5px var(--mono); color: var(--accent); }
+.bt-pop { width: 272px; }

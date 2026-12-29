@@ -71,3 +71,6 @@
   color: var(--muted); background: var(--panel-3); border: 1px solid var(--line-2);
 }
 .kf-curve-btn:hover { color: var(--accent); border-color: var(--accent); }
+
+.curve-beat { stroke: var(--accent); stroke-opacity: 0.16; }
+.curve-beat.bar { stroke-opacity: 0.4; }
