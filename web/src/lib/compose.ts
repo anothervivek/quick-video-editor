@@ -17,6 +17,7 @@ import type { EffectPass, FrameBackground, FrameDesc, FrameItem, LayerDesc, Rend
 import { stickerCanvas } from './stickers';
 import { needsMatte } from './matte';
 import { compoundView, playable } from './compound';
+import { drawModel } from './model3d';
 
 export interface SourceProvider {
   /** Upload the video frame for source time `src` (original media time) and return its texture key, or null if not ready. */
@@ -146,6 +147,10 @@ export function resolveLayer(c: Clip, t: number, st: ComposeState, r: Renderer, 
   } else if (c.kind === 'compound') {
     key = nestedPicture(c, t, st, r, src);
     box = clipBox(rc, p.canvas, st.media);
+  } else if (c.kind === 'model') {
+    const env = rc.model?.env?.media;
+    key = drawModel(r, rc, local, { original: c, canvas: p.canvas, env: env ? src.image(env, r) : null, envStill: true });
+    box = clipBox(rc, p.canvas, st.media);
   } else {
     return null;
   }
@@ -182,11 +187,11 @@ export function resolveLayer(c: Clip, t: number, st: ComposeState, r: Renderer, 
     opacity: Math.max(0, Math.min(1, (rc.opacity / 100) * fade * off.opacity)),
     blend: rc.blend ?? 'normal',
     graded: rc.graded && (c.kind === 'video' || c.kind === 'image'),
-    premul: c.kind === 'compound',
+    premul: c.kind === 'compound' || c.kind === 'model',
     flipH: rc.flipH,
     flipV: rc.flipV,
     crop: c.kind === 'video' || c.kind === 'image' ? rc.crop : null,
-    clipLut: c.kind === 'video' || c.kind === 'image' || c.kind === 'compound' ? clipLutKey(rc, r, st.getLut) : null,
+    clipLut: c.kind === 'video' || c.kind === 'image' || c.kind === 'compound' || c.kind === 'model' ? clipLutKey(rc, r, st.getLut) : null,
     chroma: rc.chroma?.on ? rc.chroma : null,
     mask: rc.mask?.shape && rc.mask.shape !== 'none' ? rc.mask : null,
     matte: needsMatte(rc) && src.matte ? src.matte(c, key, r) : null,

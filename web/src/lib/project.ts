@@ -226,9 +226,9 @@ export interface TranscriptMeta { speakers: SpeakerTag[]; names: string[] }
 
 /** A 3D clip. Angles in degrees; every number can be keyframed ('model.yaw', 'model.break', ...). */
 export interface ModelLook {
-  yaw: number; pitch: number; roll: number;
+  yaw: number; pitch: number; roll: number; // + turns right, tips forward, rolls clockwise
   dist: number; // camera distance in model radii
-  fov: number; // vertical, degrees
+  fov: number; // degrees across the shorter side of the canvas
   material: 'original' | 'chrome' | 'xray' | 'clay' | 'wire';
   break: number; // 0 whole .. 1 flown apart
   spin: number; // extra turns of the pieces while they fly
@@ -236,7 +236,7 @@ export interface ModelLook {
   light: number; // 0..200 %
   env?: InputRef; // what a chrome model reflects
 }
-export const DEFAULT_MODEL: ModelLook = { yaw: 0, pitch: 0, roll: 0, dist: 3, fov: 35, material: 'original', break: 0, spin: 1, seed: 1, light: 100 };
+export const DEFAULT_MODEL: ModelLook = { yaw: 0, pitch: 0, roll: 0, dist: 3.6, fov: 35, material: 'original', break: 0, spin: 1, seed: 1, light: 100 };
 
 /** The nested timeline of a compound clip. */
 export interface Sequence { id: string; name: string; tracks: Track[]; clips: Clip[] }

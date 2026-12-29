@@ -940,6 +940,26 @@ export class Renderer {
     this.textures.set(key, { tex: t.tex, w: W, h: H, used: this.drawn });
   }
 
+  /** A texture `key` that somebody else draws into (a 3D model): premultiplied, bottom row first like every target. */
+  targetFor(key: string, w: number, h: number, hf = false): { fbo: WebGLFramebuffer; tex: WebGLTexture } {
+    hf = hf && this.halfFloat;
+    let t = this.nested.get(key);
+    if (!t || !!t.hf !== hf) {
+      this.dropTexture(key);
+      t = this.newTarget(w, h, hf);
+      this.nested.set(key, t);
+    } else this.sizeTarget(t, w, h);
+    this.textures.set(key, { tex: t.tex, w, h, used: this.drawn });
+    return t;
+  }
+
+  /** The texture under `key`, to read from. */
+  textureFor(key: string): { tex: WebGLTexture; w: number; h: number } | null {
+    const t = this.textures.get(key);
+    if (t) t.used = this.drawn;
+    return t ?? null;
+  }
+
   textureKeys() {
     return [...this.textures.keys()];
   }

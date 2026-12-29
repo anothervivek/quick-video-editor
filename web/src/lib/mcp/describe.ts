@@ -35,8 +35,9 @@ export function unlocked(clips: Clip[], p: Project = editor.get().project): Clip
 
 export function clipSummary(c: Clip): Record<string, unknown> {
   const o: Record<string, unknown> = { id: c.id, kind: c.kind, track: c.track, start: r3(c.start), end: r3(clipEnd(c)), dur: r3(clipDur(c)) };
-  if (c.media) { o.media = c.media; if (c.kind !== 'image') { o.in = r3(c.in); o.out = r3(c.out); } }
+  if (c.media) { o.media = c.media; if (c.kind !== 'image' && c.kind !== 'model') { o.in = r3(c.in); o.out = r3(c.out); } }
   if (c.text) { o.text = c.text.content; if (c.text.preset) o.look = c.text.preset; }
+  if (c.kind === 'model' && c.model) o.model = c.model;
   if (c.sticker) o.sticker = c.sticker.startsWith('qs:') ? 'shape' : c.sticker;
   if (isFilter(c)) o.filter = filterName(c);
   else if (c.effect) o.effect = c.effect.id;
@@ -111,6 +112,7 @@ function clipLine(c: Clip): string {
   if (c.kind === 'text') what = `text "${(c.text?.content ?? '').replace(/\n/g, ' / ').slice(0, 60)}"`;
   else if (c.kind === 'video' || c.kind === 'audio') what = `${c.kind} ${c.media} (source ${c.in.toFixed(1)}–${c.out.toFixed(1)} s)`;
   else if (c.kind === 'image') what = `image ${c.media}`;
+  else if (c.kind === 'model') what = `3D model ${c.media} (${c.model?.material})`;
   else if (c.kind === 'sticker') what = c.sticker?.startsWith('qs:') ? 'shape' : `sticker ${c.sticker}`;
   else if (c.kind === 'compound') what = `compound clip (${c.nest})`;
   else if (isFilter(c)) what = `filter layer ${filterName(c)}`;
@@ -161,7 +163,7 @@ export function mediaSummary() {
   const mine = projectMediaNames();
   // This project's files first; the others came in with other projects (usable too).
   return [...s.media].sort((a, b) => +mine.has(b.name) - +mine.has(a.name)).map((m) => ({
-    name: m.name, kind: m.kind, duration: r3(m.duration), ...(m.kind !== 'audio' ? { w: m.width, h: m.height } : {}),
+    name: m.name, kind: m.kind, duration: r3(m.duration), ...(m.kind === 'model' ? { triangles: m.triangles } : m.kind !== 'audio' ? { w: m.width, h: m.height } : {}),
     ...(m.kind === 'video' ? { fps: Math.round(m.fps * 100) / 100, hasAudio: m.hasAudio } : {}),
     ...(mine.has(m.name) ? {} : { otherProject: true }),
     onTimeline: s.project.clips.filter((c) => c.media === m.name).length,

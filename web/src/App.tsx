@@ -235,7 +235,7 @@ export function App() {
       <DuplicateDialog />
       <div className="toast-spot" role="status">{toastMsg && <div className="toast" key={toastMsg}>{toastMsg}</div>}</div>
       {dragging && <div className="drop-overlay"><div>Drop videos, photos, music or LUTs</div></div>}
-      <input ref={importInput} type="file" multiple accept="video/*,image/*,audio/*,.mov,.mkv,.cube" hidden onChange={(e) => { importFiles([...(e.target.files ?? [])]); e.target.value = ''; }} />
+      <input ref={importInput} type="file" multiple accept="video/*,image/*,audio/*,.mov,.mkv,.glb,.cube" hidden onChange={(e) => { importFiles([...(e.target.files ?? [])]); e.target.value = ''; }} />
     </div>
   );
 }

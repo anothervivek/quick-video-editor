@@ -19,6 +19,7 @@ import { loadSticker } from './stickers';
 import { exportSegmenter, needsMatte } from './matte';
 import { smoothSource } from './ai/smooth';
 import { flattenProject } from './compound';
+import { prepareModels } from './model3d';
 
 export type VideoFormat = 'h264' | 'hevc' | 'av1' | 'prores' | 'prores4444' | 'webm' | 'png' | 'gif';
 /** Formats that can carry an alpha channel (used when the canvas background is transparent). */
@@ -376,6 +377,9 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
       const images = new Set<string>();
       for (const c of flat.clips) if (c.kind === 'image' && c.media) images.add(c.media);
       if (p.canvas.bgMode === 'image' && p.canvas.bgImage) images.add(p.canvas.bgImage);
+      const models = timing(flat).shown.filter((x) => x.clip.kind === 'model' && x.from < to && x.to > from).map((x) => x.clip);
+      for (const c of models) if (c.model?.env?.media) images.add(c.model.env.media);
+      await prepareModels(models);
       for (const name of images) {
         check();
         const img = new Image();

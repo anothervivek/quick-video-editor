@@ -7,19 +7,21 @@ import { copyArgs } from './encoders.js';
 import { rename, writeAtomic } from './files.js';
 import { trashFile } from './native.js';
 import { touch, touchServed } from './cache.js';
+import { checkGlb } from './glb.js';
 
 export { run } from './bin.js';
 
 export const VIDEO_EXT = new Set(['.mp4', '.mov', '.m4v', '.mkv', '.webm', '.avi', '.mts', '.mxf']);
 export const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp']);
 export const AUDIO_EXT = new Set(['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.flac', '.aif', '.aiff', '.opus']);
-export const MEDIA_EXT = new Set([...VIDEO_EXT, ...IMAGE_EXT, ...AUDIO_EXT]);
+export const MODEL_EXT = new Set(['.glb']);
+export const MEDIA_EXT = new Set([...VIDEO_EXT, ...IMAGE_EXT, ...AUDIO_EXT, ...MODEL_EXT]);
 const BROWSER_AUDIO = new Set(['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.flac', '.opus']);
 
-/** 'video' | 'image' | 'audio', from the file extension. */
+/** 'video' | 'image' | 'audio' | 'model', from the file extension. */
 export function mediaKind(name) {
   const ext = path.extname(name).toLowerCase();
-  return IMAGE_EXT.has(ext) ? 'image' : AUDIO_EXT.has(ext) ? 'audio' : 'video';
+  return IMAGE_EXT.has(ext) ? 'image' : AUDIO_EXT.has(ext) ? 'audio' : MODEL_EXT.has(ext) ? 'model' : 'video';
 }
 const BROWSER_CODECS = new Set(['h264', 'hevc', 'vp8', 'vp9', 'av1']);
 const HDR_TRANSFERS = new Set(['arib-std-b67', 'smpte2084']);
@@ -87,6 +89,12 @@ export async function probe(file) {
 }
 
 async function probeFile(file, stat, key) {
+  if (mediaKind(file) === 'model') {
+    return {
+      key, kind: 'model', size: stat.size, duration: 0, width: 0, height: 0, fps: 0, codec: 'glb', pixFmt: null, colorSpace: null, colorRange: null,
+      colorTransfer: null, hasAudio: false, audioChannels: 0, hdr: false, needsProxy: false, ...await checkGlb(file, stat.size),
+    };
+  }
   const { stdout } = await run(FFPROBE, ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', file]);
   const json = JSON.parse(stdout);
   const v = json.streams.find((s) => s.codec_type === 'video' && s.disposition?.attached_pic !== 1);
@@ -247,6 +255,7 @@ export async function thumbnail(name) {
   const info = await probe(file);
   if (info.kind === 'audio') throw Object.assign(new Error('Audio has no thumbnail'), { status: 404 });
   const out = path.join(DIRS.cache, 'thumbs', info.key + '.jpg');
+  if (info.kind === 'model') return fs.existsSync(out) ? (touch(out), out) : null; // drawn by the page (saveThumbnail)
   const still = (tmp, input, vf) => run(FFMPEG, ['-v', 'error', '-y', ...input, '-i', file, '-frames:v', '1', '-vf', vf, '-q:v', '4', tmp]);
   if (info.kind === 'image') {
     // No -ss here: seeking in a JPEG skips its only frame. Long, thin pictures stay a sane size.
@@ -262,6 +271,16 @@ export async function thumbnail(name) {
     // The picture can end before the sound does: then take the first frame.
     if (!fs.existsSync(tmp)) await still(tmp, [], 'scale=320:-2');
   });
+}
+
+/** Keep the picture the page drew of a 3D model (a JPEG). */
+export async function saveThumbnail(name, jpeg) {
+  const info = await probe(mediaPath(name));
+  if (info.kind !== 'model') throw Object.assign(new Error('Only 3D models get their thumbnail this way'), { status: 400 });
+  if (!Buffer.isBuffer(jpeg) || jpeg.length < 4 || jpeg.readUInt16BE(0) !== 0xffd8) throw Object.assign(new Error('Not a JPEG'), { status: 400 });
+  const dir = path.join(DIRS.cache, 'thumbs');
+  fs.mkdirSync(dir, { recursive: true });
+  await writeAtomic(path.join(dir, info.key + '.jpg'), jpeg);
 }
 
 export const STRIP_FRAMES = 30;

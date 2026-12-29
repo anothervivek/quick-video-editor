@@ -10,7 +10,7 @@ import * as actions from '../actions';
 import { addMedia, seek, select, TEXT_PRESETS, TEXT_DURATION } from '../actions';
 import { getPath } from '../anim';
 import {
-  ASPECT_PRESETS, Clip, DEFAULT_ADJUST, DEFAULT_CHROMA, DEFAULT_MASK, DEFAULT_TEXT, Keyframe, Project, TextStyle, canvasFor, clipDur, clipEnd, collides, fpsOf, frameCeil, frameFloor, freeStart,
+  ASPECT_PRESETS, Clip, DEFAULT_ADJUST, DEFAULT_CHROMA, DEFAULT_MASK, DEFAULT_MODEL, DEFAULT_TEXT, Keyframe, Project, TextStyle, canvasFor, clipDur, clipEnd, collides, fpsOf, frameCeil, frameFloor, freeStart,
   insertTrack, newClip, newTrack, projectDuration, toFrame, trackAccepts, aspectOf,
 } from '../project';
 import {
@@ -110,7 +110,7 @@ const TEXT_IN = like(DEFAULT_TEXT, {
 const asFont = (v: string) => (v.includes(',') ? v : fontValue(firstFamily(v)));
 
 /** What set_keyframes may animate: how a clip looks and sounds, never where it sits or which part of its source plays. */
-const KEYED = /^(x|y|scale|rotation|opacity|volume|audio\.pan|(adjust|mask|crop|chroma|text)\.[\w.]+)$/;
+const KEYED = /^(x|y|scale|rotation|opacity|volume|audio\.pan|(adjust|mask|crop|chroma|text|model)\.[\w.]+)$/;
 
 const PROPS = obj({
   x: num('Center x, 0..1 of the canvas (0.5 = middle)', POS),
@@ -137,9 +137,15 @@ const PROPS = obj({
   freeze: bool('Show a still of the first frame'),
   stabilize: str('Stabilize a shaky video (renders a steadied copy)', ['off', 'minimal', 'recommended', 'max']),
   removeBg: bool('Remove the background behind people (on-device AI)'),
+  model: obj({}, [], '3D model clips only, any of: yaw, pitch, roll (degrees), dist (camera distance in model radii, default 3.6), fov (degrees), material (original|chrome|xray|clay|wire), break (0 whole .. 1 flown apart), spin (turns of the flying pieces), seed (another way to break), light (0..200 %)', true),
   graded: bool('Apply the project color look to this clip'),
   smooth: str('Smooth slow motion for clips slower than 1x', ['off', 'blend', 'flow']),
 }, [], 'Only the fields you pass change');
+
+const MODEL_IN = obj({
+  yaw: num(''), pitch: num(''), roll: num(''), dist: num('', { min: 0.2, max: 50 }), fov: num('', { min: 1, max: 160 }), material: str('', ['original', 'chrome', 'xray', 'clay', 'wire']),
+  break: num('', { min: 0, max: 4 }), spin: num('', { min: -20, max: 20 }), seed: int('', { min: 0, max: 9999 }), light: num('', { min: 0, max: 200 }), env: obj({ clip: str(''), media: str(''), time: num('') }),
+});
 
 const SIMPLE_KEYS = ['x', 'y', 'scale', 'rotation', 'opacity', 'fit', 'flipH', 'flipV', 'blend', 'volume', 'fadeIn', 'fadeOut', 'reverse', 'preservePitch', 'freeze', 'stabilize', 'removeBg', 'graded', 'smooth'] as const;
 
@@ -164,6 +170,11 @@ function applyProps(c: Clip, a: Args): Clip {
     if (j.wheels) n.adjust.wheels = Object.fromEntries(Object.entries({ ...c.adjust.wheels, ...j.wheels }).map(([k, v]) => [k, { x: 0, y: 0, l: 0, ...(c.adjust.wheels as Args)?.[k], ...(v as Args) }])) as never;
     if (j.curves) n.adjust.curves = { ...c.adjust.curves, ...j.curves } as never;
     if (j.hsl) n.adjust.hsl = Object.fromEntries(Object.entries({ ...c.adjust.hsl, ...j.hsl }).map(([k, v]) => [k, { h: 0, s: 0, l: 0, ...(c.adjust.hsl as Args)?.[k], ...(v as Args) }])) as never;
+  }
+  if (a.model) {
+    if (c.kind !== 'model') fail(`Clip ${c.id} is not a 3D model; "model" only applies to 3D model clips`);
+    must(a.model, MODEL_IN, 'model');
+    n.model = { ...DEFAULT_MODEL, ...c.model, ...a.model };
   }
   if (a.text) {
     if (!c.text) fail(`Clip ${c.id} is not a text clip; "text" only applies to text clips`);
@@ -200,8 +211,8 @@ defineTools([
       if (a.source_in !== undefined || a.duration !== undefined) {
         patchClips([c!.id], (x) => {
           let n = x;
-          if (a.source_in !== undefined && x.kind !== 'image') n = { ...n, in: Math.min(a.source_in, x.out - 0.05) };
-          if (a.duration !== undefined) n = x.kind === 'image' ? { ...n, out: n.in + a.duration } : { ...n, out: Math.min(n.out, n.in + a.duration * (n.speed || 1)) };
+          if (a.source_in !== undefined && x.kind !== 'image' && x.kind !== 'model') n = { ...n, in: Math.min(a.source_in, x.out - 0.05) };
+          if (a.duration !== undefined) n = x.kind === 'image' || x.kind === 'model' ? { ...n, out: n.in + a.duration } : { ...n, out: Math.min(n.out, n.in + a.duration * (n.speed || 1)) };
           return n;
         });
         ownRoom([c!.id]);
@@ -333,6 +344,7 @@ defineTools([
           const kf = { ...n.kf };
           for (const k of ['x', 'y', 'scale', 'rotation', 'opacity', 'volume']) if (rest[k] !== undefined) delete kf[k];
           if (rest.adjust) for (const k of Object.keys(rest.adjust)) delete kf[`adjust.${k}`];
+          if (rest.model) for (const k of Object.keys(rest.model)) delete kf[`model.${k}`];
           return { ...n, kf };
         });
         if (rest.stabilize && rest.stabilize !== 'off') for (const id of a.clip_ids) ensureStab(findClip(id));
@@ -344,14 +356,14 @@ defineTools([
     name: 'set_keyframes', title: 'Set keyframes', label: () => 'Animating',
     input: obj({
       clip_id: str('Clip id'),
-      property: str('Numeric property path: x, y, scale, rotation, opacity, volume, audio.pan, adjust.brightness (any adjust field), mask.feather, mask.cx, crop.l ...'),
+      property: str('Numeric property path: x, y, scale, rotation, opacity, volume, audio.pan, adjust.brightness (any adjust field), mask.feather, mask.cx, crop.l, model.yaw (3D clips: any number of model) ...'),
       keyframes: arr(obj({ time: num('Seconds from the clip start (0 = first frame of the clip)', { min: 0 }), value: num('Value in the property\'s units'), ease: str('Motion to the next keyframe (default inout)', EASES) }, ['time', 'value']), 'Keyframes', { max: 200 }),
       mode: str('replace (default) the property\'s keyframes, merge with existing ones, or clear them', ['replace', 'merge', 'clear']),
     }, ['clip_id', 'property']),
     description: 'Animate a clip property over time with keyframes (times are relative to the clip start). E.g. a slow zoom: property "scale", keyframes [{time:0,value:100},{time:5,value:115}]. mode "clear" removes the animation.',
     run: (a) => {
       const c = findClip(a.clip_id);
-      if (!KEYED.test(a.property)) fail(`"${a.property}" can't be animated. Use x, y, scale, rotation, opacity, volume, audio.pan or a field of adjust, mask, crop, chroma or text`);
+      if (!KEYED.test(a.property)) fail(`"${a.property}" can't be animated. Use x, y, scale, rotation, opacity, volume, audio.pan or a field of adjust, mask, crop, chroma, text or model`);
       if (typeof getPath(c, a.property) !== 'number') fail(`"${a.property}" is not a numeric property of this ${c.kind} clip`);
       const dur = clipDur(c);
       const mode = a.mode ?? 'replace';
