@@ -37,6 +37,7 @@ import { registerRecordings } from './recordings.js';
 import { registerVersions } from './versions.js';
 import { syncMedia } from './sync.js';
 import { registerReview } from './review.js';
+import { registerShaders } from './shaders.js';
 import { registerMcp } from './mcp/index.js';
 
 // A forgotten promise somewhere must not end the app with an unsaved edit.
@@ -162,6 +163,7 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1',
   app.post('/api/sync', express.json({ limit: '1mb' }), h(async (req, res) => res.json(await syncMedia(req.body))));
   // Edit check (black frames) and "Send to editing app" timelines (review.js).
   registerReview(app, h, express);
+  registerShaders(app, h, express);
   const wasmDir = mediapipeWasmDir();
   if (wasmDir) app.use('/ai/mediapipe/wasm', express.static(wasmDir, { maxAge: '1d', fallthrough: false }));
 

@@ -8,15 +8,13 @@ import { editor, setProject, undo, redo, refreshMedia } from '../editor';
 import { MediaItem } from '../api';
 import * as actions from '../actions';
 import { addMedia, seek, select, TEXT_PRESETS, TEXT_DURATION } from '../actions';
-import { getPath } from '../anim';
-import { fxPath } from '../audio/automation';
 import {
-  ASPECT_PRESETS, Clip, DEFAULT_ADJUST, DEFAULT_CHROMA, DEFAULT_MASK, DEFAULT_MODEL, DEFAULT_TEXT, Keyframe, Project, TextStyle, canvasFor, clipDur, clipEnd, collides, fpsOf, frameCeil, frameFloor, freeStart,
+  ASPECT_PRESETS, Clip, DEFAULT_ADJUST, DEFAULT_CHROMA, DEFAULT_MASK, DEFAULT_MODEL, DEFAULT_TEXT, EffectRef, Project, TextStyle, canvasFor, clipDur, clipEnd, collides, fpsOf, frameCeil, frameFloor, freeStart,
   insertTrack, newClip, newTrack, projectDuration, toFrame, trackAccepts, aspectOf, remapped,
 } from '../project';
 import {
   addEffectClip, addMarker, addSticker, applyLinkage, canCut, clampTransitions, maxTransitionDur, removeClips, rippleTrim, setSpeed,
-  setTransition, splitClipsAt, trimClip, trimRange, updateMarker, MARKER_COLORS,
+  splitClipsAt, trimClip, trimRange, updateMarker, MARKER_COLORS,
 } from '../timeline-actions';
 import { cutsOf, targetCut, clearTransitions } from '../library-actions';
 import { moveTrackTo, setTrackHeight, setTrackLocked } from '../track-tools';
@@ -29,8 +27,10 @@ import { insertTemplate, templateById } from '../templates';
 import { DEFAULT_LAYOUT_OPTIONS, applyLayout, layoutById, layoutTargets } from '../layouts';
 import { stickerById } from '../stickers';
 import { ensureStab } from '../stabilize';
-import { mediaLength, remapOff, remapOn, withTimeKeys } from '../time-remap';
 import * as engine from '../engine';
+import { KEY_ITEM, MAX_KEYS, checkProperty, keyClip, readKeys, round } from './keys';
+import { shaderValues, useShader } from './shader-args';
+import { isShaderId, shaderDefaults } from '../shaders';
 import { withEffects } from '../anim';
 import { Args, arr, bool, color, defineTools, fail, ids, int, like, must, num, obj, reply, str, text } from './registry';
 import { clipSummary, findClip, findClips, r3, stamp, unlocked } from './describe';
@@ -38,7 +38,6 @@ import { clipSummary, findClip, findClips, r3, stamp, unlocked } from './describ
 const P = () => editor.get().project;
 /** Cuts and edges land on whole frames, as they do in the timeline. */
 const onFrame = (t: number) => toFrame(t, fpsOf(P()));
-const EASES = ['linear', 'in', 'out', 'inout', 'hold'] as const;
 
 function mediaItem(name: string): MediaItem {
   const m = editor.get().media.find((x) => x.name === name)
@@ -112,9 +111,6 @@ const TEXT_IN = like(DEFAULT_TEXT, {
 /** A font given by its bare name ("Bebas Neue") as a text clip stores it. */
 const asFont = (v: string) => (v.includes(',') ? v : fontValue(firstFamily(v)));
 
-/** What set_keyframes may animate: how a clip looks and sounds, never where it sits or which part of its source plays. */
-const KEYED = /^(x|y|scale|rotation|opacity|volume|audio\.pan|audio\.fx\.\d+\.params\.\w+|(adjust|mask|crop|chroma|text|model)\.[\w.]+)$/;
-
 const PROPS = obj({
   x: num('Center x, 0..1 of the canvas (0.5 = middle)', POS),
   y: num('Center y, 0..1 of the canvas (0.5 = middle, 0 = top)', POS),
@@ -153,27 +149,6 @@ const MODEL_IN = obj({
 });
 
 const SIMPLE_KEYS = ['x', 'y', 'scale', 'rotation', 'opacity', 'fit', 'flipH', 'flipV', 'blend', 'volume', 'fadeIn', 'fadeOut', 'reverse', 'preservePitch', 'freeze', 'stabilize', 'removeBg', 'graded', 'smooth'] as const;
-
-/** set_keyframes with property "time" (docs/FX.md). */
-function setTimeKeys(c: Clip, a: Args, easing: (k: Args, plain: string) => Args) {
-  if (c.kind !== 'video') fail(`"time" only applies to video clips (${c.id} is ${c.kind})`);
-  const mode = a.mode ?? 'replace', dur = clipDur(c), max = mediaLength(c);
-  if (mode === 'clear') {
-    patchClips([c.id], (x) => remapOff(x, max));
-    return reply('Removed the time remap: the clip plays at a constant speed again', summaries([c.id])[0]);
-  }
-  if (!a.keyframes?.length) fail('Give keyframes (or mode "clear")');
-  const past = a.keyframes.find((k: Args) => k.value < 0 || k.value > max + 0.05);
-  if (past) fail(`The source has no second ${past.value}: ${c.media} is ${r3(max)} s long`);
-  const keys = [...new Map(a.keyframes.map((k: Args) => { const t = r3(Math.min(dur, k.time)); return [t, { t, v: Math.min(max, k.value), ...easing(k, 'linear') }]; })).values()] as Keyframe[];
-  patchClips([c.id], (x) => {
-    // Merged into a clip without time keys: its present speed is written as keys first.
-    const old = mode === 'merge' ? remapOn(x).kf.time.filter((o) => !keys.some((k) => Math.abs(k.t - o.t) < 1e-3)) : [];
-    return withTimeKeys(x, [...old, ...keys]);
-  });
-  const now = findClip(c.id);
-  return reply(`Time remap with ${now.kf.time.length} keyframes: the clip is ${r3(clipDur(now))} s long and has no sound of its own`, now.kf.time);
-}
 
 function applyProps(c: Clip, a: Args): Clip {
   const n: Clip = { ...c };
@@ -396,70 +371,59 @@ defineTools([
     name: 'set_keyframes', title: 'Set keyframes', label: () => 'Animating',
     input: obj({
       clip_id: str('Clip id'),
-      property: str('Numeric property path: x, y, scale, rotation, opacity, volume, audio.pan, adjust.brightness (any adjust field), mask.feather, mask.cx, crop.l, model.yaw (3D clips: any number of model), audio.fx.<index>.params.<key> (audio effect params, see list_audio_effects: `moves`; index = place in the rack, from 0) ... or "time" (video clips): time remap, the value is the second of the SOURCE file shown at that moment'),
-      keyframes: arr(obj({ time: num('Seconds from the clip start (0 = first frame of the clip)', { min: 0 }), value: num('Value in the property\'s units'), ease: str('Motion to the next keyframe (default inout; linear for "time")', EASES), bezier: arr(num('', { min: -2, max: 3 }), 'Custom motion instead of ease: [x1, y1, x2, y2] as in CSS cubic-bezier', { min: 4, max: 4 }) }, ['time', 'value']), 'Keyframes', { max: 200 }),
+      property: str('Numeric property path: x, y, scale, rotation, opacity, volume, audio.pan, adjust.brightness (any adjust field), mask.feather, mask.cx, crop.l, effects.0.params.<key>, effect.params.<key>, transition.params.<key>, model.yaw, audio.fx.<index>.params.<key> (audio effect params, see list_audio_effects: `moves`; index = place in the rack, from 0) ... or "time" (video clips): time remap, the value is the second of the SOURCE file shown at that moment'),
+      keyframes: arr(KEY_ITEM, 'Keyframes, times in seconds from the clip start', { max: MAX_KEYS }),
       mode: str('replace (default) the property\'s keyframes, merge with existing ones, or clear them', ['replace', 'merge', 'clear']),
     }, ['clip_id', 'property']),
-    description: 'Animate a clip property over time with keyframes (times are relative to the clip start). E.g. a slow zoom: property "scale", keyframes [{time:0,value:100},{time:5,value:115}]. mode "clear" removes the animation. Property "time" plays a video clip at any speed, held or backwards, e.g. [{time:0,value:2},{time:1,value:4},{time:3,value:3}] = 2x forwards, then 0.5x backwards; it replaces speed, curve, reverse and freeze, the clip keeps its length and its own sound is silent. Slow parts: set_clip_properties smooth "flow" draws in-between frames.',
+    description: 'Animate a clip property over time with keyframes (times are relative to the clip start). E.g. a slow zoom: property "scale", keyframes [{time:0,value:100},{time:5,value:115}]. mode "clear" removes the animation. Property "time" plays a video clip at any speed, held or backwards, e.g. [{time:0,value:2},{time:1,value:4},{time:3,value:3}] = 2x forwards, then 0.5x backwards; it replaces speed, curve, reverse and freeze, the clip keeps its length and its own sound is silent. Slow parts: set_clip_properties smooth "flow" draws in-between frames. Many at once, beat times or sampled curves: set_keyframes_batch.',
     run: (a) => {
       const c = findClip(a.clip_id);
-      const easing = (k: Args, plain: string) => {
-        if (!k.bezier) return { ease: k.ease ?? plain };
-        if (k.bezier[0] < 0 || k.bezier[0] > 1 || k.bezier[2] < 0 || k.bezier[2] > 1) fail('bezier x1 and x2 must be 0..1');
-        return { ease: 'custom', bez: k.bezier };
-      };
-      if (a.property === 'time') return setTimeKeys(c, a, easing);
-      if (!KEYED.test(a.property)) fail(`"${a.property}" can't be animated. Use x, y, scale, rotation, opacity, volume, audio.pan, time, audio.fx.<index>.params.<key> or a field of adjust, mask, crop, chroma, text or model`);
-      const sound = a.property.startsWith('audio.fx.') ? fxPath(c, a.property) : null;
-      if (a.property.startsWith('audio.fx.') && !sound) fail(`"${a.property}" does not move. This clip's rack: ${c.audio.fx.map((f, i) => `${i} ${f.id}`).join(', ') || 'empty (add_audio_effect first)'}. Params that can move are listed as "moves" by list_audio_effects`);
-      if (sound) for (const k of a.keyframes ?? []) if (k.value < sound.param.min || k.value > sound.param.max) fail(`${sound.param.label} goes from ${sound.param.min} to ${sound.param.max}`);
-      if (!sound && typeof getPath(c, a.property) !== 'number') fail(`"${a.property}" is not a numeric property of this ${c.kind} clip`);
-      const dur = clipDur(c);
+      checkProperty(P(), c, a.property);
       const mode = a.mode ?? 'replace';
       if (mode !== 'clear' && !a.keyframes?.length) fail('Give keyframes (or mode "clear")');
-      // One keyframe per moment: of two at the same time (or both past the end) the later one counts.
-      const keys: Keyframe[] = [...new Map((a.keyframes ?? []).map((k: Args) => [r3(Math.min(dur, k.time)), { t: r3(Math.min(dur, k.time)), v: k.value, ...easing(k, 'inout') }])).values()] as Keyframe[];
-      patchClips([c.id], (x) => {
-        const kf = { ...x.kf };
-        if (mode === 'clear') delete kf[a.property];
-        else {
-          const old = mode === 'merge' ? (kf[a.property] ?? []).filter((o) => !keys.some((k) => Math.abs(k.t - o.t) < 1e-3)) : [];
-          kf[a.property] = [...old, ...keys].sort((p, q) => p.t - q.t);
-        }
-        return { ...x, kf };
-      });
+      const keys = mode === 'clear' ? [] : readKeys(c, a.property, a.keyframes, round);
+      patchClips([c.id], (x) => keyClip(x, a.property, keys, mode));
+      if (a.property === 'time') {
+        const now = findClip(c.id);
+        return mode === 'clear' ? reply('Removed the time remap: the clip plays at a constant speed again', summaries([c.id])[0])
+          : reply(`Time remap with ${now.kf.time.length} keyframes: the clip is ${r3(clipDur(now))} s long and has no sound of its own`, now.kf.time);
+      }
       return reply(mode === 'clear' ? `Removed the ${a.property} animation` : `${a.property} now has ${findClip(c.id).kf[a.property]?.length ?? 0} keyframes`, findClip(c.id).kf[a.property] ?? []);
     },
   },
   {
     name: 'apply_effect', title: 'Apply a video effect', label: (a) => `Adding ${effectById(a.effect_id)?.name ?? 'an effect'}`,
     input: obj({
-      effect_id: str('Effect id from list_effects'),
+      effect_id: str('Effect id from list_effects, or a custom shader (sh:...)'),
       clip_ids: ids('Clips to add it to. Leave out (the usual way) to add a layer on the timeline that affects everything below it.'),
       style: str('Named style of the effect (see list_effects), e.g. "Red filter" for bw; params go on top of it'),
       params: obj({}, [], 'Effect params by key (see list_effects); others keep their defaults', true),
       start: num('Adjustment layer: start time (default: the playhead)', { min: 0 }),
       duration: num('Adjustment layer: length in seconds (default 3)', { min: 0.1 }),
+      inputs: obj({}, [], 'Custom shaders: extra pictures by input key, {clip} or {media, time}', true),
     }, ['effect_id']),
     description: 'Add a video effect (glow, blur, VHS, glitch, shake, film grain...) as a layer on the timeline that changes everything below it over a time range, like the Effects tab. With clip_ids it goes into those clips\' own effect stack instead.',
-    run: (a) => {
+    run: async (a) => {
+      const sh = isShaderId(a.effect_id) ? await useShader(a.effect_id, 'effect') : null;
       const def = effectById(a.effect_id);
-      if (!def) fail(`No effect "${a.effect_id}" (list_effects)`);
-      const style = a.style ? def!.styles?.find((s) => s.name.toLowerCase() === String(a.style).toLowerCase()) : undefined;
-      if (a.style && !style) fail(def!.styles ? `${def!.name} has no style "${a.style}". Styles: ${def!.styles.map((s) => s.name).join(', ')}` : `${def!.name} has no styles`);
-      if (a.params) must(a.params, obj(Object.fromEntries(def!.params.map((p) => [p.key, num('', { min: p.min, max: p.max })]))), 'params');
-      const params = { ...(style ? styleParams(def!, style.p) : defaultParams(def!)), ...(a.params ?? {}) };
+      if (!sh && !def) fail(`No effect "${a.effect_id}" (list_effects)`);
+      if (!sh && a.inputs) fail('Only custom shaders (sh:...) take inputs');
+      const style = a.style ? def?.styles?.find((s) => s.name.toLowerCase() === String(a.style).toLowerCase()) : undefined;
+      const name = sh?.name ?? def!.name;
+      if (a.style && !style) fail(def?.styles ? `${name} has no style "${a.style}". Styles: ${def.styles.map((s) => s.name).join(', ')}` : `${name} has no styles`);
+      if (!sh && a.params) must(a.params, obj(Object.fromEntries(def!.params.map((p) => [p.key, num('', { min: p.min, max: p.max })]))), 'params');
+      const ref: EffectRef = { id: a.effect_id, ...(sh ? shaderValues(sh, a, { params: shaderDefaults(sh) }) : { params: { ...(style ? styleParams(def!, style.p) : defaultParams(def!)), ...(a.params ?? {}) } }) };
       if (a.clip_ids) {
         const clips = findClips(a.clip_ids).filter((c) => c.kind !== 'audio');
         if (!clips.length) fail('Effects need visual clips (not audio)');
-        patchClips(clips.map((c) => c.id), (c) => ({ ...c, effects: [...c.effects, { id: def!.id, params }] }));
-        return reply(`Added ${def!.name} to ${clips.length} clip(s)`, summaries(clips.map((c) => c.id)));
+        patchClips(clips.map((c) => c.id), (c) => ({ ...c, effects: [...c.effects, ref] }));
+        return reply(`Added ${name} to ${clips.length} clip(s)`, summaries(clips.map((c) => c.id)));
       }
-      const id = addEffectClip(def!.id, { start: a.start ?? editor.get().time });
+      const id = addEffectClip(ref.id, { start: a.start ?? editor.get().time });
       if (!id) fail('Could not add the effect layer');
-      patchClips([id!], (c) => ({ ...c, out: c.in + (a.duration ?? c.out - c.in), effect: { id: def!.id, params } }));
+      patchClips([id!], (c) => ({ ...c, out: c.in + (a.duration ?? c.out - c.in), effect: ref }));
       ownRoom([id!]);
-      return reply(`Added a ${def!.name} adjustment layer`, summaries([id!])[0]);
+      return reply(`Added a ${name} adjustment layer`, summaries([id!])[0]);
     },
   },
   {
@@ -475,16 +439,29 @@ defineTools([
   {
     name: 'apply_transition', title: 'Apply a transition', label: (a) => `Adding ${transitionById(a.transition_id)?.name ?? 'a transition'}`,
     input: obj({
-      transition_id: str('Transition id from list_transitions, or "none" to remove'),
+      transition_id: str('Transition id from list_transitions, a custom shader (sh:...), or "none" to remove'),
       clip_id: str('The clip AFTER the cut (the transition leads into it from the touching clip before it)'),
       time: num('Or: use the cut nearest this timeline time'),
       all: bool('Apply to every cut on the timeline'),
       duration: num(`Seconds (default ${DEFAULT_TRANSITION_DUR}; limited by the clip lengths)`, { min: 0.1, max: 5 }),
+      align: num('Share of it before the cut: 0.5 = centered (default), 1 = ends on the cut, 0 = starts there', { min: 0, max: 1 }),
+      params: obj({}, [], 'Custom shaders: params by key', true),
+      inputs: obj({}, [], 'Custom shaders: extra pictures by input key, {clip} or {media, time}', true),
     }, ['transition_id']),
     description: 'Put a transition (fade, dissolve, slide, zoom, glitch...) on a cut between two clips that touch on the same track. Choose the cut by clip_id (the incoming clip), by time, or all=true for every cut. Without any, the cut nearest the playhead.',
-    run: (a) => {
+    run: async (a) => {
       const none = a.transition_id === 'none';
-      if (!none && !transitionById(a.transition_id)) fail(`No transition "${a.transition_id}" (list_transitions)`);
+      const sh = isShaderId(a.transition_id) ? await useShader(a.transition_id, 'transition') : null;
+      if (!sh && (a.params || a.inputs)) fail('Only custom shaders (sh:...) take params and inputs');
+      if (!none && !sh && !transitionById(a.transition_id)) fail(`No transition "${a.transition_id}" (list_transitions)`);
+      const name = sh?.name ?? transitionById(a.transition_id)?.name;
+      const put = (c: Clip, dur: number): Clip => {
+        const same = c.transition?.id === a.transition_id, align = a.align ?? (same ? c.transition?.align : undefined);
+        const extra = sh ? shaderValues(sh, a, same ? { params: { ...shaderDefaults(sh), ...c.transition!.params }, inputs: c.transition!.inputs } : { params: shaderDefaults(sh) }) : {};
+        // Another transition's own keyframes mean nothing to this one.
+        const kf = same ? c.kf : Object.fromEntries(Object.entries(c.kf).filter(([k]) => !k.startsWith('transition.')));
+        return { ...c, kf, transition: { id: a.transition_id, dur, ...(align !== undefined ? { align } : {}), ...extra } };
+      };
       const p = P();
       const cuts = cutsOf(p);
       if (a.all) {
@@ -492,8 +469,8 @@ defineTools([
         if (!cuts.length) fail('There are no cuts: transitions need two clips touching on a track');
         const want = a.duration ?? DEFAULT_TRANSITION_DUR;
         const durs = new Map(cuts.map((k) => [k.to.id, Math.max(0.1, Math.min(want, clipDur(k.from), clipDur(k.to)))]));
-        setProject((q) => ({ ...q, clips: q.clips.map((c) => (durs.has(c.id) ? { ...c, transition: { id: a.transition_id, dur: durs.get(c.id)! } } : c)) }));
-        return reply(`Added ${transitionById(a.transition_id)!.name} to ${cuts.length} cut(s)`, cuts.map((k) => ({ into: k.to.id, at: r3(k.t) })));
+        setProject((q) => ({ ...q, clips: q.clips.map((c) => (durs.has(c.id) ? put(c, durs.get(c.id)!) : c)) }));
+        return reply(`Added ${name} to ${cuts.length} cut(s)`, cuts.map((k) => ({ into: k.to.id, at: r3(k.t) })));
       }
       let into: Clip | null = null;
       if (a.clip_id) into = findClip(a.clip_id);
@@ -504,9 +481,10 @@ defineTools([
       if (!into) fail('No cut found: place two clips side by side on a track first');
       if (none) { patchClips([into!.id], (c) => ({ ...c, transition: null })); return text(`Removed the transition into ${into!.id}`); }
       if (maxTransitionDur(p, into!) <= 0) fail(`Clip ${into!.id} doesn't touch a clip before it on its track, so there is no cut to put a transition on`);
-      setTransition(into!.id, a.transition_id, a.duration);
+      patchClips([into!.id], (c) => put(c, Math.min(maxTransitionDur(p, c), Math.max(0.1, a.duration ?? c.transition?.dur ?? DEFAULT_TRANSITION_DUR))));
+      editor.set({ selectedTransition: into!.id, selection: [] });
       const c = findClip(into!.id);
-      return reply(`Added ${transitionById(a.transition_id)!.name} (${c.transition?.dur.toFixed(2)} s) at ${stamp(c.start)}`, { into: c.id, transition: c.transition });
+      return reply(`Added ${name} (${c.transition?.dur.toFixed(2)} s) at ${stamp(c.start)}`, { into: c.id, transition: c.transition });
     },
   },
   {

@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { MessageSquare } from 'lucide-react';
+import { BeatButton, BeatLines } from './fx/BeatGrid';
+import { GENERATOR_DURATION, placeShader } from '../lib/fx/lab';
+import type { ShaderDef } from '../lib/shaders';
+import { snapBeats } from '../lib/fx/beat-view';
 import './review/Review.css';
 import { editor, toast, useEditor } from '../lib/editor';
 import { seek, select, addMedia, addText, clipKindOf, IMAGE_DURATION, TEXT_DURATION } from '../lib/actions';
@@ -59,7 +63,8 @@ export type DndItem =
   | { type: 'transition'; id: string }
   | { type: 'sticker'; id: string }
   | { type: 'effect'; id: string }
-  | { type: 'filter'; filter: FilterRef };
+  | { type: 'filter'; filter: FilterRef }
+  | { type: 'shader'; def: ShaderDef };
 /** Same type, the name the library panels use. */
 export type DragItem = DndItem;
 export const dnd: { item: DndItem | null } = { item: null };
@@ -96,6 +101,7 @@ function snapPoints(p: Project, ignore: Set<string>, playhead: number) {
   const pts = [0, toFrame(playhead, fps)];
   for (const m of p.markers) pts.push(toFrame(m.t, fps));
   for (const b of timelineBeats(p)) pts.push(toFrame(b, fps)); // music beats (ticks on music clips)
+  for (const b of snapBeats(p, 0, projectDuration(p) + 60)) pts.push(toFrame(b, fps)); // the beat grid
   for (const c of p.clips) if (!ignore.has(c.id)) pts.push(c.start, clipEnd(c));
   return pts;
 }
@@ -597,6 +603,7 @@ export function Timeline() {
     if (!it) return null;
     if (it.type === 'text') return { kind: 'text', dur: TEXT_DURATION };
     if (it.type === 'sticker') return { kind: 'sticker', dur: STICKER_DURATION };
+    if (it.type === 'shader') return it.def.kind === 'generator' ? { kind: 'shader', dur: GENERATOR_DURATION } : { kind: 'effect', dur: EFFECT_DURATION };
     if (it.type === 'effect' || it.type === 'filter') return { kind: 'effect', dur: EFFECT_DURATION };
     if (it.type !== 'media') return null;
     const kind = clipKindOf(it.media);
@@ -628,7 +635,7 @@ export function Timeline() {
   const onDragOver = (e: React.DragEvent, row: string | 'new') => {
     const it = dnd.item;
     if (!it) return;
-    if (it.type === 'transition') {
+    if (it.type === 'transition' || (it.type === 'shader' && it.def.kind === 'transition')) {
       const cut = row === 'new' ? null : cutNear(row, e.clientX);
       setDropCut(cut);
       if (cut) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; }
@@ -659,9 +666,10 @@ export function Timeline() {
     e.preventDefault();
     const kind: ClipKind | undefined = dragInfo()?.kind;
     dnd.item = null;
-    if (it.type === 'transition') {
+    if (it.type === 'transition' || (it.type === 'shader' && it.def.kind === 'transition')) {
       const cut = row === 'new' ? null : cutNear(row, e.clientX);
-      if (cut) setTransition(cut, it.id);
+      if (cut && it.type === 'shader') { editor.set({ selectedTransition: cut, selection: [] }); placeShader(it.def); }
+      else if (cut && it.type === 'transition') setTransition(cut, it.id);
       return;
     }
     if (!kind) return;
@@ -671,6 +679,7 @@ export function Timeline() {
     if (it.type === 'text') addText(it.preset, { track, start });
     else if (it.type === 'sticker') addSticker(it.id, { track, start });
     else if (it.type === 'effect') addEffectClip(it.id, { track, start });
+    else if (it.type === 'shader') placeShader(it.def, undefined, { track, start });
     else if (it.type === 'filter') addFilterClip(it.filter, { track: row, start: Math.max(0, timeAt(e.clientX)) });
     else addMedia(it.media, { track, start });
   };
@@ -728,11 +737,13 @@ export function Timeline() {
           <div className="tl-row tl-ruler-row">
             <div className="tl-corner">
               <span className="dim small">{project.tracks.length} track{project.tracks.length === 1 ? '' : 's'}</span>
+              <BeatButton />
             </div>
             <div className="tl-ruler" ref={rulerRef} style={{ width: contentW }} onPointerDown={scrub} onDoubleClick={(e) => e.preventDefault()}>
               {ticks.map((t) => (
                 <span key={t} style={{ left: t * pps }}>{fmtTime(t)}{step < 1 && t % 1 ? `.${Math.round((t % 1) * 10)}` : ''}</span>
               ))}
+              {project.canvas.beat && <BeatLines beat={project.canvas.beat} pps={pps} from={from} to={Math.min(to, contentW)} />}
               <MarkerFlags markers={project.markers} pps={pps} onEdit={editMarker} />
               <CommentPins pps={pps} />
               <Playhead pps={pps} knob />

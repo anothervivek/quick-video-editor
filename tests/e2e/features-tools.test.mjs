@@ -17,10 +17,13 @@ test('no input breaks a tool or the project', async () => {
   const I = await a.add('photo.jpg'), A = await a.add('beeps.wav', { start: 0 });
   const T = (await a.tool('add_text', { text: 'Hi', start: 0 })).data[0].id;
   await a.tool('add_marker', { time: 2, note: 'intro' });
+  await a.tool('create_shader', { id: 'sh:used', name: 'Used', kind: 'effect', params: [{ key: 'k' }], glsl: 'vec4 effect(vec2 uv) { return src(uv) * u_k; }' });
+  await a.tool('create_shader', { id: 'sh:scene', name: 'Scene', kind: 'generator', glsl: 'vec4 generate(vec2 uv) { return vec4(uv, 0.0, 1.0); }' });
+  await a.tool('apply_effect', { effect_id: 'sh:used', clip_ids: [V] });
   const bad = await a.page.evaluate(async ({ V, I, A, T, limit }) => {
     const q = window.__qveDebug, out = [], base = q.editor.get().project;
     // Ids that make a call reach past validation, by argument name.
-    const known = { clip_id: V, clip_ids: [V], reference_id: I, from_id: V, to_ids: [I], media: 'photo.jpg', track_id: base.tracks[0].id, marker_ids: [base.markers[0].id], effect_id: 'glow', transition_id: 'dissolve', template_id: 'lt-line', layout_id: 'side', sticker_id: 'fun-0', style: 'clean', time: 1, start: 1, text: 'x', property: 'x', properties: { opacity: 50 }, keyframes: [{ time: 0, value: 0 }], edge: 'end', by: 0.5, db: 1, role: 'music', preset_id: 'podcast', look: 'mono' };
+    const known = { clip_id: V, clip_ids: [V], reference_id: I, from_id: V, to_ids: [I], media: 'photo.jpg', track_id: base.tracks[0].id, marker_ids: [base.markers[0].id], effect_id: 'glow', transition_id: 'dissolve', template_id: 'lt-line', layout_id: 'side', sticker_id: 'fun-0', style: 'clean', time: 1, start: 1, text: 'x', property: 'x', properties: { opacity: 50 }, keyframes: [{ time: 0, value: 0 }], edge: 'end', by: 0.5, db: 1, role: 'music', preset_id: 'podcast', look: 'mono', shader_id: 'sh:scene', kind: 'effect', glsl: 'vec4 effect(vec2 uv) { return src(uv); }', changes: { name: 'New' }, tracks: [{ clip_id: V, property: 'x', keyframes: [{ time: 0, value: 0.5 }] }], steps: [{ tool: 'select_clips', args: { clip_ids: [V] } }], reference: 'photo.jpg' };
     // These leave the edit, write files or need a model; they have tests of their own.
     const skip = /^(export|new_project|open_project|save_project|send_to_editing_app|generate_captions|find_shorts|make_shorts|speak_text|enlarge_clip|import_capcut_project|stabilize|auto_reframe|track_motion|check_edit|get_job_status|_after_import)$/;
     const problems = (p) => {

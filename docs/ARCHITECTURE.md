@@ -102,6 +102,13 @@ Project: `canvas.bgMode: 'color' | 'blur' | 'image'`, `canvas.bgBlur` (0..100), 
 - `npx tsc --noEmit -p .` must pass; check visually with the Electron snapshot aid
   (`QVE_SNAPSHOT=/abs/out.png QVE_SNAPSHOT_JS='…' PORT=53xx QVE_DATA=/scratch/dir npx electron .`, after `npx vite build`).
 
+## Shader Lab, packs and the beat grid
+
+- `web/src/lib/fx/`: pure helpers (`keyfit` curves to few keyframes, `beats`, `check` definitions, `pack` .qvfx files, `ops` on a project, `values`, `compare`)
+  and the Lab's state (`lab.ts`), its preview (`lab-preview.ts`: a tiny project through the real compositor) and "My shaders" (`library.ts`, `<data>/shaders.json`, server/shaders.js).
+- The Lab (`web/src/components/fx/`) saves a project shader as you type whenever it compiles; text that doesn't is a draft until it does.
+- `canvas.beat` is the tempo. `beat-view.ts` gives edits the beats to snap to (a setting of the window, not the project).
+
 ## App shell (settings, shortcuts, exports, home)
 
 - Settings: `<data>/settings.json` (server/settings.js, `GET|PUT /api/settings`), client store `web/src/lib/settings.ts`.

@@ -24,12 +24,15 @@ import { AssistantChip } from './components/mcp/AssistantChip';
 import { Capture } from './components/capture/RecordingHud';
 import { DuplicateDialog } from './components/review/DuplicateDialog';
 import { RecoveryDialog } from './components/versions/RecoveryDialog';
+import { lab, openLab } from './lib/fx/lab';
+import { useStore } from './lib/store';
 import { checkRecovery, startVersioning, useRelinkUi, useVersions } from './lib/versions';
 
 const ExportModal = later(() => import('./components/ExportModal').then((m) => m.ExportModal));
 const SettingsModal = later(() => import('./components/settings/SettingsModal').then((m) => m.SettingsModal));
 const ShortcutsSheet = later(() => import('./components/Shortcuts').then((m) => m.ShortcutsSheet));
 const Tour = later(() => import('./components/tour/Tour').then((m) => m.Tour));
+const ShaderLab = later(() => import('./components/fx/ShaderLab').then((m) => m.ShaderLab));
 const VersionsPanel = later(() => import('./components/versions/VersionsPanel').then((m) => m.VersionsPanel));
 const RelinkDialog = later(() => import('./components/versions/RelinkDialog').then((m) => m.RelinkDialog));
 
@@ -50,6 +53,7 @@ export function App() {
   const settingsOpen = useApp((s) => s.settingsOpen);
   const tourOpen = useApp((s) => s.tourOpen);
   const versionsOpen = useVersions((s) => s.open);
+  const labOpen = useStore(lab, (s) => s.open);
   const relinkOpen = useRelinkUi((s) => s.open);
   const [dragging, setDragging] = useState(false);
   useProjectAutosave();
@@ -65,6 +69,7 @@ export function App() {
       home: () => appState.set({ homeOpen: true }),
       settings: () => openSettings(),
       tour: () => appState.set({ homeOpen: false, tourOpen: true }),
+      shaderLab: () => openLab(),
       help: () => editor.set({ helpOpen: true }),
       checkUpdates: () => checkFromMenu(),
     };
@@ -227,6 +232,7 @@ export function App() {
       {homeOpen && <HomeScreen onImport={() => importInput.current?.click()} />}
       {settingsOpen && <SettingsModal />}
       {tourOpen && !homeOpen && <Tour />}
+      {labOpen && <ShaderLab />}
       <AssistantChip />
       <Capture />
       {versionsOpen && <VersionsPanel />}

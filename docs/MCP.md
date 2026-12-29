@@ -65,7 +65,7 @@ Long tasks report progress (`notifications/progress`) when the client sends a pr
 
 ### Save tokens (lean mode, on by default)
 
-Listing all 131 tools costs a client about 24k tokens of context before it does anything. With **Settings → AI assistants → Save tokens** on, the server lists only the ~22 core tools (timeline, clips, text, effects, captions, silences, frames, export, undo) plus two helpers, about 6.7k tokens:
+Listing all 149 tools costs a client about 32k tokens of context before it does anything. With **Settings → AI assistants → Save tokens** on, the server lists only the ~25 core tools (timeline, clips, text, effects, shaders, keyframes, batches, captions, silences, frames, export, undo) plus two helpers, about 8.8k tokens:
 
 - `find_tools`: search the rest by keyword (`query: "color grade"`) or get full schemas by name (`names: ["auto_color"]`). With no arguments it lists every tool as a one-line signature.
 - `run_tool`: run any tool by name with its arguments. Undo, history labels, validation and the activity log work exactly as for a listed tool.
@@ -85,6 +85,10 @@ The server instructions tell the assistant about this. Turning the switch off se
 **Audio**: `audio_gain`, `normalize_audio`, `add_audio_effect`, `remove_audio_effects`, `apply_audio_preset`, `set_audio_role`, `set_ducking`, `set_clip_audio`, `add_music`, `add_sfx`, `muffle_audio` (a low-pass that closes for a moment and opens up exactly on time), `pause_song` (stops for some beats and goes on where it stopped, in time), `add_sounds` (up to 1000 hits in one step, each to the sample), `set_master_audio` (master volume, soft clip). `set_ducking` can dip under hits as well as speech. `set_keyframes` moves effect params: `audio.fx.<index>.params.<key>` (cutoffs glide in octaves; `list_audio_effects` marks what can move)
 
 **AI (on device)**: `generate_captions`, `style_captions`, `remove_captions`, `remove_silences`, `remove_filler_words`, `detect_scenes`, `split_scenes`, `beat_markers`, `cut_to_beats`, `remove_background`, `auto_reframe`, `stabilize`, `track_motion`, `find_shorts`, `make_shorts`, `speak_text`, `enlarge_clip`
+
+**Shaders and FX** (docs/FX.md is the contract): `shader_guide` (the shader language with two examples), `create_shader` (a new effect, transition or generated scene from GLSL; it is compiled first, and errors come back with the part and line), `update_shader`, `get_shader`, `list_shaders`, `delete_shader` (refused while something uses it, unless `force`), `add_generator` (a clip a shader draws), `set_shader_inputs` (params and connected pictures of a shader on a clip), `add_model` (a .glb clip), `export_fx_pack`, `import_fx_pack` (`.qvfx` files). `apply_effect` and `apply_transition` take custom shaders by their `sh:` id, with `params` and `inputs`; `apply_transition` also takes `align`.
+
+**Tempo and many edits at once**: `set_beat_grid` (bpm and first beat, or `from_song`), `set_keyframes_batch` (many clips and properties; times in clip seconds, timeline seconds or beats; sampled curves are fitted with few eased keys), `simplify_keyframes`, `apply_edit` (a list of tool calls as one undo step, all or nothing; `"$1.id"` in an argument is the id step 1 returned), `compare_frames` (the edit next to a reference video, with a difference picture, PSNR and SSIM)
 
 **Text-based editing**: `get_edit_transcript`, `cut_words`, `restore_words`, `remove_fillers_from_transcript`, `shorten_pauses`, `tag_speaker`, `export_transcript`
 
