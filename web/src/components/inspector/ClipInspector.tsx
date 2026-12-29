@@ -71,7 +71,7 @@ const wanted = createStore<{ tab: SubTab | null }>({ tab: null });
 window.addEventListener('qve:inspector-sub', (e) => wanted.set({ tab: (e as CustomEvent<SubTab>).detail }));
 
 const SUB_KEY = 'qve.inspector.sub.';
-const KIND_LABEL: Record<Clip['kind'], string> = { video: 'Video', image: 'Photo', text: 'Text', audio: 'Audio', sticker: 'Sticker', effect: 'Effect', compound: 'Compound clip' };
+const KIND_LABEL: Record<Clip['kind'], string> = { video: 'Video', image: 'Photo', text: 'Text', audio: 'Audio', sticker: 'Sticker', effect: 'Effect', compound: 'Compound clip', shader: 'Shader', model: '3D model' };
 
 /** Everything about one selected clip, split into sub-tabs. */
 export function ClipInspector({ clip }: { clip: Clip }) {

@@ -4,7 +4,7 @@ import { ClipKind, clipDur } from '../../lib/project';
 import { fmtTime } from '../Controls';
 import { drag as startDrag } from './gesture';
 
-const COLORS: Record<ClipKind, string> = { video: '#3d8bd9', image: '#3d8bd9', audio: '#2fae74', text: '#a774ff', sticker: '#a774ff', effect: '#d9973d', compound: '#5a6b80' };
+const COLORS: Record<ClipKind, string> = { video: '#3d8bd9', image: '#3d8bd9', audio: '#2fae74', text: '#a774ff', sticker: '#a774ff', effect: '#d9973d', shader: '#d9973d', model: '#d9973d', compound: '#5a6b80' };
 
 /**
  * The timeline's scrollbar, stretchable: drag its ends to zoom (the other end

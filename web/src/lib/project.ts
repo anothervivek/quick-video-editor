@@ -4,9 +4,10 @@
 // Everything here is pure so the timeline, preview and exporter agree.
 
 import { DEFAULT_PARAMS, type GradeParams } from './grade';
+import { normalizeShaders, type InputRef, type ShaderDef } from './shaders';
 
 export type TrackType = 'media' | 'text' | 'audio' | 'effect';
-export type ClipKind = 'video' | 'image' | 'text' | 'audio' | 'sticker' | 'effect' | 'compound';
+export type ClipKind = 'video' | 'image' | 'text' | 'audio' | 'sticker' | 'effect' | 'compound' | 'shader' | 'model';
 
 export interface TextStyle {
   content: string;
@@ -77,10 +78,12 @@ export type MaskShape = 'none' | 'linear' | 'mirror' | 'circle' | 'rect' | 'hear
 export interface Mask { shape: MaskShape; cx: number; cy: number; w: number; h: number; rot: number; feather: number; round: number; invert: boolean }
 export interface Chroma { on: boolean; color: string; strength: number; shadow: number }
 export interface Crop { l: number; t: number; r: number; b: number } // fraction of the source cut from each side
-export interface EffectRef { id: string; params: Record<string, number> }
+/** `inputs`: extra pictures for a custom shader, by input key (docs/FX.md). */
+export interface EffectRef { id: string; params: Record<string, number>; inputs?: Record<string, InputRef> }
 export interface AnimRef { id: string; dur: number }
 export interface ClipAnim { in?: AnimRef; out?: AnimRef; loop?: { id: string; speed: number } }
-export interface Transition { id: string; dur: number }
+/** `align`: share of the window before the cut (0.5 = centred, 1 = ends on the cut). Params animate with keyframes at 'transition.params.<key>'. */
+export interface Transition { id: string; dur: number; align?: number; params?: Record<string, number>; inputs?: Record<string, InputRef> }
 export interface SpeedPoint { x: number; y: number } // x: 0..1 of the clip, y: speed multiplier
 export interface ClipAdjust {
   brightness: number; contrast: number; saturation: number; exposure: number; temperature: number; tint: number;
@@ -195,7 +198,12 @@ export interface Clip {
 
   audio: ClipAudio;
   sticker?: string; // sticker id (kind 'sticker')
-  effect?: EffectRef; // kind 'effect': applies to everything below
+  effect?: EffectRef; // kind 'effect': applies to everything below; kind 'shader': the generator that draws the clip
+  model?: ModelLook; // kind 'model': how the 3D file in `media` is shown (docs/FX.md)
+  /** Motion blur of the clip's own movement (keyframes): shutter, share of a frame, 0 = off. */
+  shutter?: number;
+  /** A ready-made matte: a gray video or image with the same timing as `media` (white = keep). */
+  matteMedia?: string;
   linkedTo?: string; // follows this main-track clip when it moves
 
   // Editing (lib/groups.ts, lib/compound.ts, lib/track-tools.ts)
@@ -215,6 +223,20 @@ export interface MulticamGroup { id: string; name: string; sources: MulticamSour
 /** Manual speaker tags of the transcript (lib/transcript): source-time ranges of a media file. */
 export interface SpeakerTag { media: string; t0: number; t1: number; speaker: number }
 export interface TranscriptMeta { speakers: SpeakerTag[]; names: string[] }
+
+/** A 3D clip. Angles in degrees; every number can be keyframed ('model.yaw', 'model.break', ...). */
+export interface ModelLook {
+  yaw: number; pitch: number; roll: number;
+  dist: number; // camera distance in model radii
+  fov: number; // vertical, degrees
+  material: 'original' | 'chrome' | 'xray' | 'clay' | 'wire';
+  break: number; // 0 whole .. 1 flown apart
+  spin: number; // extra turns of the pieces while they fly
+  seed: number;
+  light: number; // 0..200 %
+  env?: InputRef; // what a chrome model reflects
+}
+export const DEFAULT_MODEL: ModelLook = { yaw: 0, pitch: 0, roll: 0, dist: 3, fov: 35, material: 'original', break: 0, spin: 1, seed: 1, light: 100 };
 
 /** The nested timeline of a compound clip. */
 export interface Sequence { id: string; name: string; tracks: Track[]; clips: Clip[] }
@@ -242,6 +264,10 @@ export interface Canvas {
   bgMode: 'color' | 'blur' | 'image' | 'transparent';
   bgBlur: number; // 0..100
   bgImage: string | null; // media name
+  /** Composite in 16-bit float: light brighter than white survives until the end, so glows and flashes roll off instead of clipping. */
+  hdr?: boolean;
+  /** Song tempo for the beat ruler, beat snapping and beat times in the tools: beat n is at offset + n * 60 / bpm. */
+  beat?: { bpm: number; offset: number };
 }
 
 export interface Project {
@@ -268,6 +294,8 @@ export interface Project {
   compounds?: Record<string, Sequence>;
   /** Set on the view of a compound clip opened in the timeline (lib/compound.ts): the id of its sequence. Never saved. */
   nestOf?: string;
+  /** Custom shaders of this project, by id ('sh:...'), so the file opens the same anywhere (docs/FX.md). */
+  shaders?: Record<string, ShaderDef>;
   /** Multicam clips (lib/multicam). */
   multicams?: MulticamGroup[];
   /** Transcript speaker tags and names (lib/transcript). */
@@ -587,7 +615,8 @@ export function filterName(c: Pick<Clip, 'adjust'>): string {
 /** Every media file the edit uses: clips (compounds and offline ones too), multicam sources, the background picture. */
 export function usedMedia(p: Partial<Project>): Set<string> {
   const clips = [...(p.clips ?? []), ...Object.values(p.compounds ?? {}).flatMap((q) => q?.clips ?? []), ...(p.offline ?? [])];
-  const names = [...clips.map((c) => c.media), ...(p.multicams ?? []).flatMap((g) => g.sources.map((s) => s.media)), p.canvas?.bgImage];
+  const inputs = (r?: { inputs?: Record<string, InputRef> } | null) => Object.values(r?.inputs ?? {}).map((i) => i?.media);
+  const names = [...clips.flatMap((c) => [c.media, c.matteMedia, c.model?.env?.media, ...inputs(c.effect), ...inputs(c.transition), ...(c.effects ?? []).flatMap(inputs)]), ...(p.multicams ?? []).flatMap((g) => g.sources.map((s) => s.media)), p.canvas?.bgImage];
   return new Set(names.filter((n): n is string => !!n));
 }
 
@@ -654,6 +683,7 @@ export function normalizeProject(raw: Partial<Project> | undefined): Project {
     compounds[id] = { id, name: String(seq.name || 'Compound clip'), tracks: inner.tracks, clips: tidyProject({ canvas, ...inner, markers: [] }).clips };
   }
   const offline = list(raw.offline).map((c) => (oldCurves && Array.isArray(c.curve) && c.curve.length >= 2 ? { ...c, curve: keepCurveLength(c.curve) } : c));
+  const shaders = normalizeShaders(raw.shaders);
   const multicams = list(raw.multicams).filter((g) => Array.isArray(g.sources));
   const markers = list(raw.markers).filter((m) => finite(m.t)).map((m) => ({ ...m, id: m.id || uid('m'), t: Math.max(0, m.t), color: m.color || '#20d0da', note: String(m.note ?? '') }));
   return tidyProject({
@@ -662,6 +692,7 @@ export function normalizeProject(raw: Partial<Project> | undefined): Project {
     ...(Object.keys(compounds).length ? { compounds } : {}),
     ...(offline.length ? { offline } : {}),
     ...(multicams.length ? { multicams } : {}),
+    ...(Object.keys(shaders).length ? { shaders } : {}),
     ...(raw.transcript ? { transcript: { speakers: raw.transcript.speakers ?? [], names: raw.transcript.names ?? [] } } : {}),
     ...(Array.isArray(raw.comments) && raw.comments.length ? { comments: raw.comments } : {}),
     ...(raw.brief ? { brief: String(raw.brief) } : {}),
@@ -669,7 +700,7 @@ export function normalizeProject(raw: Partial<Project> | undefined): Project {
 }
 
 const TRACK_TYPES: TrackType[] = ['media', 'text', 'audio', 'effect'];
-const CLIP_KINDS: ClipKind[] = ['video', 'image', 'text', 'audio', 'sticker', 'effect', 'compound'];
+const CLIP_KINDS: ClipKind[] = ['video', 'image', 'text', 'audio', 'sticker', 'effect', 'compound', 'shader', 'model'];
 
 function normalizeKeyframes(raw: unknown): Record<string, Keyframe[]> {
   if (!isObj(raw)) return {};
@@ -709,6 +740,7 @@ function normalizeTracks(rawTracks: Track[] | undefined, rawClips: Clip[] | unde
       x: num(c.x, 0.5), y: num(c.y, 0.5), scale: num(c.scale, 100), rotation: num(c.rotation, 0), opacity: num(c.opacity, 100, 0, 100), volume: num(c.volume, 100, 0),
       speed: finite(c.speed) && c.speed > 0 ? c.speed : 1, curve, fadeIn: num(c.fadeIn, 0, 0), fadeOut: num(c.fadeOut, 0, 0),
       transition: isObj(tr) && tr.id && finite(tr.dur) && tr.dur > 0 ? tr : null,
+      ...(c.kind === 'model' ? { model: { ...DEFAULT_MODEL, ...c.model } } : {}),
       text: c.kind === 'text' ? { ...DEFAULT_TEXT, ...c.text } : undefined,
       crop: { ...DEFAULT_CROP, ...c.crop }, mask: { ...DEFAULT_MASK, ...c.mask }, chroma: { ...DEFAULT_CHROMA, ...c.chroma },
       adjust: {

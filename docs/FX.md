@@ -1,0 +1,43 @@
+# FX: custom shaders, time, 3D and light (contract)
+
+Goal: an edit made with hand-written shaders (the "2026" film is the test piece) lives in the editor as a normal
+project: every scene a clip, every look an effect with sliders, every move a keyframe. Preview and export stay identical.
+Types: `web/src/lib/shaders.ts` and `web/src/lib/project.ts`. Existing projects must open and look exactly as before.
+
+## Shader language
+GLSL ES 3.00, uv 0,0 = top left, premultiplied alpha. The head provided to every shader:
+- `src(uv)` (effect), `from(uv)`, `to(uv)` (transition), `tex(<input or buffer key>, uv)` for the rest. All clamp at the edges.
+- `uRes`, `uTime` (s since the clip or window started), `uProgress` 0..1, `uIntensity`, `uUnit`, `uFrame` (timeline frame number),
+  `uFps`, `uClipTime` (timeline s), `uBeat` (beats since canvas.beat.offset, 0 without a tempo), `uShutter` (0..1, moment inside the shutter),
+  `uSeed`, plus the helpers in effects.ts GLSL_HELPERS.
+- One uniform per param: `u_<key>` (float; int/bool/choice arrive as float; color vec3; point vec2, y down; angle in radians).
+- Each clip/matte/below input also has `has_<key>` (1.0 when connected).
+Final function: `effect` / `transition` / `generate` (vec4, premultiplied). A buffer's function is `vec4 buffer(vec2 uv)`.
+All targets of custom shaders are RGBA16F when the project is `canvas.hdr`, buffers always are.
+
+## Where shaders are used
+- effect: `clip.effects[]` or an effect-track clip (`clip.effect`). transition: `clip.transition`. generator: clip kind `'shader'`
+  on a media track (`clip.effect` = {id, params, inputs}); it fills the canvas, takes transform, mask, effects, blend and transitions like a video.
+- Keyframe paths: `effects.<index>.params.<key>`, `effect.params.<key>`, `transition.params.<key>` (local time may be negative there),
+  `model.<field>`. Built-in effects get the same. Reordering or removing effects moves their keyframes along.
+- `transition.align`: window is [cut - dur*align, cut + dur*(1-align)].
+- `previous` (echo): the effect's own last output. Playing or exporting runs frame by frame; after a jump the renderer first
+  runs `runup` earlier frames, so a still, the preview when paused and the export agree.
+
+## Time
+- `kf.time`: keyframes whose value is SOURCE time in seconds. When present it replaces speed, curve, reverse and freeze for the picture,
+  the clip's timeline length is `out - in` (like a photo), and its own sound is silent. Works backwards and held.
+- `smooth: 'flow' | 'blend'` applies to it as well: frames between source frames are made from both neighbours.
+
+## Other pieces
+- `matteMedia`: gray video/image as the clip's cutout, sampled at the same source time as the clip. Used like removeBg when
+  `removeBg` is on, and always readable by the clip's shaders as a `matte` input.
+- `shutter`: motion blur of keyframed transform (sub-frame samples of the transform, not of the source).
+- `kind: 'model'`: a .glb in media, see ModelLook.
+- `canvas.hdr`: float compositing, clamped in the final pass. `canvas.beat`: tempo.
+- Audio: fx params and `volume` keyframes; `audio.fx.<index>.params.<key>` paths animate a filter.
+
+## Ownership while this is being built
+Core renderer: renderer.ts, compose.ts, effects.ts, transitions.ts, shaders.ts. Time: anim.ts time map, engine.ts, exporter.ts, server/frames.js, smooth.
+3D: lib/model3d.ts and its hook. Audio: audio*.ts, server/audio*.js. Lab and MCP: components/fx/*, lib/fx/*, lib/mcp/tools-fx.ts.
+Touch another area only for a small hook, and say so.
