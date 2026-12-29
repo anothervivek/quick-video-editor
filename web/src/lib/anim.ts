@@ -5,7 +5,7 @@
 //   - preset animations: in / out / loop (see animations.ts)
 // The preview and the export both resolve clips through here, so they agree.
 
-import { Bezier, Clip, Ease, Keyframe, avgSpeed, clipDur } from './project';
+import { Bezier, Clip, Ease, EffectRef, Keyframe, avgSpeed, clipDur } from './project';
 import { ANIMATIONS, AnimOffset, NO_OFFSET } from './animations';
 
 // ---------------------------------------------------------------- easing
@@ -138,7 +138,7 @@ function sourceProgress(c: Clip, local: number): number {
  * to `in`; the reversed proxy's own time is `mediaDuration - result`.
  */
 export function sourceTimeAt(c: Clip, local: number): number {
-  if (c.kind === 'image' || c.kind === 'text' || c.kind === 'sticker' || c.kind === 'effect') return local;
+  if (c.kind === 'image' || c.kind === 'text' || c.kind === 'sticker' || c.kind === 'effect' || c.kind === 'shader' || c.kind === 'model') return local;
   if (c.freeze) return c.in;
   const span = c.out - c.in;
   const u = sourceProgress(c, local);
@@ -185,11 +185,21 @@ export function getPath(obj: unknown, path: string): number | undefined {
   return typeof o === 'number' ? o : undefined;
 }
 
-function setPath<T>(obj: T, path: string, v: number): T {
-  const [head, ...rest] = path.split('.');
+/** Parts of a clip that may be missing: a keyframe never brings back a transition or an effect that is gone. */
+const OPTIONAL = new Set(['transition', 'effect', 'effects', 'model', 'fx']);
+
+/** `obj` with the number at `path` set, e.g. 'mask.feather' or 'effects.0.params.amount'. Lists stay lists. */
+export function setPath<T>(obj: T, path: string, v: number): T {
+  const dot = path.indexOf('.'), head = dot < 0 ? path : path.slice(0, dot);
   const o = obj as Record<string, unknown>;
-  if (!rest.length) return { ...o, [head]: v } as T;
-  return { ...o, [head]: setPath((o[head] ?? {}) as object, rest.join('.'), v) } as T;
+  const list = Array.isArray(o);
+  if (list && !(Number(head) >= 0 && Number(head) < o.length)) return obj;
+  if (dot >= 0 && o[head] == null && (list || OPTIONAL.has(head))) return obj;
+  const val = dot < 0 ? v : setPath((o[head] ?? {}) as object, path.slice(dot + 1), v);
+  if (!list) return { ...o, [head]: val } as T;
+  const out = [...(o as unknown as unknown[])];
+  out[Number(head)] = val;
+  return out as T;
 }
 
 export function hasKeyframes(c: Clip, path?: string): boolean {
@@ -235,8 +245,28 @@ export function keyframeTimes(c: Clip): number[] {
  */
 export function shiftKeyframes(kf: Record<string, Keyframe[]>, delta: number): Record<string, Keyframe[]> {
   const out: Record<string, Keyframe[]> = {};
-  for (const [p, keys] of Object.entries(kf)) out[p] = keys.map((k) => ({ ...k, t: k.t - delta }));
+  // A transition stays on the cut, so its keyframes do too.
+  for (const [p, keys] of Object.entries(kf)) out[p] = p.startsWith('transition.') ? keys : keys.map((k) => ({ ...k, t: k.t - delta }));
   return out;
+}
+
+/** Keyframes without the ones of a path and everything under it ('transition', 'effects.2'). */
+export function dropKeyframes(kf: Record<string, Keyframe[]> | undefined, path: string): Record<string, Keyframe[]> {
+  return Object.fromEntries(Object.entries(kf ?? {}).filter(([p]) => p !== path && !p.startsWith(path + '.')));
+}
+
+/**
+ * A clip's effects changed around: `next` lists the effects it had by their place, and new ones.
+ * Keyframes go along with their effect, or away with it. Returns the patch for the clip.
+ */
+export function withEffects(c: Pick<Clip, 'effects' | 'kf'>, next: (number | EffectRef)[]): { effects: EffectRef[]; kf: Record<string, Keyframe[]> } {
+  const kf = dropKeyframes(c.kf, 'effects');
+  const effects = next.flatMap((x, i): EffectRef[] => {
+    if (typeof x !== 'number') return [x];
+    for (const [p, keys] of Object.entries(c.kf ?? {})) if (p.startsWith(`effects.${x}.`)) kf[`effects.${i}.${p.slice(`effects.${x}.`.length)}`] = keys;
+    return c.effects[x] ? [c.effects[x]] : [];
+  });
+  return { effects, kf };
 }
 
 // ---------------------------------------------------------------- preset animations
@@ -298,7 +328,7 @@ export function splitClip(c: Clip, local: number, rightId: string): [Clip, Clip]
   const rightAnim = { ...c.anim, in: undefined };
   const base = {
     left: { ...c, fadeOut: 0, anim: leftAnim },
-    right: { ...c, id: rightId, start: c.start + local, fadeIn: 0, transition: null, anim: rightAnim, kf: shiftKeyframes(c.kf ?? {}, local) },
+    right: { ...c, id: rightId, start: c.start + local, fadeIn: 0, transition: null, anim: rightAnim, kf: shiftKeyframes(dropKeyframes(c.kf, 'transition'), local) },
   };
   if (!timed(c)) {
     return [{ ...base.left, out: c.in + local }, { ...base.right, in: c.in + local }];

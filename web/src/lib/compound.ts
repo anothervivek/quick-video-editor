@@ -96,17 +96,17 @@ export function expandCompound(p: Project, c: Clip): Clip[] {
   return clips;
 }
 
-const viewCache = new WeakMap<Clip, { seq: Sequence; p: Project }>();
+const viewCache = new WeakMap<Clip, { seq: Sequence; p: Project; root: Project['canvas'] }>();
 
 /** The sequence of compound c as a project at timeline time (for drawing its picture). */
 export function compoundView(p: Project, c: Clip): Project {
   const seq = seqOf(p, c)!;
   const hit = viewCache.get(c);
-  if (hit && hit.seq === seq && hit.p.compounds === p.compounds && hit.p.canvas === p.canvas) return hit.p;
+  if (hit && hit.seq === seq && hit.p.compounds === p.compounds && hit.p.shaders === p.shaders && hit.root === p.canvas) return hit.p;
   const view: Project = { ...p, canvas: p.canvas, tracks: seq.tracks, clips: expandCompound(p, c), markers: [], nestOf: undefined };
   // No blurred / image background inside a nest: empty areas stay transparent.
   if (p.canvas.bgMode !== 'color') view.canvas = { ...p.canvas, bgMode: 'color' };
-  viewCache.set(c, { seq, p: view });
+  viewCache.set(c, { seq, p: view, root: p.canvas });
   return view;
 }
 
@@ -278,7 +278,7 @@ function writeBack(level: NestLevel, view: Project): Project {
     const out = Math.max(c.in + 1 / fps, Math.min(c.out, dur));
     return out !== c.out ? { ...c, out } : c;
   });
-  return { ...level.root, media: view.media ?? level.root.media, canvas: view.canvas, name: view.name ?? level.root.name, clips, compounds };
+  return { ...level.root, media: view.media ?? level.root.media, canvas: view.canvas, name: view.name ?? level.root.name, clips, compounds, ...(view.shaders ? { shaders: view.shaders } : {}) };
 }
 
 /** The full project behind the current view (for saving and exporting). */
@@ -299,7 +299,7 @@ export function openCompound(id = editor.get().selection[0]): boolean {
   if (!c || !seq) { toast('Select a compound clip to open'); return false; }
   const view: Project = {
     ...(s.project.name ? { name: s.project.name } : {}), media: s.project.media, canvas: s.project.canvas, tracks: seq.tracks, clips: seq.clips, markers: [],
-    masterVolume: 0, compounds: s.project.compounds, nestOf: seq.id,
+    masterVolume: 0, compounds: s.project.compounds, nestOf: seq.id, ...(s.project.shaders ? { shaders: s.project.shaders } : {}),
   };
   const level: NestLevel = { root: s.project, clipId: c.id, seqId: seq.id, name: seq.name, past: s.past, future: s.future, time: s.time, opened: view };
   nest.set((n) => ({ stack: [...n.stack, level] }));
