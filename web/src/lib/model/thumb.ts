@@ -32,7 +32,7 @@ async function draw(name: string) {
   const cv = document.createElement('canvas'), r = new Renderer(cv);
   try {
     r.setOutput(w, h, w, h, '#1a1b20');
-    r.draw(composeFrame(0.5, { project, media: [] as MediaItem[], getLut: () => null }, r, { video: () => null, image: () => null }), false);
+    r.draw(composeFrame(0.5, { project, media: [] as MediaItem[], getLut: () => null }, r, { video: () => null, image: () => null }));
     const jpeg = await new Promise<Blob | null>((done) => cv.toBlob(done, 'image/jpeg', 0.88));
     if (!jpeg) return;
     const res = await fetch(api.thumbUrl(name), { method: 'PUT', headers: { 'content-type': 'image/jpeg' }, body: jpeg });

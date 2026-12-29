@@ -108,15 +108,18 @@ export function cutMesh(m: Pick<ModelMesh, 'positions' | 'normals' | 'indices'>,
 function wireOf(m: Pick<ModelMesh, 'positions' | 'normals' | 'indices'>, of: Uint16Array, pieces: number): ModelCut['wire'] {
   const { positions: p, normals: nr, indices: idx } = m;
   const R = idx.length / 3 > 6000 ? 17 : 8000, side = 2 * R + 2;
-  const cells = new Map<number, number>(), pos: number[] = [], nor: number[] = [], num: number[] = [], own: number[] = [];
+  // Corners in the same cell become one point, the same for every piece, so the net has no gaps while the model is whole.
+  const cells = new Map<number, number>(), nodes = new Map<number, number>(), pos: number[] = [], nor: number[] = [], num: number[] = [], at: number[] = [], own: number[] = [];
   const nodeOf = (v: number, q: number) => {
     const x = Math.round(p[v * 3] * R) + R, y = Math.round(p[v * 3 + 1] * R) + R, z = Math.round(p[v * 3 + 2] * R) + R;
-    const key = ((x * side + y) * side + z) * pieces + q;
-    let c = cells.get(key);
-    if (c === undefined) { cells.set(key, c = num.length); pos.push(0, 0, 0); nor.push(0, 0, 0); num.push(0); own.push(q); }
+    const cell = (x * side + y) * side + z;
+    let c = cells.get(cell);
+    if (c === undefined) { cells.set(cell, c = num.length); pos.push(0, 0, 0); nor.push(0, 0, 0); num.push(0); }
     for (let k = 0; k < 3; k++) { pos[c * 3 + k] += p[v * 3 + k]; nor[c * 3 + k] += nr[v * 4 + k]; }
     num[c]++;
-    return c;
+    let node = nodes.get(c * pieces + q);
+    if (node === undefined) { nodes.set(c * pieces + q, node = at.length); at.push(c); own.push(q); }
+    return node;
   };
   const edges = new Set<number>(), BIG = 2 ** 26;
   for (let t = 0; t < idx.length; t += 3) {
@@ -128,11 +131,11 @@ function wireOf(m: Pick<ModelMesh, 'positions' | 'normals' | 'indices'>, of: Uin
   const lines = new Float32Array(edges.size * 9), piece = new Uint16Array(edges.size);
   let i = 0;
   for (const e of edges) {
-    const a = Math.floor(e / BIG), b = e % BIG;
+    const from = Math.floor(e / BIG), a = at[from], b = at[e % BIG];
     const x = nor[a * 3] + nor[b * 3], y = nor[a * 3 + 1] + nor[b * 3 + 1], z = nor[a * 3 + 2] + nor[b * 3 + 2], l = Math.hypot(x, y, z) || 1;
     for (let k = 0; k < 3; k++) { lines[i * 9 + k] = pos[a * 3 + k] / num[a]; lines[i * 9 + 3 + k] = pos[b * 3 + k] / num[b]; }
     lines.set([x / l, y / l, z / l], i * 9 + 6);
-    piece[i++] = own[a];
+    piece[i++] = own[from];
   }
   return { lines, piece };
 }

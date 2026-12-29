@@ -128,7 +128,7 @@ float glow(vec3 d, vec3 c, float a, float b) { return smoothstep(a, b, dot(d, no
 // A dark studio: warm softbox right, blue one left, white light above, a bright line around, warm glow behind.
 vec3 studio(vec3 d) {
   const float s = 0.75;
-  vec3 c = vec3(0.015, 0.018, 0.025) + 0.06 * max(d.y, 0.0);
+  vec3 c = vec3(0.03, 0.034, 0.045) + vec3(0.17, 0.19, 0.23) * smoothstep(-0.35, 1.0, d.y);
   c += vec3(1.0, 0.45, 0.14) * 1.9 * glow(d, vec3(cos(s) * 1.2, 0.35, sin(s) * 0.8 + 0.2), 0.62, 0.97);
   c += vec3(0.25, 0.6, 1.0) * 1.1 * glow(d, vec3(-1.2, 0.5, 0.5), 0.66, 0.98);
   c += vec3(1.7) * glow(d, vec3(0.1, 1.3, 0.55), 0.80, 0.97);
@@ -461,7 +461,7 @@ export class ModelPainter {
     gl.uniform2f(u.uLens, (f * s) / w, (f * s) / h);
     gl.uniformMatrix3fv(u.uRot, false, rotation(look));
     gl.uniform1f(u.uDist, Math.max(0.1, look.dist));
-    gl.uniform1f(u.uFly, shape.cut ? Math.max(0, look.break) * 1.5 : 0);
+    gl.uniform1f(u.uFly, shape.cut ? Math.max(0, look.break) : 0);
     gl.uniform1f(u.uSpin, look.spin);
     gl.uniform1f(u.uLight, Math.max(0, look.light) / 100);
     gl.uniform1i(u.uHdr, shot.hdr && this.float ? 1 : 0);

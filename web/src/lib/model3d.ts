@@ -188,7 +188,7 @@ export function posesOf(look: ModelLook, c: Clip, local: number, fps: number): M
   for (let i = 1; i < ts.length; i++) {
     const a = ts[i - 1], b = ts[i];
     way += Math.abs(a.yaw - b.yaw) * rad + Math.abs(a.pitch - b.pitch) * rad + Math.abs(a.roll - b.roll) * rad
-      + Math.abs(a.break - b.break) * 1.5 * (3 + 3 * Math.abs(look.spin)) + Math.abs(a.dist - b.dist) / Math.max(0.5, look.dist) + Math.abs(a.fov - b.fov) * rad * 1.5;
+      + Math.abs(a.break - b.break) * (3 + 3 * Math.abs(look.spin)) + Math.abs(a.dist - b.dist) / Math.max(0.5, look.dist) + Math.abs(a.fov - b.fov) * rad * 1.5;
   }
   const n = Math.min(MOST_POSES, Math.ceil(way / 0.012));
   if (n < 2) return [look];
