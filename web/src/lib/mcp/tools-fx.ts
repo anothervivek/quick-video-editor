@@ -469,7 +469,7 @@ defineTools([
       const res = reply(`Compared ${rows.length} frame(s) with ${m!.name}`, { mean: { mad: r3(mean('mad')), psnr: Math.round(mean('psnr') * 10) / 10, ssim: Math.round(mean('ssim') * 1e4) / 1e4 }, worst: worst.time, frames: rows });
       if (a.image === false) return res;
       const blob = await new Promise<Blob>((ok, no) => sheet.toBlob((b) => (b ? ok(b) : no(new Error('Could not encode the sheet'))), 'image/jpeg', 0.85));
-      return { content: [{ type: 'image', data: await b64(blob), mimeType: 'image/jpeg' }, ...res.content] } as ToolResult;
+      return { content: [...res.content, { type: 'image', data: await b64(blob), mimeType: 'image/jpeg' }] } as ToolResult;
     },
   },
 ]);

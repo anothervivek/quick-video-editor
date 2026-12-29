@@ -38,8 +38,11 @@ export class ShaderPreview {
 
   pictures(a: CanvasImageSource & { width: number; height: number }, b: CanvasImageSource & { width: number; height: number }) {
     this.media = [[A, a], [B, b]].map(([name, img]) => {
-      const i = img as HTMLCanvasElement;
-      this.r.upload(name as string, i as never, i.width, i.height);
+      // On a canvas first: WebGL doesn't turn an ImageBitmap the right way up.
+      const i = document.createElement('canvas'), src = img as HTMLCanvasElement;
+      i.width = src.width; i.height = src.height;
+      i.getContext('2d')!.drawImage(src, 0, 0);
+      this.r.upload(name as string, i, i.width, i.height);
       return { name, kind: 'image', width: i.width, height: i.height, duration: 0 } as unknown as MediaItem;
     });
     this.last = {};

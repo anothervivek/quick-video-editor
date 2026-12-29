@@ -418,7 +418,7 @@ export function CurveEditor({ clipId, paths, title, onClose }: { clipId: string;
               <rect className="curve-span" x={Math.max(PAD.l, X(0))} y={PAD.t} width={Math.max(0, Math.min(W - PAD.r, X(dur)) - Math.max(PAD.l, X(0)))} height={gh} />
               {grid.tl.map((t) => <line key={'t' + t} className="curve-grid" x1={X(t)} x2={X(t)} y1={PAD.t} y2={H - PAD.b} />)}
               {beat && beatsIn(beat, clip.start + view.t0, clip.start + view.t1, beatStep(beat, gw / (view.t1 - view.t0), 7)).map((b) => (
-                <line key={'b' + b.n} className={'curve-beat' + (b.n % BAR ? '' : ' bar')} x1={X(b.t - clip.start)} x2={X(b.t - clip.start)} y1={PAD.t} y2={H - PAD.b} />
+                <line key={'b' + b.n} className={'curve-beat' + (b.n % BAR ? '' : ' major')} x1={X(b.t - clip.start)} x2={X(b.t - clip.start)} y1={PAD.t} y2={H - PAD.b} />
               ))}
               {grid.vl.map((v) => <line key={'v' + v} className={'curve-grid' + (Math.abs(v) < 1e-9 ? ' zero' : '')} x1={PAD.l} x2={W - PAD.r} y1={Y(v)} y2={Y(v)} />)}
               {grid.vl.map((v) => <text key={'vl' + v} className="curve-label" x={PAD.l - 6} y={Y(v) + 3} textAnchor="end">{fmtV(v)}{u}</text>)}

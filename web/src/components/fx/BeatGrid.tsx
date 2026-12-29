@@ -17,7 +17,7 @@ export function BeatLines({ beat, pps, from, to }: { beat: Beat; pps: number; fr
   return (
     <div className="bt-lines" aria-hidden>
       {beatsIn(beat, from / pps, to / pps, step).map(({ n, t }) => (
-        <i key={n} className={n % BAR === 0 ? 'bar' : ''} style={{ left: t * pps }}>
+        <i key={n} className={n % BAR === 0 ? 'major' : ''} style={{ left: t * pps }}>
           {n >= 0 && n % BAR === 0 && n % named === 0 && <b>{n / BAR + 1}</b>}
         </i>
       ))}

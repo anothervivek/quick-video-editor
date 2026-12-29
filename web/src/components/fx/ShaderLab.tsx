@@ -117,7 +117,7 @@ export function ShaderLab() {
           </>
         ) : (
           <div className="lab-empty">
-            <h3>Make a look nobody else has</h3>
+            <h3>Make your own effect</h3>
             <p className="dim">Start from a working example and change it while it plays.</p>
             <div className="lab-starts">
               {SHADER_TEMPLATES.map((t) => <button key={t.id} className="lab-start" onClick={() => newShader(t)}><b>{t.label}</b><span>{t.hint}</span></button>)}
@@ -314,7 +314,7 @@ function About({ def }: { def: ShaderDef }) {
       <div className="lab-settings plain">
         <Field label="Name" value={def.name} onSet={(name) => name.trim() && editShader({ ...def, name: name.trim() })} />
         <Field label="Group" value={def.category ?? ''} onSet={(s) => editShader({ ...def, category: s.trim() || undefined })} />
-        <Field label="Motion blur samples" num value={String(def.samples ?? 1)} onSet={(s) => { const n = Math.round(Number(s)); if (n >= 1 && n <= 64) editShader({ ...def, samples: n > 1 ? n : undefined }); }} />
+        <Field label="Blur samples" num value={String(def.samples ?? 1)} onSet={(s) => { const n = Math.round(Number(s)); if (n >= 1 && n <= 64) editShader({ ...def, samples: n > 1 ? n : undefined }); }} />
       </div>
     </>
   );

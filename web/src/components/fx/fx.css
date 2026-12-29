@@ -4,7 +4,7 @@
 .bt-btn.on { color: var(--accent); background: var(--accent-soft); }
 .bt-lines { position: absolute; inset: 0; pointer-events: none; }
 .bt-lines i { position: absolute; bottom: 0; width: 1px; height: 5px; background: var(--accent); opacity: 0.4; }
-.bt-lines i.bar { height: 9px; opacity: 0.95; }
+.bt-lines i.major { height: 9px; opacity: 0.95; }
 .bt-lines b { position: absolute; left: 3px; bottom: -1px; font: 600 8.5px var(--mono); color: var(--accent); }
 .bt-pop { width: 272px; }
 
@@ -30,7 +30,7 @@
 .lab-list-foot { display: flex; justify-content: space-between; }
 .lab-list-foot .btn { border-color: transparent; padding: 0 6px; gap: 5px; }
 .lab-new { position: relative; }
-.lab-new .menu { left: 0; right: auto; width: 264px; }
+.lab-new .menu { left: 0; right: auto; top: calc(100% + 4px); bottom: auto; width: 264px; max-height: none; }
 .lab-start { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 8px 10px; border-radius: 6px; text-align: left; }
 .lab-start span { font-size: 11px; color: var(--muted); white-space: normal; }
 .lab-start:hover { background: var(--panel-3); }
@@ -98,7 +98,7 @@
 .lab-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; font-size: 10.5px; color: var(--muted); }
 .lab-field.wide { grid-column: 1 / -1; }
 .lab-field span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.lab-field input, .lab-field select { width: 100%; min-width: 0; }
+.lab-field input, .lab-field select { width: 100%; min-width: 0; color: var(--text); font-size: 11.5px; }
 .lab-param-foot { display: flex; align-items: center; gap: 2px; }
 .lab-param-foot code { flex: 1; font: 10.5px var(--mono); color: var(--dim); user-select: text; }
 .lab-params .btn.full { margin-top: 8px; }
