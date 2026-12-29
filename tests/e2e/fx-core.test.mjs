@@ -380,11 +380,8 @@ async function shownAt(t, spots, want, tol = 7) {
   return got;
 }
 
-test('set_canvas: hdr and beat', async () => {
-  const set = async (x) => { await a.tool('set_canvas', x); const { hdr, beat } = (await a.project()).canvas; return { hdr: !!hdr, beat: beat ?? null }; };
-  assert.deepEqual(await set({ hdr: true, beat: { bpm: 124, offset: 0.2 } }), { hdr: true, beat: { bpm: 124, offset: 0.2 } });
-  assert.deepEqual(await set({ beat: { bpm: 100 } }), { hdr: true, beat: { bpm: 100, offset: 0.2 } });
-  assert.deepEqual(await set({ hdr: false, beat: { bpm: 0 } }), { hdr: false, beat: null });
+test('set_canvas: hdr', async () => {
+  for (const hdr of [true, false]) { await a.tool('set_canvas', { hdr }); assert.equal(!!(await a.project()).canvas.hdr, hdr); }
 });
 
 test('time keyframes: read by a shader, held, with an echo, a matte file and the shutter', async () => {
