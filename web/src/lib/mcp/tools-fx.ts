@@ -7,6 +7,7 @@ import { api } from '../api';
 import { editor, setProject } from '../editor';
 import { clipDur, collides, fpsOf, insertTrack, newClip, newTrack, projectDuration, toFrame, type Clip, type EffectRef, type ModelLook, type Project } from '../project';
 import { DEFAULT_MODEL } from '../project';
+import { GLSL_HELPERS } from '../effects';
 import { ShaderDef, isShaderId, shaderDefaults } from '../shaders';
 import { renderFrame } from '../../components/viewer/snapshot';
 import { checkDef } from '../fx/check';
@@ -63,7 +64,8 @@ const brief = (d: ShaderDef) => ({
 function guideText() {
   const parts = guide.split(/^## /m).slice(1).filter((s) => /^(Shader language|Where shaders are used)/.test(s)).map((s) => '## ' + s.trim());
   const pick = ['effect', 'transition'].map((id) => SHADER_TEMPLATES.find((t) => t.id === id)!.def);
-  return `${parts.join('\n\n')}\n\n## Examples (arguments of create_shader)\n${pick.map((d) => JSON.stringify({ name: d.name, kind: d.kind, params: d.params }) + '\nglsl:\n' + d.glsl).join('\n\n')}`;
+  const helpers = [...GLSL_HELPERS.matchAll(/^(?:float|vec[234]|mat[234])\s+\w+\s*\([^)]*\)/gm)].map((m) => m[0]);
+  return `${parts.join('\n\n')}\n\nHelpers that are always there: ${helpers.join('; ')}; vec2 canvasUV(vec2 uv) (where a point of this picture sits on the canvas).\n\n## Examples (arguments of create_shader)\n${pick.map((d) => JSON.stringify({ name: d.name, kind: d.kind, params: d.params }) + '\nglsl:\n' + d.glsl).join('\n\n')}`;
 }
 
 /** A place for a new clip: the track asked for, a free one, or a new one. */

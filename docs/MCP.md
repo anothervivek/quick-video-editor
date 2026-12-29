@@ -65,7 +65,7 @@ Long tasks report progress (`notifications/progress`) when the client sends a pr
 
 ### Save tokens (lean mode, on by default)
 
-Listing all 131 tools costs a client about 24k tokens of context before it does anything. With **Settings → AI assistants → Save tokens** on, the server lists only the ~22 core tools (timeline, clips, text, effects, captions, silences, frames, export, undo) plus two helpers, about 6.7k tokens:
+Listing all 149 tools costs a client about 32k tokens of context before it does anything. With **Settings → AI assistants → Save tokens** on, the server lists only the ~25 core tools (timeline, clips, text, effects, shaders, keyframes, batches, captions, silences, frames, export, undo) plus two helpers, about 8.8k tokens:
 
 - `find_tools`: search the rest by keyword (`query: "color grade"`) or get full schemas by name (`names: ["auto_color"]`). With no arguments it lists every tool as a one-line signature.
 - `run_tool`: run any tool by name with its arguments. Undo, history labels, validation and the activity log work exactly as for a listed tool.

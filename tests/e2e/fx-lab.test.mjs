@@ -6,7 +6,11 @@ import fs from 'node:fs';
 import { start } from './features-app.mjs';
 
 let a;
-before(async () => { a = await start({ media: ['landscape.mp4', 'photo.jpg'] }); });
+before(async () => { a = await start({
+  media: ['landscape.mp4', 'photo.jpg'],
+  // A click every half second, the first at 0.3 s: 120 bpm.
+  make: { 'clicks.wav': ['-f', 'lavfi', '-i', "aevalsrc='if(gte(t,0.3),sin(2*PI*180*t)*exp(-mod(t-0.3,0.5)*30),0)':s=44100:d=20"] },
+}); });
 after(() => a?.close());
 
 const RED = { name: 'Red', kind: 'effect', params: [{ key: 'amount', min: 0, max: 1, def: 1 }], glsl: 'vec4 effect(vec2 uv) {\n  return mix(src(uv), vec4(1.0, 0.0, 0.0, 1.0), u_amount);\n}' };
@@ -238,4 +242,47 @@ test('clips catch the beat, unless beat snapping is off', async () => {
   await undo();
   assert.ok(Math.abs(await drag(86) - 1.4333) < 0.02, 'free');
   await page.evaluate(() => localStorage.removeItem('qve.beatSnap'));
+});
+
+test('the tempo comes from the song', async () => {
+  await a.reset();
+  assert.ok((await a.call('set_beat_grid', { from_song: true })).err, 'no music yet');
+  await a.add('clicks.wav', { start: 0 });
+  const { bpm, offset } = (await a.tool('set_beat_grid', { from_song: true })).data;
+  assert.ok(Math.abs(bpm - 120) < 0.3, `${bpm} bpm`);
+  assert.ok(Math.abs(offset - 0.3) < 0.04, `first beat at ${offset}`);
+  await a.tool('set_beat_grid', { off: true });
+  assert.equal((await a.project()).canvas.beat, undefined);
+});
+
+test('cards of my shaders: dropped on the timeline, the Lab from the palette, and what assistants are told', async () => {
+  await a.reset();
+  const { page } = a;
+  const V = await a.add('landscape.mp4');
+  await a.tool('create_shader', RED);
+  await page.evaluate(() => window.__qveDebug.editor.set({ leftTab: 'effects' }));
+  const card = page.locator('.lib-card', { hasText: 'Red' }).first();
+  await card.waitFor();
+  const n = await steps();
+  const lane = await page.locator('.tl-new').boundingBox();
+  await card.dragTo(page.locator('.tl-new'), { targetPosition: { x: 400, y: lane.height / 2 } });
+  const layer = (await a.project()).clips.find((c) => c.kind === 'effect');
+  assert.equal(layer?.effect.id, 'sh:red');
+  assert.equal(await steps(), n + 1);
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.getByPlaceholder(/Search commands/).fill('shader lab');
+  await page.keyboard.press('Enter');
+  await page.getByTestId('shader-lab').waitFor();
+  await page.keyboard.press('Escape');
+  const r = await a.tool('shader_guide');
+  assert.match(r.text, /uProgress/);
+  assert.match(r.text, /Helpers that are always there: .*luma/);
+  assert.match(r.text, /vec4 transition\(vec2 uv\)/);
+  // Transition params may be keyed before the cut.
+  const I = await a.add('photo.jpg');
+  await a.tool('create_shader', { name: 'Mix', kind: 'transition', params: [{ key: 'k', def: 0.5 }], glsl: 'vec4 transition(vec2 uv) { return mix(from(uv), to(uv), u_k); }' });
+  await a.tool('apply_transition', { transition_id: 'sh:mix', clip_id: I, duration: 1 });
+  await a.tool('set_keyframes', { clip_id: I, property: 'transition.params.k', keyframes: [{ time: -0.5, value: 0 }, { time: 0.5, value: 1, ease: 'custom', bezier: [0.2, 0, 0.1, 1] }] });
+  assert.deepEqual((await clip(I)).kf['transition.params.k'].map((k) => k.t), [-0.5, 0.5]);
+  assert.ok((await a.call('set_keyframes', { clip_id: V, property: 'x', keyframes: [{ time: -0.5, value: 0 }] })).err);
 });
