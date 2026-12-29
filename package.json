@@ -3,7 +3,7 @@
   "productName": "Quick Video Editor",
   "private": true,
   "license": "MIT",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "description": "Desktop video editor: multi-track timeline, LUT color grading and stabilization",
   "author": "anothervivek",
   "type": "module",
