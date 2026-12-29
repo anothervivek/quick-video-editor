@@ -45,6 +45,9 @@
 .tl-row.main .tl-lane { background: #131318; }
 
 /* ---------- clips ---------- */
+.tl-clip.model { background: #17262e; box-shadow: inset 0 0 0 1px #5cc3ee40; }
+.tl-clip.model .tl-label { color: #cdeefd; }
+.tl-model { position: absolute; right: 0; top: 0; height: 100%; opacity: 0.85; pointer-events: none; mask-image: linear-gradient(90deg, transparent, #000 40%); }
 .tl-clip.sticker { background: #2b1d2e; box-shadow: inset 0 0 0 1px #ff6bd040; }
 .tl-clip.effect { background: linear-gradient(90deg, #3a2353, #2a1f45); box-shadow: inset 0 0 0 1px #bf5af260; }
 .tl-clip.effect .tl-label { top: 50%; transform: translateY(-50%); color: #e5c6ff; }

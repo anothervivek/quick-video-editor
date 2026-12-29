@@ -8,7 +8,9 @@ import { editor, ensureLuts, getLut, toast } from '../../lib/editor';
 import * as engine from '../../lib/engine';
 import { bakeGrade, finishUniforms } from '../../lib/grade';
 import { Renderer } from '../../lib/renderer';
-import { ComposeState, SourceProvider, composeFrame } from '../../lib/compose';
+import { ComposeState, SourceProvider, composeFrame, timing } from '../../lib/compose';
+import { flattenProject } from '../../lib/compound';
+import { prepareModels } from '../../lib/model3d';
 import { Clip, Project, clipEnd } from '../../lib/project';
 import { exportSegmenter, needsMatte } from '../../lib/matte';
 import { stabUrl } from '../../lib/stabilize';
@@ -51,7 +53,9 @@ export async function renderFrame(opts: { project?: Project; t?: number; maxSide
   const s = editor.get();
   const p = opts.project ?? s.project;
   const t = opts.t ?? s.time;
-  await Promise.all([ensureLuts(p, s.params), ensureFonts(p)]);
+  // A model that can't be read is left out of the picture, like a missing photo.
+  const models = timing(flattenProject(p)).shown.filter((x) => x.clip.kind === 'model' && t >= x.from && t < x.to).map((x) => x.clip);
+  await Promise.all([ensureLuts(p, s.params), ensureFonts(p), prepareModels(models).catch(() => {})]);
   const k = opts.maxSide ? Math.min(1, opts.maxSide / Math.max(p.canvas.w, p.canvas.h)) : 1;
   const W = Math.max(2, Math.round(p.canvas.w * k)), H = Math.max(2, Math.round(p.canvas.h * k));
   const fps = p.canvas.fps || 30;

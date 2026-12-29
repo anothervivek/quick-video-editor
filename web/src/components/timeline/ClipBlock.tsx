@@ -1,5 +1,5 @@
 import { memo, useEffect, useState } from 'react';
-import { Activity, AudioLines, Diamond, EyeOff, Layers, Link2, Repeat, Snowflake, Sparkles, Type, VolumeX } from 'lucide-react';
+import { Activity, AudioLines, Box, Diamond, EyeOff, Layers, Link2, Repeat, Snowflake, Sparkles, Type, VolumeX } from 'lucide-react';
 import { useEditor } from '../../lib/editor';
 import { seek } from '../../lib/actions';
 import { api, MediaItem } from '../../lib/api';
@@ -16,6 +16,7 @@ import { fmtTime } from '../Controls';
 import { Stabilize } from '../Icons';
 import { useClipBeats } from '../../lib/audio/beatgrid';
 import { Waveform } from './Waveform';
+import { ModelThumb } from '../ModelThumb';
 import { VolumeLine } from './VolumeLine';
 import { useAudioView } from '../../lib/audio/actions';
 import { audioOf, fxDef } from '../../lib/audio/fx';
@@ -97,6 +98,7 @@ export const ClipBlock = memo(function ClipBlock({ clip, pps, selected, focus, i
       {w >= BARE_W && <>
       {clip.kind === 'video' && item && <Filmstrip clip={clip} item={item} pps={pps} from={from} to={to} h={inner} />}
       {clip.kind === 'image' && item && <div className="tl-image" style={{ backgroundImage: `url(${api.thumbUrl(item.name)})` }} />}
+      {clip.kind === 'model' && item && !item.error && w > 60 && <ModelThumb name={item.name} className="tl-model" />}
       {clip.kind === 'audio' && item && <Waveform clip={clip} pps={pps} drawPps={drawPps} from={from} to={to} height={Math.max(8, inner - 18)} />}
       {clip.kind === 'audio' && item && <BeatTicks clip={clip} pps={pps} from={from} to={to} duration={item.duration} />}
       {clip.kind === 'video' && item?.hasAudio && !clip.freeze && <Waveform clip={clip} pps={pps} drawPps={drawPps} from={from} to={to} height={tall ? 30 : 15} band={tall ? 30 : 15} />}
@@ -107,6 +109,7 @@ export const ClipBlock = memo(function ClipBlock({ clip, pps, selected, focus, i
       {clip.fadeOut > 0 && <i className="tl-fade out" style={{ width: Math.min(w, clip.fadeOut * pps) }} />}
       <span className="tl-label">
         {clip.kind === 'text' && <Type size={11} strokeWidth={2} />}
+        {clip.kind === 'model' && <Box size={11} strokeWidth={2} />}
         {clip.kind === 'effect' && <Sparkles size={11} strokeWidth={2} />}
         {clip.kind === 'compound' && <Layers size={11} strokeWidth={2} />}
         {clip.group && <Link2 size={10} strokeWidth={2.2} className="tlx-group-ico" />}
@@ -166,7 +169,7 @@ export const ClipBlock = memo(function ClipBlock({ clip, pps, selected, focus, i
   );
 });
 
-const NEST_COLORS: Record<string, string> = { video: '#3d7ea6', image: '#3f8f6b', text: '#c9a227', audio: '#2f9e6e', sticker: '#b0559a', effect: '#7d55c7', compound: '#5a6a8a' };
+const NEST_COLORS: Record<string, string> = { video: '#3d7ea6', image: '#3f8f6b', text: '#c9a227', audio: '#2f9e6e', sticker: '#b0559a', effect: '#7d55c7', compound: '#5a6a8a', shader: '#7d55c7', model: '#4a86a8' };
 
 /** A compound clip's content in miniature: one thin row per nested track. */
 function NestView({ clip, seq, pps, from, to, h }: { clip: Clip; seq: Sequence; pps: number; from: number; to: number; h: number }) {

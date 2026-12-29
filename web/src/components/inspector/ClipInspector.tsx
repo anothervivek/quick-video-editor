@@ -1,8 +1,8 @@
 import { ReactNode, useLayoutEffect, useState } from 'react';
-import { AudioLines, Gauge, Move, Orbit, Scissors, Shapes, SlidersHorizontal, Sparkles, Type } from 'lucide-react';
+import { AudioLines, Box, Gauge, Move, Orbit, Scissors, Shapes, SlidersHorizontal, Sparkles, Type } from 'lucide-react';
 import { createStore, useStore } from '../../lib/store';
 import { useEditor } from '../../lib/editor';
-import { Clip, DEFAULT_ADJUST, clipDur, clipEnd, isFilter } from '../../lib/project';
+import { Clip, DEFAULT_ADJUST, DEFAULT_MODEL, clipDur, clipEnd, isFilter } from '../../lib/project';
 import { effectName } from '../../lib/timeline-actions';
 import { fmtTime } from '../Controls';
 import { tabKeys } from '../focus';
@@ -16,14 +16,16 @@ import { MaskTab } from './MaskTab';
 import { CutoutTab } from './CutoutTab';
 import { EffectsTab, EffectClipPanel } from './EffectsTab';
 import { AudioTab } from './AudioTab';
+import { ModelTab } from './ModelTab';
 import { ShapePanel } from './ShapePanel';
 import { audioChanged } from '../../lib/audio/fx';
 import { compoundName } from '../../lib/compound';
 import './inspector.css';
 
-export type SubTab = 'text' | 'basic' | 'speed' | 'animation' | 'adjust' | 'mask' | 'cutout' | 'effects' | 'audio';
+export type SubTab = 'model' | 'text' | 'basic' | 'speed' | 'animation' | 'adjust' | 'mask' | 'cutout' | 'effects' | 'audio';
 
 const SUBTABS: Record<SubTab, { label: string; icon: ReactNode }> = {
+  model: { label: '3D', icon: <Box size={15} /> },
   text: { label: 'Text', icon: <Type size={15} /> },
   basic: { label: 'Basic', icon: <Move size={15} /> },
   speed: { label: 'Speed', icon: <Gauge size={15} /> },
@@ -44,6 +46,7 @@ export function subTabsFor(c: Clip, hasAudio: boolean): SubTab[] {
     case 'text': return ['text', 'basic', 'animation', 'effects'];
     case 'audio': return ['audio', 'speed'];
     case 'compound': return ['basic', 'animation', 'adjust', 'mask', 'effects'];
+    case 'model': return ['model', 'basic', 'animation', 'adjust', 'mask', 'effects'];
     default: return [];
   }
 }
@@ -52,6 +55,7 @@ export function subTabsFor(c: Clip, hasAudio: boolean): SubTab[] {
 function changed(c: Clip, t: SubTab): boolean {
   const kf = (pred: (p: string) => boolean) => Object.keys(c.kf ?? {}).some(pred);
   switch (t) {
+    case 'model': return kf((p) => p.startsWith('model.')) || (Object.keys(c.model ?? {}) as (keyof typeof DEFAULT_MODEL)[]).some((k) => c.model![k] !== DEFAULT_MODEL[k]);
     case 'basic': return c.x !== 0.5 || c.y !== 0.5 || c.scale !== 100 || c.rotation !== 0 || c.opacity !== 100 || c.flipH || c.flipV || c.blend !== 'normal'
       || (c.crop && c.crop.l + c.crop.t + c.crop.r + c.crop.b > 0) || c.stabilize !== 'off' || kf((p) => !p.includes('.') && p !== 'volume');
     case 'speed': return c.speed !== 1 || !!c.curve || c.reverse || c.freeze;
@@ -105,6 +109,7 @@ export function ClipInspector({ clip }: { clip: Clip }) {
       )}
       <div className="subtab-body" key={sub}>
         {clip.kind === 'effect' && <EffectClipPanel clip={clip} />}
+        {sub === 'model' && <ModelTab clip={clip} />}
         {sub === 'text' && clip.text && <TextInspector clip={clip} />}
         {sub === 'basic' && clip.sticker?.startsWith('qs:') && <ShapePanel clip={clip} />}
         {sub === 'basic' && <BasicTab clip={clip} />}
