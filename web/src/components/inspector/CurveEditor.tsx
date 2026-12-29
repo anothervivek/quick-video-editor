@@ -15,6 +15,7 @@ import { editor, setProject, useEditor } from '../../lib/editor';
 import { seek } from '../../lib/actions';
 import { EASE_BEZIER, keyBezier, keyframeValue } from '../../lib/anim';
 import { Bezier, Clip, Ease, Keyframe, clipDur } from '../../lib/project';
+import { insertKey, mediaLength, remapOff, withTimeKeys } from '../../lib/time-remap';
 import { useDialog } from '../focus';
 import { localTime, patchPath } from './keyframes';
 import './CurveEditor.css';
@@ -24,7 +25,7 @@ import { snapBeats } from '../../lib/fx/beat-view';
 // ---------------------------------------------------------------- property names and units
 
 const NAMES: Record<string, string> = {
-  x: 'Position X', y: 'Position Y', scale: 'Scale', rotation: 'Rotation', opacity: 'Opacity', volume: 'Volume',
+  x: 'Position X', y: 'Position Y', scale: 'Scale', rotation: 'Rotation', opacity: 'Opacity', volume: 'Volume', time: 'Source time',
   'mask.cx': 'Mask X', 'mask.cy': 'Mask Y', 'mask.w': 'Mask width', 'mask.h': 'Mask height', 'mask.rot': 'Mask rotation',
   'mask.feather': 'Mask feather', 'mask.round': 'Mask corners',
 };
@@ -36,7 +37,7 @@ export function propName(path: string): string {
 /** Fractions of the canvas / layer are shown as %. */
 const PCT = new Set(['x', 'y', 'mask.cx', 'mask.cy', 'mask.w', 'mask.h']);
 const viewK = (path: string) => (PCT.has(path) ? 100 : 1);
-const unit = (path: string) => (PCT.has(path) || path === 'scale' || path === 'opacity' || path === 'volume' ? '%' : path.endsWith('rotation') || path.endsWith('.rot') ? '°' : '');
+const unit = (path: string) => (PCT.has(path) || path === 'scale' || path === 'opacity' || path === 'volume' ? '%' : path.endsWith('rotation') || path.endsWith('.rot') ? '°' : path === 'time' ? ' s' : '');
 
 const COLORS = ['#20d0da', '#ffb340', '#ff6b9a', '#8ad46b', '#b58cff', '#5ab0ff', '#ffd60a', '#ff8a5c'];
 
@@ -169,6 +170,7 @@ export function CurveEditor({ clipId, paths, title, onClose }: { clipId: string;
       ...p,
       clips: p.clips.map((c) => {
         if (c.id !== clipId) return c;
+        if (active === 'time') return withTimeKeys(c, next.map((q) => ({ ...q, v: Math.max(0, Math.min(mediaLength(c), q.v)) })));
         const kf = { ...c.kf };
         if (next.length) kf[active] = next;
         else delete kf[active];
@@ -182,6 +184,10 @@ export function CurveEditor({ clipId, paths, title, onClose }: { clipId: string;
     const ks = c.kf?.[active] ?? [];
     const next = ks.filter((_, i) => !ids.includes(i));
     if (!next.length) {
+      if (active === 'time') { // back to a constant speed
+        setProject((p) => ({ ...p, clips: p.clips.map((x) => (x.id === clipId ? remapOff(x, mediaLength(x)) : x)) }));
+        return onClose();
+      }
       // The last keyframe gone: its value stays as the property's base value.
       const v = ks[ks.length - 1]?.v ?? 0;
       const kf = { ...c.kf };
@@ -331,7 +337,8 @@ export function CurveEditor({ clipId, paths, title, onClose }: { clipId: string;
     const onCurve = keys.length ? keyframeValue(keys, t) : V(p.y);
     const v = Math.abs(Y(onCurve) - p.y) < 10 ? onCurve : snapV(V(p.y), []);
     const prev = [...keys].reverse().find((x) => x.t < t);
-    const next = [...keys, { t, v, ease: prev?.ease === 'hold' ? 'hold' as const : 'inout' as const }].sort((a, b) => a.t - b.t);
+    // Source time runs on through a key put on its line.
+    const next = active === 'time' && v === onCurve ? insertKey(keys, t) : [...keys, { t, v, ease: prev?.ease === 'hold' ? 'hold' as const : 'inout' as const }].sort((a, b) => a.t - b.t);
     writeKeys(next);
     setSel([next.findIndex((x) => x.t === t)]);
   };

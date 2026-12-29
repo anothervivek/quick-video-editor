@@ -13,20 +13,27 @@ import { drawnClips } from '../../lib/inputs';
 import { prepareSources } from '../../lib/sources';
 import { Clip, Project } from '../../lib/project';
 import { exportSegmenter, needsMatte } from '../../lib/matte';
+import { smoothSource } from '../../lib/ai/smooth';
+import { frameAt, lastFrame, readRate } from '../../lib/frame-stream';
 import { stabUrl } from '../../lib/stabilize';
 import { revUrl } from '../../lib/reverse';
 import { fmtTime } from '../Controls';
 
 interface Raw { data: Uint8Array; w: number; h: number }
 
-async function fetchFrame(c: Clip, src: number, fps: number, maxSide = 4096): Promise<Raw | null> {
+async function fetchFrame(c: Clip, src: number, maxSide = 4096): Promise<Raw | null> {
   const s = editor.get();
   const m = s.media.find((x) => x.name === c.media);
   if (!m || !m.width) return null;
   const k = Math.min(1, maxSide / Math.max(m.width, m.height));
   const w = Math.max(2, Math.round(m.width * k)), h = Math.max(2, Math.round(m.height * k));
-  const q: Record<string, string | number> = { media: m.name, from: Math.max(0, src), dur: 1 / fps, fps, w, h };
-  if (c.reverse && revUrl(c)) { q.reverse = 1; q.from = Math.max(0, m.duration - src); }
+  // The very frame of the file the export picks for this moment, from the same copy.
+  const reversed = c.reverse && !!revUrl(c), copy = reversed ? null : smoothSource(c);
+  const fps = readRate(m, copy), zero = copy?.offset ?? 0;
+  const i = frameAt({ zero, fps, last: lastFrame(m.duration, zero, fps) }, reversed ? m.duration - src : src);
+  const q: Record<string, string | number> = { media: m.name, from: (zero + i / fps).toFixed(6), dur: 1 / fps, fps, w, h };
+  if (reversed) q.reverse = 1;
+  else if (copy) { q.smooth = copy.frames; if (copy.stab) q.stab = copy.stab; }
   else if (c.stabilize !== 'off' && stabUrl(c)) q.stab = c.stabilize;
   const res = await fetch(api.framesUrl(q));
   if (!res.ok) return null;
@@ -37,10 +44,10 @@ async function fetchFrame(c: Clip, src: number, fps: number, maxSide = 4096): Pr
 
 /** The source frames of `want`, a few at a time. */
 export async function fetchFrames(want: Map<string, { clip: Clip; src: number }>, maxSide = 4096, go: () => boolean = () => true): Promise<Map<string, Raw>> {
-  const out = new Map<string, Raw>(), todo = [...want], fps = editor.get().project.canvas.fps || 30;
+  const out = new Map<string, Raw>(), todo = [...want];
   await Promise.all(Array.from({ length: 4 }, async () => {
     for (let next = todo.shift(); next && go(); next = todo.shift()) {
-      const f = await fetchFrame(next[1].clip, next[1].src, fps, maxSide);
+      const f = await fetchFrame(next[1].clip, next[1].src, maxSide);
       if (f) out.set(next[0], f);
     }
   }));

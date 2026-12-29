@@ -301,3 +301,21 @@ test('a 3D model over MCP: placed, animated on the beat, and checked', async () 
   assert.ok((await a.call('set_keyframes', { clip_id: id, property: 'model.material', keyframes: [{ time: 0, value: 1 }] })).err);
   assert.ok((await a.call('add_model', { media: 'cube.glb', look: { material: 'gold' } })).err);
 });
+
+test('time keys in a batch take over from the speed, like set_keyframes', async () => {
+  await a.reset();
+  const V = await a.add('landscape.mp4', { start: 0, source_in: 1, duration: 4 });
+  await a.tool('set_clip_properties', { clip_ids: [V], properties: { speed: 2 } });
+  const keys = [{ time: 0, value: 3 }, { time: 1, value: 1 }, { time: 2, value: 1.5 }];
+  await a.tool('set_keyframes_batch', { tracks: [{ clip_id: V, property: 'time', keyframes: keys }, { clip_id: V, property: 'scale', keyframes: [{ time: 0, value: 100 }, { time: 2, value: 120 }] }] });
+  const one = await clip(V);
+  assert.deepEqual([one.speed, one.in, one.out], [1, 0, 2]);
+  assert.deepEqual(one.kf.time.map((k) => [k.t, k.v, k.ease]), [[0, 3, 'linear'], [1, 1, 'linear'], [2, 1.5, 'linear']]);
+  assert.equal(one.kf.scale.length, 2);
+  await undo();
+  await a.tool('set_keyframes', { clip_id: V, property: 'time', keyframes: keys });
+  assert.deepEqual((await clip(V)).kf.time, one.kf.time);
+  assert.ok((await a.call('set_keyframes_batch', { tracks: [{ clip_id: V, property: 'time', keyframes: [{ time: 0, value: 900 }] }] })).err);
+  await a.tool('set_keyframes_batch', { tracks: [{ clip_id: V, property: 'time', mode: 'clear' }] });
+  assert.equal((await clip(V)).kf.time, undefined);
+});

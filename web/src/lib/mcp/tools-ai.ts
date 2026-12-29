@@ -4,8 +4,8 @@
 
 import { editor, setProject } from '../editor';
 import { select } from '../actions';
-import { Clip, clipEnd, ASPECT_PRESETS, projectDuration } from '../project';
-import { localTimeOf } from '../anim';
+import { Clip, clipEnd, ASPECT_PRESETS, projectDuration, soundless } from '../project';
+import { localTimeOf, sourceSpan } from '../anim';
 import { mainTrack } from '../timeline-actions';
 import {
   CAPTION_STYLES, CaptionOptions, CAPTION_POSITIONS, DEFAULT_CAPTION_OPTIONS, LANGUAGES, captionClips, clearCaptions,
@@ -30,14 +30,14 @@ const hasAudio = (c: Clip) => c.kind === 'audio' || (c.kind === 'video' && !!edi
 /** Talking clips to work on: the given ids, or the main track's clips with sound (else every clip with sound). */
 function speechClips(idList?: string[]): Clip[] {
   if (idList) {
-    const c = findClips(idList).filter((x) => x.media && !x.freeze && (x.kind === 'video' || x.kind === 'audio'));
+    const c = findClips(idList).filter((x) => x.media && !soundless(x) && (x.kind === 'video' || x.kind === 'audio'));
     if (!c.length) fail('Those clips have no sound to analyze (video or audio clips only)');
     return c;
   }
   const p = P();
   const main = mainTrack(p);
-  let c = p.clips.filter((x) => x.track === main?.id && x.media && !x.freeze && hasAudio(x));
-  if (!c.length) c = p.clips.filter((x) => x.media && !x.freeze && hasAudio(x));
+  let c = p.clips.filter((x) => x.track === main?.id && x.media && !soundless(x) && hasAudio(x));
+  if (!c.length) c = p.clips.filter((x) => x.media && !soundless(x) && hasAudio(x));
   if (!c.length) fail('No clip with sound on the timeline');
   return c.sort((a, b) => b.start - a.start); // last first: cuts don't move clips still to do
 }
@@ -195,8 +195,9 @@ defineTools([
     run: async (a) => {
       const c = findClip(a.clip_id);
       if (c.kind !== 'video' || !c.media) fail('detect_scenes needs a video clip');
-      const { cuts } = await aiApi.scenes(c.media!, c.in, c.out, a.sensitivity ?? 0.3);
-      const times = cuts.filter((t) => t > c.in + 0.05 && t < c.out - 0.05).map((t) => r3(c.start + localTimeOf(c, t)));
+      const { from, to } = sourceSpan(c);
+      const { cuts } = await aiApi.scenes(c.media!, from, to, a.sensitivity ?? 0.3);
+      const times = cuts.filter((t) => t > from + 0.05 && t < to - 0.05).map((t) => r3(c.start + localTimeOf(c, t)));
       return reply(`${times.length} scene change(s) in ${c.id}`, times);
     },
   },

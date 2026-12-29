@@ -1,9 +1,9 @@
 import { memo, useEffect, useState } from 'react';
-import { Activity, Aperture, AudioLines, Box, Diamond, EyeOff, Layers, Link2, Repeat, Snowflake, Sparkles, Type, VolumeX } from 'lucide-react';
+import { Activity, Aperture, AudioLines, Box, Diamond, EyeOff, Layers, Link2, Repeat, Snowflake, Sparkles, Type, VolumeX, History } from 'lucide-react';
 import { editor, useEditor } from '../../lib/editor';
 import { seek } from '../../lib/actions';
 import { api, MediaItem } from '../../lib/api';
-import { Clip, Sequence, clipDur, clipEnd } from '../../lib/project';
+import { Clip, Sequence, clipDur, clipEnd, atSpeed, remapped, soundless } from '../../lib/project';
 import { ALT_KEY } from '../../lib/keymap';
 import { colorById } from '../../lib/track-tools';
 import { keyframeTimes, sourceTimeAt } from '../../lib/anim';
@@ -80,9 +80,9 @@ export const ClipBlock = memo(function ClipBlock({ clip, pps, selected, focus, i
   const inner = height - 4;
   const narrow = w < 44;
   const kfs = focus ? keyframeTimes(clip).filter((t) => t >= -1e-3 && t <= dur + 1e-3 && t * pps >= from && t * pps <= to) : [];
-  const timed = (clip.kind === 'video' || clip.kind === 'audio') && !clip.freeze;
-  const speedBadge = timed && (clip.curve && clip.curve.length >= 2 ? 'curve' : Math.abs((clip.speed || 1) - 1) > 1e-3 ? fmtSpeed(clip.speed) : null);
-  const tip = [label, fmtTime(dur), speedBadge === 'curve' ? 'speed curve' : speedBadge, clip.reverse && 'reversed', clip.freeze && 'freeze frame',
+  const remap = remapped(clip);
+  const speedBadge = atSpeed(clip) && (clip.curve && clip.curve.length >= 2 ? 'curve' : Math.abs((clip.speed || 1) - 1) > 1e-3 ? fmtSpeed(clip.speed) : null);
+  const tip = [label, fmtTime(dur), speedBadge === 'curve' ? 'speed curve' : speedBadge, clip.reverse && 'reversed', clip.freeze && 'freeze frame', remap && 'time remap',
     clip.disabled && 'disabled', clip.group && `grouped (${ALT_KEY}-click to pick one part)`, clip.kind === 'compound' && 'double-click to open', locked && 'track locked'].filter(Boolean).join(' · ');
 
   return (
@@ -102,7 +102,7 @@ export const ClipBlock = memo(function ClipBlock({ clip, pps, selected, focus, i
       {clip.kind === 'model' && item && !item.error && w > 60 && <ModelThumb name={item.name} className="tl-model" />}
       {clip.kind === 'audio' && item && <Waveform clip={clip} pps={pps} drawPps={drawPps} from={from} to={to} height={Math.max(8, inner - 18)} />}
       {clip.kind === 'audio' && item && <BeatTicks clip={clip} pps={pps} from={from} to={to} duration={item.duration} />}
-      {clip.kind === 'video' && item?.hasAudio && !clip.freeze && <Waveform clip={clip} pps={pps} drawPps={drawPps} from={from} to={to} height={tall ? 30 : 15} band={tall ? 30 : 15} />}
+      {clip.kind === 'video' && item?.hasAudio && !soundless(clip) && <Waveform clip={clip} pps={pps} drawPps={drawPps} from={from} to={to} height={tall ? 30 : 15} band={tall ? 30 : 15} />}
       {clip.kind === 'sticker' && clip.sticker && <StickerStrip id={clip.sticker} width={w} from={from} to={to} h={inner} />}
       {clip.kind === 'compound' && seq && <NestView clip={clip} seq={seq} pps={pps} from={from} to={to} h={inner} />}
       {color && <i className="tlx-label-bar" />}
@@ -118,7 +118,7 @@ export const ClipBlock = memo(function ClipBlock({ clip, pps, selected, focus, i
         {clip.disabled && <EyeOff size={11} strokeWidth={2} />}
         {label}
       </span>
-      {!narrow && (speedBadge || clip.reverse || clip.freeze || st || (clip.smooth && clip.smooth !== 'off') || audioOf(clip).mute || audioOf(clip).fx.length > 0 || clip.effects.length > 0) && (
+      {!narrow && (speedBadge || remap || clip.reverse || clip.freeze || st || (clip.smooth && clip.smooth !== 'off') || audioOf(clip).mute || audioOf(clip).fx.length > 0 || clip.effects.length > 0) && (
         <span className="tlx-badges">
           {clip.effects.length > 0 && clip.kind !== 'effect' && (
             <span className="tlx-badge tlx-fx-badge" title={'Effects: ' + effectNames(editor.get().project, clip).join(', ')}>
@@ -128,6 +128,7 @@ export const ClipBlock = memo(function ClipBlock({ clip, pps, selected, focus, i
           {audioOf(clip).mute && <span className="tlx-badge" title="Clip muted"><VolumeX size={10} strokeWidth={2.2} /></span>}
           {audioOf(clip).fx.some((e) => e.on) && <span className="tlx-badge ax-fx-badge" title={'Audio effects: ' + audioOf(clip).fx.filter((e) => e.on).map((e) => fxDef(e.id)?.name ?? e.id).join(', ')}><AudioLines size={10} strokeWidth={2.2} /></span>}
           {clip.freeze && <span className="tlx-badge" title="Freeze frame"><Snowflake size={10} strokeWidth={2.2} /></span>}
+          {remap && <span className="tlx-badge" title="Time remap"><History size={10} strokeWidth={2.2} /></span>}
           {speedBadge === 'curve' && <span className="tlx-badge" title="Speed curve"><Activity size={10} strokeWidth={2.2} /></span>}
           {speedBadge && speedBadge !== 'curve' && <span className="tlx-badge num" title="Speed">{speedBadge}</span>}
           {clip.reverse && (
@@ -155,7 +156,7 @@ export const ClipBlock = memo(function ClipBlock({ clip, pps, selected, focus, i
           onClick={(e) => { e.stopPropagation(); seek(clip.start + t); }}
         ><Diamond size={9} strokeWidth={2.4} /></button>
       ))}
-      {focus && !locked && w > 50 && inner >= 28 && (clip.kind === 'audio' || (clip.kind === 'video' && item?.hasAudio && !clip.freeze)) && !audioOf(clip).mute && (
+      {focus && !locked && w > 50 && inner >= 28 && (clip.kind === 'audio' || (clip.kind === 'video' && item?.hasAudio && !soundless(clip))) && !audioOf(clip).mute && (
         <VolumeLine clip={clip} pps={pps} height={inner} from={from} to={to} onMove={(e) => h.current.move(e, clip)} />
       )}
       {focus && clip.kind !== 'effect' && w > 40 && (

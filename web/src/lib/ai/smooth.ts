@@ -8,8 +8,9 @@
 
 import { createStore, useStore } from '../store';
 import { editor, toast } from '../editor';
-import type { Clip } from '../project';
-import { stabUrl } from '../stabilize';
+import { Clip, clipDur, remapped } from '../project';
+import { ensureStab, stabKey, stabUrl } from '../stabilize';
+import { sourceSpan, speedAt } from '../anim';
 
 export interface SmoothStatus {
   state: 'none' | 'waiting' | 'running' | 'done' | 'error';
@@ -33,8 +34,17 @@ export interface SmoothNeed {
 
 const store = createStore<{ map: Record<string, SmoothStatus> }>({ map: {} });
 
-/** Slowest speed the clip plays at. */
+/** Slower than this counts as standing still: nothing to draw in between. */
+const STILL = 0.02;
+
+/** Slowest speed the clip plays at (while it moves). */
 export function minSpeed(c: Clip): number {
+  if (remapped(c)) {
+    const dur = clipDur(c), n = Math.max(2, Math.ceil(dur * 60));
+    let min = Infinity;
+    for (let i = 0; i < n; i++) { const v = Math.abs(speedAt(c, (dur * i) / n)); if (v > STILL) min = Math.min(min, v); }
+    return min;
+  }
   if (c.curve && c.curve.length >= 2) return Math.max(0.01, Math.min(...c.curve.map((p) => p.y)));
   return Math.max(0.01, c.speed || 1);
 }
@@ -56,9 +66,11 @@ export function smoothNeed(c: Clip): SmoothNeed | null {
   if (!item) return null;
   const srcFps = Math.min(120, item.fps || 30);
   const outFps = s.project.canvas.fps || 30;
-  const mult = Math.max(2, Math.min(8, Math.ceil(outFps / (minSpeed(c) * srcFps) - 1e-3)));
+  // Time keyframes ease to a stop: as many frames as can be read back (frame-stream.ts readRate).
+  const most = remapped(c) ? Math.max(2, Math.min(10, Math.floor(240 / srcFps + 1e-3))) : 8;
+  const mult = Math.max(2, Math.min(most, Math.ceil(outFps / (minSpeed(c) * srcFps) - 1e-3)));
   // Whole half-seconds around the used span, so small trims reuse the same copy.
-  const a = Math.min(c.in, c.out), b = Math.max(c.in, c.out);
+  const { from: a, to: b } = sourceSpan(c);
   const from = Math.max(0, Math.floor((a - 0.1) * 2) / 2);
   const to = Math.min(item.duration || b + 1, Math.ceil((b + 0.1) * 2) / 2);
   const stab = c.stabilize !== 'off' ? c.stabilize : null;
@@ -127,6 +139,25 @@ export function pendingSmooth(clips: Clip[]): Clip[] {
   return clips.filter((c) => { const st = smoothOf(c); return st !== null && st.state !== 'done' && st.state !== 'error'; });
 }
 
+/**
+ * Resolves when every clip that wants in-between frames has them (making them if needed), and fails
+ * when they can't be made: an export must not quietly show the plain frames.
+ */
+export async function smoothReady(clips: Clip[], report: (p: number) => void = () => {}, signal?: AbortSignal) {
+  const want = clips.filter((c) => smoothNeed(c));
+  for (;;) {
+    if (signal?.aborted) throw new Error('canceled');
+    for (const c of want) { ensureStab(c); ensureSmooth(c); }
+    const all = want.map((c) => smoothOf(c)!);
+    const i = all.findIndex((st) => st.state === 'error');
+    const unsteady = want.find((c) => c.stabilize !== 'off' && editor.get().stab[stabKey(c.media!, c.stabilize)]?.state === 'error');
+    if (i >= 0 || unsteady) throw new Error(`The in-between frames of “${(unsteady ?? want[i]).media}” could not be made. Try again, or turn smooth slow motion off, in the clip's Speed tab.`);
+    if (all.every((st) => st.state === 'done')) return;
+    report(all.reduce((n, st) => n + (st.state === 'done' ? 1 : st.progress), 0) / all.length);
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}
+
 export const useSmoothMap = () => useStore(store, (s) => s.map);
 export const smoothStore = store;
 
@@ -134,11 +165,15 @@ export const smoothStore = store;
 let lastClips: Clip[] | null = null;
 let lastStab: unknown = null;
 let lastMedia: unknown = null;
+let calm: ReturnType<typeof setTimeout> | undefined;
 editor.subscribe(() => {
   const s = editor.get();
   if (s.project.clips === lastClips && s.stab === lastStab && s.media === lastMedia) return;
   lastClips = s.project.clips;
   lastStab = s.stab;
   lastMedia = s.media;
-  for (const c of s.project.clips) if (c.smooth && c.smooth !== 'off') ensureSmooth(c);
+  for (const c of s.project.clips) if (c.smooth && c.smooth !== 'off' && !remapped(c)) ensureSmooth(c);
+  // Time keys are dragged about: start when they have been left alone for a moment.
+  clearTimeout(calm);
+  if (s.project.clips.some((c) => c.smooth && c.smooth !== 'off' && remapped(c))) calm = setTimeout(() => { for (const c of editor.get().project.clips) if (remapped(c)) ensureSmooth(c); }, 700);
 });

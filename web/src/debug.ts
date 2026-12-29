@@ -49,6 +49,9 @@ import * as script from './lib/review/script';
 import * as safezones from './lib/review/safezones';
 import * as duplicates from './lib/review/duplicates';
 import * as nle from './lib/nle';
+import * as remap from './lib/time-remap';
+import * as smooth from './lib/ai/smooth';
+import { renderFrame } from './components/viewer/snapshot';
 import * as viewState from './components/viewer/viewState';
 
 (window as unknown as { __qveDebug: unknown }).__qveDebug = {
@@ -56,5 +59,5 @@ import * as viewState from './components/viewer/viewState';
   appState, settings, keymap, exportQueue, proxy, compose, model3d, textStyles, stickers, animations,
   library, layouts, templates, audioFx, audioActions, color, looks, filters, busy, mcp, editing, transcript, multicam, capture, versions,
   review: { comments, check, script, safezones, duplicates, nle }, viewState,
-  shaderDefs, shaderCompile, shaderSource, sources, inputs, snapshot, anim, compound,
+  remap, smooth, renderFrame, shaderDefs, shaderCompile, shaderSource, sources, inputs, snapshot, anim, compound,
 };

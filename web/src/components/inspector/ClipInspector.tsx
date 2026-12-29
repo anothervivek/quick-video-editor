@@ -59,8 +59,8 @@ function changed(c: Clip, t: SubTab): boolean {
     case 'shader': return Object.keys(c.kf ?? {}).some((p) => p.startsWith('effect.'));
     case 'model': return kf((p) => p.startsWith('model.')) || (Object.keys(c.model ?? {}) as (keyof typeof DEFAULT_MODEL)[]).some((k) => c.model![k] !== DEFAULT_MODEL[k]);
     case 'basic': return c.x !== 0.5 || c.y !== 0.5 || c.scale !== 100 || c.rotation !== 0 || c.opacity !== 100 || c.flipH || c.flipV || c.blend !== 'normal'
-      || (c.crop && c.crop.l + c.crop.t + c.crop.r + c.crop.b > 0) || c.stabilize !== 'off' || kf((p) => !p.includes('.') && p !== 'volume');
-    case 'speed': return c.speed !== 1 || !!c.curve || c.reverse || c.freeze;
+      || (c.crop && c.crop.l + c.crop.t + c.crop.r + c.crop.b > 0) || c.stabilize !== 'off' || kf((p) => !p.includes('.') && p !== 'volume' && p !== 'time');
+    case 'speed': return c.speed !== 1 || !!c.curve || c.reverse || c.freeze || !!c.kf?.time?.length;
     case 'animation': return !!(c.anim?.in || c.anim?.out || c.anim?.loop) || c.fadeIn > 0 || c.fadeOut > 0;
     case 'adjust': return !!c.adjust && JSON.stringify(c.adjust) !== JSON.stringify(DEFAULT_ADJUST);
     case 'mask': return !!c.mask && c.mask.shape !== 'none';

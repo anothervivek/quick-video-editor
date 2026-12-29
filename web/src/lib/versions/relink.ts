@@ -5,7 +5,7 @@
 
 import { MediaItem, uploadFile } from '../api';
 import { editor, labelNext, refreshMedia, setProject, toast } from '../editor';
-import { Clip, Project, Track, clipEnd, collides, insertTrack, newTrack, sortOffline, trackFor } from '../project';
+import { Clip, Project, Track, clipEnd, collides, insertTrack, newTrack, sortOffline, trackFor, remapped } from '../project';
 import { createStore, useStore } from '../store';
 
 export interface MissingMedia {
@@ -84,7 +84,7 @@ export function relinkMedia(map: Record<string, string>, items: MediaItem[] = ed
       if (!to || !item) { keep.push(c); continue; }
       let clip: Clip = { ...c, media: to };
       // A shorter file: trim the clip to what exists.
-      if ((clip.kind === 'video' || clip.kind === 'audio') && item.duration && clip.out > item.duration + 0.01) {
+      if ((clip.kind === 'video' || clip.kind === 'audio') && !remapped(clip) && item.duration && clip.out > item.duration + 0.01) {
         clip = { ...clip, out: Math.max(clip.in + 0.05, item.duration) };
       }
       let track = proj.tracks.find((t) => t.id === clip.track) ? clip.track : moved.get(clip.track);

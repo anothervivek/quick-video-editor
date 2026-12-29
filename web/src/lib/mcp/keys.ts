@@ -5,6 +5,7 @@ import { getPath } from '../anim';
 import { fitKeyframes } from '../fx/keyfit';
 import { beatToTime } from '../fx/beats';
 import { Clip, Ease, Keyframe, Project, clipDur } from '../project';
+import { mediaLength, remapOff, remapOn, withTimeKeys } from '../time-remap';
 import { isShaderId, paramKeys } from '../shaders';
 import { effectById } from '../effects';
 import { Args, JsonSchema, arr, fail, num, obj, str } from './registry';
@@ -35,7 +36,7 @@ export function checkProperty(p: Project, c: Clip, path: string) {
 }
 
 export const KEY_ITEM: JsonSchema = obj({
-  time: num('Time of the key'), value: num('Value in the property\'s units'), ease: str('Motion to the next key (default inout; hold = stay, then jump)', EASES),
+  time: num('Time of the key'), value: num('Value in the property\'s units'), ease: str('Motion to the next key (default inout, linear for "time"; hold = stay, then jump)', EASES),
   bezier: arr({ type: 'number' }, 'For ease custom: [x1, y1, x2, y2] as in CSS', { min: 4, max: 4 }),
 }, ['time', 'value']);
 
@@ -61,7 +62,7 @@ export function readKeys(c: Clip, path: string, list: Args[], at: (t: number) =>
     if ((k.ease === 'custom') !== !!k.bezier && k.bezier) k = { ...k, ease: 'custom' };
     if (k.ease === 'custom' && !k.bezier) fail(`${path}: ease "custom" needs bezier [x1, y1, x2, y2]`);
     if (k.bezier && (k.bezier[0] < 0 || k.bezier[0] > 1 || k.bezier[2] < 0 || k.bezier[2] > 1)) fail(`${path}: bezier x1 and x2 must be 0..1`);
-    return { t: limit ? Math.min(dur, t) : t, v: k.value, ease: (k.ease ?? 'inout') as Ease, ...(k.bezier ? { bez: k.bezier } : {}) } as Keyframe;
+    return { t: limit ? Math.min(dur, t) : t, v: k.value, ease: (k.ease ?? (path === 'time' ? 'linear' : 'inout')) as Ease, ...(k.bezier ? { bez: k.bezier } : {}) } as Keyframe;
   });
   return [...new Map(keys.map((k) => [Math.round(k.t * 1e4), k])).values()].sort((a, b) => a.t - b.t);
 }
@@ -80,4 +81,17 @@ export function withKeys(kf: Clip['kf'], path: string, keys: Keyframe[], mode: s
   const old = mode === 'merge' ? (kf[path] ?? []).filter((o) => !keys.some((k) => Math.abs(k.t - o.t) < 1e-3)) : [];
   out[path] = [...old, ...keys].sort((a, b) => a.t - b.t);
   return out;
+}
+
+/** The clip with `keys` on one property. "time" (docs/FX.md) also takes over from speed, curve, reverse and freeze. */
+export function keyClip(c: Clip, path: string, keys: Keyframe[], mode: string = 'replace'): Clip {
+  if (path !== 'time') return { ...c, kf: withKeys(c.kf, path, keys, mode) };
+  const max = mediaLength(c), dur = clipDur(c);
+  if (mode === 'clear') return remapOff(c, max);
+  const past = keys.find((k) => k.v < 0 || k.v > max + 0.05);
+  if (past) fail(`The source has no second ${past.v}: ${c.media} is ${round(max)} s long`);
+  const fresh = [...new Map(keys.map((k) => { const t = Math.min(dur, k.t); return [t, { ...k, t, v: Math.min(max, k.v) }]; })).values()];
+  // Merged into a clip without time keys: its present speed is written as keys first.
+  const kf = mode === 'merge' ? withKeys(remapOn(c).kf, 'time', fresh, 'merge') : { time: fresh };
+  return withTimeKeys(c, kf.time);
 }

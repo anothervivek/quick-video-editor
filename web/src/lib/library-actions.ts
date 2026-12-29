@@ -4,7 +4,7 @@
 import { MediaItem, api, uploadFile } from './api';
 import { editor, labelNext, refreshMedia, setProject, toast } from './editor';
 import { addMedia, select } from './actions';
-import { Clip, Project, clipDur, clipEnd, collides, insertTrack, newClip, newTrack, prevAdjacent } from './project';
+import { Clip, Project, clipDur, clipEnd, collides, insertTrack, newClip, newTrack, prevAdjacent, remapped } from './project';
 import { DEFAULT_TRANSITION_DUR } from './transitions';
 import { defaultsOf, effectDef, transitionDef } from './shader-defs';
 import { withTransition } from './timeline-actions';
@@ -206,6 +206,7 @@ export async function extractClipAudio(clipId: string) {
   if (!c0 || c0.kind !== 'video' || !c0.media) return toast('Pick a video clip on the timeline');
   const media = editor.get().media.find((m) => m.name === c0.media);
   if (media && !media.hasAudio) return toast('This video has no sound');
+  if (remapped(c0)) return toast('A clip with a time remap has no sound of its own');
   let item: MediaItem;
   try {
     item = await postJson<MediaItem>(`/api/media/${encodeURIComponent(c0.media)}/extract-audio`);

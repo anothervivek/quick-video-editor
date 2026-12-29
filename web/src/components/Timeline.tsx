@@ -13,6 +13,7 @@ import { MediaItem } from '../lib/api';
 import {
   Clip, Project, Track, ClipKind, avgSpeed, clipDur, clipEnd, clipsOn, collides, fpsOf, projectDuration, toFrame, trackAccepts,
 } from '../lib/project';
+import { sourceSpan } from '../lib/anim';
 import {
   EFFECT_DURATION, STICKER_DURATION, addEffectClip, addSticker, cutsOn, dropClips, mainTrack, moveClips, setTransition, trimClips, trimRange,
 } from '../lib/timeline-actions';
@@ -485,7 +486,7 @@ export function Timeline() {
       const ds = Math.min(hi, Math.max(lo, -toFrame(dt, fps) * avg * (clip.reverse ? -1 : 1)));
       const p = slipEdit(p0, clip, ds);
       const now = p.clips.find((c) => c.id === clip.id)!;
-      showTwoUp({ ...clipEnds(now), title: 'Slip: change the source', delta: `in ${fmtTime(now.in, 100)} · out ${fmtTime(now.out, 100)}` });
+      showTwoUp({ ...clipEnds(now), title: 'Slip: change the source', delta: `in ${fmtTime(sourceSpan(now).from, 100)} · out ${fmtTime(sourceSpan(now).to, 100)}` });
       return { p, tip: `Slip ${signed(ds)}` };
     });
   };

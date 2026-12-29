@@ -23,7 +23,7 @@ import { SHADER_TEMPLATES } from '../fx/templates';
 import { select } from '../actions';
 import { cancelJob } from './jobs';
 import { clipSummary, findClip, findClips, r3, stamp } from './describe';
-import { KEY_ITEM, MAX_KEYS, UNITS, checkProperty, clock, readKeys, readSamples, withKeys } from './keys';
+import { KEY_ITEM, MAX_KEYS, UNITS, checkProperty, clock, readKeys, readSamples, keyClip } from './keys';
 import { projectShader, shaderValues, useShader } from './shader-args';
 import { b64 } from './tools-view';
 import { Args, ToolResult, arr, bool, defineTools, fail, getTool, ids, int, must, num, obj, reply, runTool, str } from './registry';
@@ -305,11 +305,11 @@ defineTools([
           const at = clock(P(), c, a.time_unit);
           if (t.mode !== 'clear' && !t.keyframes?.length === !t.samples) fail('give keyframes or samples');
           const keys = t.mode === 'clear' ? [] : t.samples ? readSamples(t.samples, at, fpsOf(P())) : readKeys(c, t.property, t.keyframes, at, false);
-          next.set(c.id, { ...c, kf: withKeys(c.kf, t.property, keys, t.mode) });
+          next.set(c.id, keyClip(c, t.property, keys, t.mode));
           out.push({ clip_id: c.id, property: t.property, keys: next.get(c.id)!.kf[t.property]?.length ?? 0 });
         } catch (e) { fail(`tracks[${i}]: ${(e as Error).message}`); }
       }
-      setProject((p) => ({ ...p, clips: p.clips.map((c) => (next.has(c.id) ? { ...c, kf: next.get(c.id)!.kf } : c)) }));
+      setProject((p) => ({ ...p, clips: p.clips.map((c) => next.get(c.id) ?? c) }));
       return reply(`Animated ${out.length} propert${out.length === 1 ? 'y' : 'ies'} of ${next.size} clip(s)`, out);
     },
   },

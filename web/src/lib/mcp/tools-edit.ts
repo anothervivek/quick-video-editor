@@ -10,7 +10,7 @@ import * as actions from '../actions';
 import { addMedia, seek, select, TEXT_PRESETS, TEXT_DURATION } from '../actions';
 import {
   ASPECT_PRESETS, Clip, DEFAULT_ADJUST, DEFAULT_CHROMA, DEFAULT_MASK, DEFAULT_MODEL, DEFAULT_TEXT, EffectRef, Project, TextStyle, canvasFor, clipDur, clipEnd, collides, fpsOf, frameCeil, frameFloor, freeStart,
-  insertTrack, newClip, newTrack, projectDuration, toFrame, trackAccepts, aspectOf,
+  insertTrack, newClip, newTrack, projectDuration, toFrame, trackAccepts, aspectOf, remapped,
 } from '../project';
 import {
   addEffectClip, addMarker, addSticker, applyLinkage, canCut, clampTransitions, maxTransitionDur, removeClips, rippleTrim, setSpeed,
@@ -28,7 +28,7 @@ import { DEFAULT_LAYOUT_OPTIONS, applyLayout, layoutById, layoutTargets } from '
 import { stickerById } from '../stickers';
 import { ensureStab } from '../stabilize';
 import * as engine from '../engine';
-import { KEY_ITEM, MAX_KEYS, checkProperty, readKeys, round, withKeys } from './keys';
+import { KEY_ITEM, MAX_KEYS, checkProperty, keyClip, readKeys, round } from './keys';
 import { shaderValues, useShader } from './shader-args';
 import { isShaderId, shaderDefaults } from '../shaders';
 import { withEffects } from '../anim';
@@ -329,6 +329,9 @@ defineTools([
       let clips = findClips(a.clip_ids);
       const pr = a.properties as Args;
       if (!Object.keys(pr).length) fail('properties is empty');
+      const timing = (['speed', 'speed_curve', 'reverse', 'freeze'] as const).find((k) => pr[k]);
+      const keyed = timing && clips.find(remapped);
+      if (keyed) fail(`${timing} has no effect on ${keyed.id}: it has time keyframes. Change those, or remove them with set_keyframes property "time" mode "clear"`);
       // A still has no speed: unfreeze first when both come in one call.
       if (pr.freeze === false && clips.some((c) => c.freeze)) {
         const set = new Set(clips.map((c) => c.id));
@@ -368,18 +371,23 @@ defineTools([
     name: 'set_keyframes', title: 'Set keyframes', label: () => 'Animating',
     input: obj({
       clip_id: str('Clip id'),
-      property: str('Numeric property path: x, y, scale, rotation, opacity, volume, audio.pan, adjust.brightness (any adjust field), mask.feather, mask.cx, crop.l, effects.0.params.<key>, effect.params.<key>, transition.params.<key>, model.yaw, time (source seconds of a video) ...'),
+      property: str('Numeric property path: x, y, scale, rotation, opacity, volume, audio.pan, adjust.brightness (any adjust field), mask.feather, mask.cx, crop.l, effects.0.params.<key>, effect.params.<key>, transition.params.<key>, model.yaw ... or "time" (video clips): time remap, the value is the second of the SOURCE file shown at that moment'),
       keyframes: arr(KEY_ITEM, 'Keyframes, times in seconds from the clip start', { max: MAX_KEYS }),
       mode: str('replace (default) the property\'s keyframes, merge with existing ones, or clear them', ['replace', 'merge', 'clear']),
     }, ['clip_id', 'property']),
-    description: 'Animate a clip property over time with keyframes (times are relative to the clip start). E.g. a slow zoom: property "scale", keyframes [{time:0,value:100},{time:5,value:115}]. mode "clear" removes the animation. Many at once, beat times or sampled curves: set_keyframes_batch.',
+    description: 'Animate a clip property over time with keyframes (times are relative to the clip start). E.g. a slow zoom: property "scale", keyframes [{time:0,value:100},{time:5,value:115}]. mode "clear" removes the animation. Property "time" plays a video clip at any speed, held or backwards, e.g. [{time:0,value:2},{time:1,value:4},{time:3,value:3}] = 2x forwards, then 0.5x backwards; it replaces speed, curve, reverse and freeze, the clip keeps its length and its own sound is silent. Slow parts: set_clip_properties smooth "flow" draws in-between frames. Many at once, beat times or sampled curves: set_keyframes_batch.',
     run: (a) => {
       const c = findClip(a.clip_id);
       checkProperty(P(), c, a.property);
       const mode = a.mode ?? 'replace';
       if (mode !== 'clear' && !a.keyframes?.length) fail('Give keyframes (or mode "clear")');
       const keys = mode === 'clear' ? [] : readKeys(c, a.property, a.keyframes, round);
-      patchClips([c.id], (x) => ({ ...x, kf: withKeys(x.kf, a.property, keys, mode) }));
+      patchClips([c.id], (x) => keyClip(x, a.property, keys, mode));
+      if (a.property === 'time') {
+        const now = findClip(c.id);
+        return mode === 'clear' ? reply('Removed the time remap: the clip plays at a constant speed again', summaries([c.id])[0])
+          : reply(`Time remap with ${now.kf.time.length} keyframes: the clip is ${r3(clipDur(now))} s long and has no sound of its own`, now.kf.time);
+      }
       return reply(mode === 'clear' ? `Removed the ${a.property} animation` : `${a.property} now has ${findClip(c.id).kf[a.property]?.length ?? 0} keyframes`, findClip(c.id).kf[a.property] ?? []);
     },
   },
