@@ -340,12 +340,12 @@ test('the inspector: a control for every param with keyframes, inputs, reorder, 
 test('motion blur and a matte file: the slider and set_clip_properties', async () => {
   const { page } = a;
   await run(() => {
-    F.set([['image', 0, 2, { media: 'half.png' }], ['shader', 2, 2, { effect: { id: 'sh:solid', params: {} } }], ['text', 4, 1, {}, 2], ['effect', 0, 1, { effect: { id: 'blur', params: {} } }]], [SH.solid]);
+    F.set([['image', 0, 2, { media: 'half.png' }], ['shader', 2, 2, { effect: { id: 'sh:solid', params: {} } }], ['text', 4, 1, {}, 2], ['effect', 0, 1, { effect: { id: 'blur', params: {} } }], ['video', 5, 1, { media: 'ramp.mp4' }], ['sticker', 6, 1, { sticker: '⭐' }], ['compound', 7, 1], ['model', 8, 1]], [SH.solid]);
     window.__qveDebug.editor.set({ rightTab: 'clip', selectedTransition: null });
   });
-  for (const id of ['c0', 'c1', 'c2']) {
+  for (const id of ['c0', 'c1', 'c2', 'c4', 'c5', 'c6', 'c7']) {
     await run((id) => { window.__qveDebug.editor.set({ selection: [id] }); window.dispatchEvent(new CustomEvent('qve:inspector-sub', { detail: 'basic' })); }, id);
-    await page.getByRole('slider', { name: 'Motion blur' }).first().waitFor();
+    await page.waitForFunction((id) => window.__qveDebug.editor.get().selection[0] === id && document.querySelector('.subtab-body')?.textContent.includes('Motion blur'), id);
   }
   const props = (id, properties) => a.call('set_clip_properties', { clip_ids: [id], properties });
   const clip = async (i) => (await a.project()).clips[i];
