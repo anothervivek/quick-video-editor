@@ -159,6 +159,7 @@ export function play() {
   Object.assign(clock, { playing: true, base: t, t0: performance.now() });
   editor.set({ playing: true, time: t });
   setTimeout(checkOutput, SILENT_MS, audioCtx, audioCtx?.currentTime);
+  retryOutput(audioCtx);
 }
 
 /**
@@ -167,12 +168,27 @@ export function play() {
  */
 type SilentContext = AudioContext & { sinkId?: unknown; setSinkId?(id: string | { type: 'none' }): Promise<void> };
 const SILENT_MS = 250;
-async function checkOutput(ctx: SilentContext | null, was?: number) {
+const STUCK_MS = 2500; // a device there is but that doesn't start (asleep, or the system's sound hangs): longer than a slow one takes
+let stuck = false; // the sound plays into nothing because of that
+async function checkOutput(ctx: SilentContext | null, was?: number, last = false) {
   if (!ctx?.setSinkId || typeof ctx.sinkId === 'object' || !clock.playing || ctx.currentTime !== was) return;
   const devices = await navigator.mediaDevices?.enumerateDevices().catch(() => null);
-  if (!devices || devices.some((d) => d.kind === 'audiooutput')) return;
+  if (!last && (!devices || devices.some((d) => d.kind === 'audiooutput'))) { setTimeout(checkOutput, STUCK_MS - SILENT_MS, ctx, was, true); return; }
+  stuck = last;
   await ctx.setSinkId({ type: 'none' }).catch(() => {});
+  if (last) toast("The sound output doesn't respond. Playing without sound until it does.");
   if (clock.playing) ctx.resume().catch(() => {});
+}
+
+/** Back to the device once a clock of its own runs on it. */
+async function retryOutput(ctx: SilentContext | null) {
+  if (!stuck || !ctx) return;
+  stuck = false; // one try at a time
+  const probe = new AudioContext();
+  await new Promise((r) => setTimeout(r, 1000));
+  const runs = probe.currentTime > 0.1;
+  probe.close().catch(() => {});
+  if (runs) await ctx.setSinkId!('').catch(() => {}); else stuck = typeof ctx.sinkId === 'object';
 }
 navigator.mediaDevices?.addEventListener('devicechange', () => {
   const ctx = audioCtx as SilentContext | null;
