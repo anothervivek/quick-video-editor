@@ -8,7 +8,8 @@
 
 import { useEditor, editor } from '../../lib/editor';
 import { updateClip, seek } from '../../lib/actions';
-import { getPath, setPath, keyframeValue, withKeyframe, withoutKeyframe } from '../../lib/anim';
+import { getPath, setPath, withKeyframe, withoutKeyframe } from '../../lib/anim';
+import { keyedValue } from '../../lib/audio/automation';
 import { Clip, Ease, Keyframe, clipDur, transitionSpan } from '../../lib/project';
 
 export { KeyframeButton, KfSlider, KeyframeStrip } from './KeyframeButton';
@@ -33,7 +34,7 @@ export function localTime(c: Clip, time: number, path?: string) {
 /** Value of a property at clip-local time `local` (keyframes win over the base value). */
 export function valueAt(c: Clip, path: string, local: number, base = 0): number {
   const keys = c.kf?.[path];
-  if (keys?.length) return keyframeValue(keys, local);
+  if (keys?.length) return keyedValue(c, path, keys, local);
   return getPath(c, path) ?? base;
 }
 

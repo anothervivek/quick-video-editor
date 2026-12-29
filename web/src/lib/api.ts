@@ -69,13 +69,16 @@ export const api = {
 
   revStatus: (name: string) => fetch(`/api/media/${encodeURIComponent(name)}/reverse`).then((r) => json<StabStatus>(r)),
   revStart: (name: string) => post(`/api/media/${encodeURIComponent(name)}/reverse`).then((r) => json<StabStatus>(r)),
+  /** 48 kHz stereo float samples of [a, b) of a file's sound (`copy`: of one of its processed copies), as the export reads them. */
+  sound: (name: string, a: number, b: number, copy?: string, signal?: AbortSignal) => fetch(`/api/media/${encodeURIComponent(name)}/sound?a=${a}&b=${b}${copy ? `&copy=${encodeURIComponent(copy)}` : ''}`, { signal }),
   afxStatus: (name: string, q: string) => fetch(`/api/media/${encodeURIComponent(name)}/afx?${q}`).then((r) => json<StabStatus>(r)),
   afxStart: (name: string, q: string) => post(`/api/media/${encodeURIComponent(name)}/afx?${q}`).then((r) => json<StabStatus>(r)),
 
   /** Frame-input export (the client renders every frame). */
   renderExport: (body: unknown) => post('/api/render-export', body).then((r) => json<ExportJob>(r)),
+  // As a Blob: Chromium sends one 5 to 10 times as fast as the same bytes in an array. It is a copy, so `data` can be used again.
   exportFrames: (id: string, data: Uint8Array) =>
-    fetch(`/api/render-export/${id}/frames`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: data as unknown as BodyInit }).then((r) => json<{ ok: boolean }>(r)),
+    fetch(`/api/render-export/${id}/frames`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: new Blob([data as unknown as BlobPart]) }).then((r) => json<{ ok: boolean }>(r)),
   finishExport: (id: string) => post(`/api/render-export/${id}/finish`).then((r) => json<ExportJob>(r)),
   framesUrl: (q: Record<string, string | number>) => '/api/frames?' + new URLSearchParams(Object.entries(q).map(([k, v]) => [k, String(v)])).toString(),
 

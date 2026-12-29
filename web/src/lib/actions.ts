@@ -187,9 +187,10 @@ function placeOnFreeTrack(p: Project, type: TrackType, start: number, dur: numbe
 /**
  * Add media to the timeline. Without a drop position, video and images go to
  * the end of the main (bottom) video track and audio goes to the playhead.
- * `at.track` may be a track id, null (any free track) or 'new'.
+ * `at.track` may be a track id, null (any free track) or 'new'. `at.exact` leaves a
+ * sound between frames: a hit on the beat is heard, not seen.
  */
-export function addMedia(item: MediaItem, at?: { track: string | null; start: number }) {
+export function addMedia(item: MediaItem, at?: { track: string | null; start: number; exact?: boolean }) {
   if (item.error) return toast(`Can't use ${item.name}: ${item.error}`);
   let clip: Clip | null = null;
   setProject((p0) => {
@@ -201,7 +202,7 @@ export function addMedia(item: MediaItem, at?: { track: string | null; start: nu
     let start: number;
     if (at) {
       const target = at.track ? p.tracks.find((t) => t.id === at.track) : undefined;
-      const s0 = Math.max(0, toFrame(at.start, fpsOf(p)));
+      const s0 = Math.max(0, at.exact && item.kind === 'audio' ? at.start : toFrame(at.start, fpsOf(p)));
       if (at.track === 'new') {
         const t = newTrack(type, p);
         p = insertTrack(p, t);

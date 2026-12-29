@@ -2,6 +2,7 @@
 // times in clip seconds, timeline seconds or beats.
 
 import { getPath } from '../anim';
+import { fxPath } from '../audio/automation';
 import { fitKeyframes } from '../fx/keyfit';
 import { beatToTime } from '../fx/beats';
 import { Clip, Ease, Keyframe, Project, clipDur } from '../project';
@@ -21,6 +22,10 @@ const KEYED = /^(x|y|scale|rotation|opacity|volume|time|audio\.pan|(adjust|mask|
 export function checkProperty(p: Project, c: Clip, path: string) {
   if (!KEYED.test(path)) fail(`"${path}" can't be animated. Use x, y, scale, rotation, opacity, volume, time, audio.pan, a field of adjust, mask, crop, chroma, text or model, or effects.<n>.params.<key>, effect.params.<key>, transition.params.<key>, audio.fx.<n>.params.<key>`);
   if (path === 'time') { if (c.kind !== 'video') fail(`"time" (source seconds) only works on video clips; ${c.id} is ${c.kind}`); return; }
+  if (path.startsWith('audio.fx.')) {
+    if (!fxPath(c, path)) fail(`"${path}" does not move. This clip's rack: ${c.audio.fx.map((f, i) => `${i} ${f.id}`).join(', ') || 'empty (add_audio_effect first)'}. Params that can move are listed as "moves" by list_audio_effects`);
+    return;
+  }
   if (typeof getPath(c, path) === 'number') return;
   // A param that is still at its default may not be stored yet.
   const m = /^(effects\.(\d+)|effect|transition)\.params\.(\w+)$/.exec(path);
@@ -85,6 +90,8 @@ export function withKeys(kf: Clip['kf'], path: string, keys: Keyframe[], mode: s
 
 /** The clip with `keys` on one property. "time" (docs/FX.md) also takes over from speed, curve, reverse and freeze. */
 export function keyClip(c: Clip, path: string, keys: Keyframe[], mode: string = 'replace'): Clip {
+  const sound = path.startsWith('audio.fx.') ? fxPath(c, path)?.param : null;
+  if (sound && keys.some((k) => k.v < sound.min || k.v > sound.max)) fail(`${sound.label} goes from ${sound.min} to ${sound.max}`);
   if (path !== 'time') return { ...c, kf: withKeys(c.kf, path, keys, mode) };
   const max = mediaLength(c), dur = clipDur(c);
   if (mode === 'clear') return remapOff(c, max);

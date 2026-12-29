@@ -217,7 +217,7 @@ defineTools([
     run: (a) => {
       const item = mediaItem(a.media);
       const before = new Set(P().clips.map((c) => c.id));
-      addMedia(item, a.start !== undefined || a.track ? { track: a.track ?? null, start: a.start ?? editor.get().time } : undefined);
+      addMedia(item, a.start !== undefined || a.track ? { track: a.track ?? null, start: a.start ?? editor.get().time, exact: a.start !== undefined } : undefined);
       const c = P().clips.find((x) => !before.has(x.id));
       if (!c) fail('Could not add the clip');
       if (a.source_in !== undefined || a.duration !== undefined) {
@@ -371,7 +371,7 @@ defineTools([
     name: 'set_keyframes', title: 'Set keyframes', label: () => 'Animating',
     input: obj({
       clip_id: str('Clip id'),
-      property: str('Numeric property path: x, y, scale, rotation, opacity, volume, audio.pan, adjust.brightness (any adjust field), mask.feather, mask.cx, crop.l, effects.0.params.<key>, effect.params.<key>, transition.params.<key>, model.yaw ... or "time" (video clips): time remap, the value is the second of the SOURCE file shown at that moment'),
+      property: str('Numeric property path: x, y, scale, rotation, opacity, volume, audio.pan, adjust.brightness (any adjust field), mask.feather, mask.cx, crop.l, effects.0.params.<key>, effect.params.<key>, transition.params.<key>, model.yaw, audio.fx.<index>.params.<key> (audio effect params, see list_audio_effects: `moves`; index = place in the rack, from 0) ... or "time" (video clips): time remap, the value is the second of the SOURCE file shown at that moment'),
       keyframes: arr(KEY_ITEM, 'Keyframes, times in seconds from the clip start', { max: MAX_KEYS }),
       mode: str('replace (default) the property\'s keyframes, merge with existing ones, or clear them', ['replace', 'merge', 'clear']),
     }, ['clip_id', 'property']),
@@ -644,8 +644,10 @@ defineTools([
       background: color('Background color #rrggbb (shows behind letterboxed clips)'),
       background_mode: str('color, blur (a blurred copy of the picture fills the bars), image, or transparent (nothing: kept as alpha by prores4444 / webm / png exports)', ['color', 'blur', 'image', 'transparent']),
       background_blur: num('0..100 for blur mode', { min: 0, max: 100 }),
+      hdr: bool('Keep light above white between layers, effects and blends (cut only in the finished picture): for glows, flares and custom shaders that go above 1'),
+      beat: obj({ bpm: num('Beats per minute (0 = no tempo)', { min: 0, max: 400 }), offset: num('Timeline second of beat 0 (default: keep it, or 0)', { min: -60, max: 3600 }) }, ['bpm'], 'Song tempo: the beat ruler, beat snapping, and uBeat in custom shaders'),
     }),
-    description: 'Change the project canvas: aspect (9:16 for TikTok/Reels/Shorts, 16:9 YouTube, 1:1, 4:5...), resolution, frame rate and what fills the empty area. Clips keep their framing: a 16:9 video on a 9:16 canvas shows small with bars. Follow with auto_reframe (keeps the subject in frame) or set_clip_properties fit "cover", or background_mode "blur". Set the canvas before adding text and templates: overlays keep their x/y fractions, so ones placed for another shape can end up off-frame.',
+    description: 'Change the project canvas: aspect (9:16 for TikTok/Reels/Shorts, 16:9 YouTube, 1:1, 4:5...), resolution, frame rate, what fills the empty area, float light (hdr) and the song tempo (beat). Clips keep their framing: a 16:9 video on a 9:16 canvas shows small with bars. Follow with auto_reframe (keeps the subject in frame) or set_clip_properties fit "cover", or background_mode "blur". Set the canvas before adding text and templates: overlays keep their x/y fractions, so ones placed for another shape can end up off-frame.',
     run: (a) => {
       setProject((p) => {
         const c = { ...p.canvas, auto: false };
@@ -658,6 +660,8 @@ defineTools([
         if (a.background) c.background = a.background;
         if (a.background_mode) c.bgMode = a.background_mode;
         if (a.background_blur !== undefined) c.bgBlur = a.background_blur;
+        if (a.hdr !== undefined) c.hdr = a.hdr;
+        if (a.beat) c.beat = a.beat.bpm > 0 ? { bpm: a.beat.bpm, offset: a.beat.offset ?? c.beat?.offset ?? 0 } : undefined;
         return { ...p, canvas: c };
       }, 'canvas');
       const c = P().canvas;
@@ -764,7 +768,7 @@ defineTools([
           const item = editor.get().media.find((m) => m.name === name);
           if (!item || item.error) continue;
           const before = new Set(P().clips.map((c) => c.id));
-          addMedia(item, item.kind === 'audio' && a.start !== undefined ? { track: null, start: a.start } : undefined);
+          addMedia(item, item.kind === 'audio' && a.start !== undefined ? { track: null, start: a.start, exact: true } : undefined);
           const c = P().clips.find((x) => !before.has(x.id));
           if (c) added.push(c.id);
         }

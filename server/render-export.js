@@ -96,7 +96,7 @@ export async function startRenderExport(body) {
   const expectedFrames = spec.video ? Math.max(1, Math.round(duration * fps)) : 0;
   const withAudio = format !== 'gif' && (!spec.video || !output.mute);
   const audio = withAudio
-    ? await buildAudio(body?.audio, { duration, firstInput: spec.video ? 1 : 0, fill: !spec.video })
+    ? await buildAudio(body?.audio, { duration, firstInput: spec.video ? 1 : 0, fill: !spec.video, softClip: body?.softClip })
     : { inputs: [], filters: [], label: null };
   const encoder = format === 'h264' || format === 'hevc' ? await pickEncoder(format, W, H) : null;
 
@@ -217,6 +217,7 @@ export async function startRenderExport(body) {
       stopTimer();
       job._stdin = null;
       if (job.status !== 'done') fs.rmSync(outPath, { force: true, recursive: !!spec.sequence }); // a PNG sequence is a folder we made
+      audio.cleanup?.();
       if (job._tmp) fs.rmSync(job._tmp, { recursive: true, force: true });
       if (job.status === 'error') console.error(`Render export ${job.fileName}: ${job.error}`);
     }

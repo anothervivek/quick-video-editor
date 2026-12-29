@@ -319,3 +319,20 @@ test('time keys in a batch take over from the speed, like set_keyframes', async 
   await a.tool('set_keyframes_batch', { tracks: [{ clip_id: V, property: 'time', mode: 'clear' }] });
   assert.equal((await clip(V)).kf.time, undefined);
 });
+
+test('a batch moves the sound filter, within its range', async () => {
+  await a.reset();
+  const M = await a.add('clicks.wav', { start: 0 });
+  const fx = await a.page.evaluate(async (id) => {
+    const q = window.__qveDebug, r = await q.mcp.runTool('list_audio_effects', {});
+    return JSON.parse(r.content[0].text.slice(r.content[0].text.search(/[\[{]/)));
+  }, M).catch(() => null);
+  const list = Array.isArray(fx) ? fx : fx?.effects;
+  const e = list.find((x) => x.params.some((q) => q.moves)), key = e.params.find((q) => q.moves).key;
+  await a.tool('add_audio_effect', { clip_ids: [M], effect_id: e.id });
+  const v = (await clip(M)).audio.fx[0].params[key], property = `audio.fx.0.params.${key}`;
+  await a.tool('set_keyframes_batch', { tracks: [{ clip_id: M, property, keyframes: [{ time: 0, value: v }, { time: 1, value: v }] }] });
+  assert.equal((await clip(M)).kf[property].length, 2);
+  assert.match((await a.call('set_keyframes_batch', { tracks: [{ clip_id: M, property, keyframes: [{ time: 0, value: 80000 }] }] })).text, /goes from/);
+  assert.match((await a.call('set_keyframes_batch', { tracks: [{ clip_id: M, property: 'audio.fx.7.params.x', keyframes: [{ time: 0, value: 1 }] }] })).text, /does not move/);
+});

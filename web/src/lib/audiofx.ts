@@ -44,7 +44,7 @@ export function fxRequest(c: Clip, mediaDur: number): FxRequest | null {
   const hit = memo.get(c);
   if (hit && hit.d === mediaDur) return hit.req;
   let req: FxRequest | null = null;
-  const spec = soundless(c) ? null : clipSpec(c);
+  const spec = soundless(c) ? null : clipSpec(c, mediaDur);
   if (spec && c.media) {
     const [a, b] = sourceWindow(c, mediaDur);
     const from = Math.max(0, Math.floor((a - 1) / STEP) * STEP);
