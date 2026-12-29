@@ -15,16 +15,35 @@ const TILE = 1280 * 736; // pixels a tile may have
 const EDGE = 24; // pixels of its surroundings each tile sees
 const send = (m) => process.send?.(m);
 
+const grey = (n) => ({ rgb: new ort.Tensor('uint8', new Uint8Array(n * n * 3).fill(128), [1, n, n, 3]) });
+
+/** A session on `device` that has shown it works, and how many ms a small picture takes on it. */
+async function ready(model, device) {
+  const s = await ort.InferenceSession.create(model, { executionProviders: [device], logSeverityLevel: 4 });
+  if (Math.abs((await s.run(grey(32))).big.data[64 * 32 * 3] - 128) > 40) throw new Error('wrong picture');
+  await s.run(grey(96)); // the first of a size also prepares things
+  const t = performance.now();
+  await s.run(grey(96));
+  return { s, device, ms: performance.now() - t };
+}
+
+/**
+ * The graphics card, else the processor. A PC without a real card offers a
+ * stand-in made of software, which is far slower than the processor or never
+ * answers: anything that isn't quick has to beat the processor.
+ */
 async function open(model) {
-  // The graphics card, else the processor (slow, but it works everywhere).
-  for (const device of process.env.QVE_UPSCALE_CPU ? ['cpu'] : ['webgpu', 'cpu']) {
-    try {
-      const s = await ort.InferenceSession.create(model, { executionProviders: [device], logSeverityLevel: 4 });
-      const probe = await s.run({ rgb: new ort.Tensor('uint8', new Uint8Array(32 * 32 * 3).fill(128), [1, 32, 32, 3]) });
-      if (Math.abs(probe.big.data[64 * 32 * 3] - 128) > 40) throw new Error('wrong picture');
-      return { s, device };
-    } catch (err) { if (device === 'cpu') throw err; }
+  let timer, gpu = null;
+  if (!process.env.QVE_UPSCALE_CPU) {
+    const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error('no answer')), 15_000); });
+    gpu = await Promise.race([ready(model, 'webgpu'), late]).catch(() => null);
+    clearTimeout(timer);
+    if (gpu && gpu.ms < 60) return gpu;
   }
+  try {
+    const cpu = await ready(model, 'cpu');
+    return gpu && gpu.ms < cpu.ms ? gpu : cpu;
+  } catch (err) { if (gpu) return gpu; throw err; }
 }
 
 /** Where to cut one side so that pieces overlap: [{from, to, keepFrom, keepTo}]. */

@@ -18,8 +18,11 @@ after(() => a?.close());
 
 const clip = () => a.page.evaluate((id) => window.__qveDebug.editor.get().project.clips.find((c) => c.id === id), ids[0]);
 
-test('a clip enlarged in place, and undone in one step', async () => {
+test('a clip enlarged in place, and undone in one step', async (t) => {
   const { page } = a;
+  let last = null;
+  page.on('response', (r) => { if (/api\/upscale\//.test(r.url())) r.json().then((j) => { last = j; }, () => {}); });
+  t.after(() => t.diagnostic(`last heard: ${JSON.stringify({ ...last, item: undefined })}`));
   await page.evaluate((id) => {
     const q = window.__qveDebug;
     q.editor.set((s) => ({ selection: [id], project: { ...s.project, clips: s.project.clips.map((c) => (c.id === id ? { ...c, in: 2, out: 3 } : c)) } }));
