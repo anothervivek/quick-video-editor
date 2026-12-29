@@ -121,8 +121,10 @@ test('a player used again starts clean: its own picture, speed and sound', async
       const out = { el, src: el.currentSrc, w: el.videoWidth, rate: el.playbackRate, off: Math.abs(el.currentTime - t * (patch.speed ?? 1)), loud, seen };
       q.engine.pause();
       // Paused, it must land on the playhead however slow the computer is.
-      for (let i = 0; i < 100 && (i < 4 || el.seeking); i++) await wait(50);
-      out.still = Math.abs(el.currentTime - q.editor.get().time * (patch.speed ?? 1));
+      // A jump that was under way ends first, then comes the one to the exact place.
+      const away = () => Math.abs(el.currentTime - q.editor.get().time * (patch.speed ?? 1));
+      for (let i = 0; i < 100 * slow && (i < 4 || el.seeking || away() >= 0.15); i++) await wait(50);
+      out.still = away();
       return out;
     };
     const none = async () => { q.setProject((p) => ({ ...p, clips: [] })); await wait(200); };
