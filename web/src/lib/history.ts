@@ -7,7 +7,7 @@ import { createStore, useStore } from './store';
 import { GradeParams } from './grade';
 import { Clip, Project, filterName, isFilter } from './project';
 import { stickerById } from './stickers';
-import { effectById } from './effects';
+import { effectDef, generatorName } from './shader-defs';
 
 export interface HistoryEntry {
   index: number; // position: 0 = the oldest kept state
@@ -22,12 +22,13 @@ export function clipName(c: Clip, p?: Project): string {
   if (c.kind === 'text') return `“${(c.text?.content.split('\n')[0] || 'Text').slice(0, 24)}”`;
   if (c.kind === 'sticker') return stickerById(c.sticker ?? '')?.name ?? 'sticker';
   if (isFilter(c)) return filterName(c);
-  if (c.kind === 'effect') return effectById(c.effect?.id ?? '')?.name ?? 'effect';
+  if (c.kind === 'effect') return effectDef(p ?? editor.get().project, c.effect?.id)?.name ?? 'effect';
+  if (c.kind === 'shader') return generatorName(p ?? editor.get().project, c);
   if (c.kind === 'compound') return p?.compounds?.[c.nest ?? '']?.name ?? 'compound clip';
   return c.media ?? c.kind;
 }
 
-const KIND_NOUN: Record<string, string> = { video: 'video', image: 'photo', text: 'text', audio: 'audio', sticker: 'sticker', effect: 'effect', compound: 'compound clip' };
+const KIND_NOUN: Record<string, string> = { video: 'video', image: 'photo', text: 'text', audio: 'audio', sticker: 'sticker', effect: 'effect', compound: 'compound clip', shader: 'shader', model: '3D model' };
 
 const FIELD_LABEL: [RegExp, string][] = [
   [/^(start|track)$/, 'Move'],
@@ -48,6 +49,8 @@ const FIELD_LABEL: [RegExp, string][] = [
   [/^adjust$/, 'Adjust'],
   [/^(effects|effect)$/, 'Effects'],
   [/^stabilize$/, 'Stabilize'],
+  [/^shutter$/, 'Motion blur'],
+  [/^matteMedia$/, 'Matte'],
   [/^group$/, 'Group'],
   [/^disabled$/, 'Enable / disable'],
   [/^color$/, 'Label color'],

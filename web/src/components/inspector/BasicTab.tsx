@@ -46,6 +46,7 @@ export function TransformSection({ clip }: { clip: Clip }) {
         <button className={'tool-btn' + (clip.flipH ? ' on' : '')} onClick={() => updateClip(clip.id, { flipH: !clip.flipH })} title="Mirror left to right"><FlipHorizontal2 size={15} /><span>Flip H</span></button>
         <button className={'tool-btn' + (clip.flipV ? ' on' : '')} onClick={() => updateClip(clip.id, { flipV: !clip.flipV })} title="Turn upside down"><FlipVertical2 size={15} /><span>Flip V</span></button>
       </div>
+      <Slider label="Motion blur" value={Math.round((clip.shutter ?? 0) * 100)} min={0} max={100} defaultValue={0} onChange={(v) => updateClip(clip.id, { shutter: v ? v / 100 : undefined }, `shutter:${clip.id}`)} format={(v) => (v ? `${Math.round(v)}%` : 'Off')} />
       <button className="btn ghost sm" onClick={() => setValuesNow(clip.id, { x: 0.5, y: 0.5 })} title="Move the layer to the middle of the canvas"><LocateFixed size={13} /> Center on canvas</button>
     </Section>
   );

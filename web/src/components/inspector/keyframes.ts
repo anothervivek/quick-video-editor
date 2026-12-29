@@ -8,8 +8,8 @@
 
 import { useEditor, editor } from '../../lib/editor';
 import { updateClip, seek } from '../../lib/actions';
-import { getPath, keyframeValue, withKeyframe, withoutKeyframe } from '../../lib/anim';
-import { Clip, Ease, Keyframe, clipDur } from '../../lib/project';
+import { getPath, setPath, keyframeValue, withKeyframe, withoutKeyframe } from '../../lib/anim';
+import { Clip, Ease, Keyframe, clipDur, transitionSpan } from '../../lib/project';
 
 export { KeyframeButton, KfSlider, KeyframeStrip } from './KeyframeButton';
 
@@ -18,25 +18,23 @@ const near = (a: number, b: number, fps: number) => Math.abs(a - b) < 0.5 / fps;
 
 /** A patch that sets a (possibly nested) numeric clip property. */
 export function patchPath(c: Clip, path: string, v: number): Partial<Clip> {
-  const [head, ...rest] = path.split('.');
-  if (!rest.length) return { [head]: v } as Partial<Clip>;
-  const set = (o: Record<string, unknown>, parts: string[]): Record<string, unknown> => {
-    const [h, ...r] = parts;
-    return { ...o, [h]: r.length ? set((o[h] ?? {}) as Record<string, unknown>, r) : v };
-  };
-  return { [head]: set(((c as unknown as Record<string, unknown>)[head] ?? {}) as Record<string, unknown>, rest) } as Partial<Clip>;
+  const head = path.split('.')[0] as keyof Clip;
+  return { [head]: setPath(c, path, v)[head] } as Partial<Clip>;
 }
 
-/** Clip-local playhead time, clamped into the clip. */
-export function localTime(c: Clip, time: number) {
-  return Math.max(0, Math.min(clipDur(c), time - c.start));
+/** Where keyframes of a property can start: with the clip, or for its transition as soon as that begins. */
+const firstTime = (c: Clip, path?: string) => (path?.startsWith('transition.') ? -transitionSpan(c.transition).before : 0);
+
+/** Clip-local playhead time, clamped into the clip (for a transition's settings: into its window too). */
+export function localTime(c: Clip, time: number, path?: string) {
+  return Math.max(firstTime(c, path), Math.min(clipDur(c), time - c.start));
 }
 
 /** Value of a property at clip-local time `local` (keyframes win over the base value). */
-export function valueAt(c: Clip, path: string, local: number): number {
+export function valueAt(c: Clip, path: string, local: number, base = 0): number {
   const keys = c.kf?.[path];
   if (keys?.length) return keyframeValue(keys, local);
-  return getPath(c, path) ?? 0;
+  return getPath(c, path) ?? base;
 }
 
 /**
@@ -72,15 +70,16 @@ export interface Keyed {
   clear(): void;
 }
 
-/** Keyframe state and setters for one property of a clip, at the playhead. */
-export function useKeyframed(clip: Clip, path: string): Keyed {
+/** Keyframe state and setters for one property of a clip, at the playhead. `base`: its value while the clip doesn't store one. */
+export function useKeyframed(clip: Clip, path: string, base = 0): Keyed {
+  const first = firstTime(clip, path);
   const keys: Keyframe[] = clip.kf?.[path] ?? [];
   // Without keyframes only "is the playhead on the clip" matters, so playback doesn't redraw every slider on every frame.
-  const time = useEditor((s) => (keys.length ? s.time : s.time >= clip.start - 1e-6 && s.time <= clip.start + clipDur(clip) + 1e-6 ? clip.start : -1));
+  const time = useEditor((s) => (keys.length ? s.time : s.time >= clip.start + first - 1e-6 && s.time <= clip.start + clipDur(clip) + 1e-6 ? clip.start : -1));
   const fps = useEditor((s) => s.project.canvas.fps) || 30;
-  const local = localTime(clip, time);
-  const inside = time >= clip.start - 1e-6 && time <= clip.start + clipDur(clip) + 1e-6;
-  const value = valueAt(clip, path, local);
+  const local = localTime(clip, time, path);
+  const inside = time >= clip.start + first - 1e-6 && time <= clip.start + clipDur(clip) + 1e-6;
+  const value = valueAt(clip, path, local, base);
   const at = keys.find((k) => near(k.t, local, fps));
   const prevKey = [...keys].reverse().find((k) => k.t < local - 0.5 / fps);
   const nextKey = keys.find((k) => k.t > local + 0.5 / fps);
@@ -100,30 +99,30 @@ export function useKeyframed(clip: Clip, path: string): Keyed {
     next: nextKey ? clip.start + nextKey.t : null,
     set(v) {
       const c = latest();
-      updateClip(c.id, setValuePatch(c, path, v, localTime(c, editor.get().time), fps), key);
+      updateClip(c.id, setValuePatch(c, path, v, localTime(c, editor.get().time, path), fps), key);
     },
     toggle() {
       const c = latest();
-      const l = localTime(c, editor.get().time);
+      const l = localTime(c, editor.get().time, path);
       const ks = c.kf?.[path] ?? [];
       if (ks.some((k) => near(k.t, l, fps))) {
-        const v = valueAt(c, path, l);
+        const v = valueAt(c, path, l, base);
         const kf = withoutKeyframe(c, path, l, fps);
         // The last keyframe gone: keep the value it had as the base value.
         updateClip(c.id, kf[path]?.length ? { kf } : { kf, ...patchPath(c, path, v) });
       } else {
-        updateClip(c.id, { kf: withKeyframe(c, path, l, valueAt(c, path, l), fps) });
+        updateClip(c.id, { kf: withKeyframe(c, path, l, valueAt(c, path, l, base), fps) });
       }
     },
     setEase(e) {
       const c = latest();
-      const l = localTime(c, editor.get().time);
+      const l = localTime(c, editor.get().time, path);
       const ks = (c.kf?.[path] ?? []).map((k) => { if (!near(k.t, l, fps)) return k; const { bez: _b, ...rest } = k; return { ...rest, ease: e }; });
       updateClip(c.id, { kf: { ...c.kf, [path]: ks } });
     },
     clear() {
       const c = latest();
-      const v = valueAt(c, path, localTime(c, editor.get().time));
+      const v = valueAt(c, path, localTime(c, editor.get().time, path), base);
       const kf = { ...c.kf };
       delete kf[path];
       updateClip(c.id, { kf, ...patchPath(c, path, v) });

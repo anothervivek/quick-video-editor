@@ -1,19 +1,24 @@
 import { useState } from 'react';
 import { CopyCheck, Play, Trash2 } from 'lucide-react';
 import { editor, setProject, toast } from '../../lib/editor';
-import { TRANSITIONS, TRANSITION_CATEGORIES, DEFAULT_TRANSITION_DUR, transitionById } from '../../lib/transitions';
-import { Clip, Project, clipDur, prevAdjacent } from '../../lib/project';
+import { TRANSITIONS, TRANSITION_CATEGORIES, DEFAULT_TRANSITION_DUR, TransitionDef } from '../../lib/transitions';
+import { Clip, Project, prevAdjacent, transitionSpan } from '../../lib/project';
+import { customTransitions, transitionDef } from '../../lib/shader-defs';
+import { maxTransitionDur, removeTransition, withTransition } from '../../lib/timeline-actions';
+import { FxParams } from './ShaderParams';
 import { Section, Slider } from '../Controls';
 import { previewSpan } from './AnimationTab';
 
 /** Longest a transition into `c` can be (no longer than either clip it joins). */
 export function maxTransition(p: Project, c: Clip): number {
-  const prev = prevAdjacent(p, c);
-  return Math.max(0.1, Math.min(3, clipDur(c), prev ? clipDur(prev) : 0));
+  return Math.max(0.1, Math.min(3, maxTransitionDur(p, c)));
 }
 
 const setTransition = (id: string, t: Clip['transition']) =>
   setProject((p) => ({ ...p, clips: p.clips.map((c) => (c.id === id ? { ...c, transition: t } : c)) }), `transition:${id}`);
+
+/** Play a transition with a moment around it. */
+const preview = (c: Clip, t: NonNullable<Clip['transition']>) => { const s = transitionSpan(t); previewSpan(Math.max(0, c.start - s.before - 0.3), c.start + s.after + 0.3); };
 
 /** Settings for the selected transition (the cut into `clip`). */
 export function TransitionPanel({ clip, project }: { clip: Clip; project: Project }) {
@@ -21,12 +26,15 @@ export function TransitionPanel({ clip, project }: { clip: Clip; project: Projec
   const prev = prevAdjacent(project, clip);
   const tr = clip.transition;
   const max = maxTransition(project, clip);
-  const list = TRANSITIONS.filter((t) => cat === 'All' || t.category === cat);
+  const mine: TransitionDef[] = customTransitions(project);
+  const list = [...mine.filter(() => cat === 'All' || cat === 'Mine'), ...TRANSITIONS.filter((t) => cat === 'All' || t.category === cat)];
+  const def = tr ? transitionDef(project, tr.id) : undefined;
 
   const pick = (id: string) => {
     const dur = Math.min(max, tr?.dur ?? DEFAULT_TRANSITION_DUR);
-    setTransition(clip.id, { id, dur });
-    previewSpan(Math.max(0, clip.start - dur / 2 - 0.3), clip.start + dur / 2 + 0.3);
+    const next = withTransition(project, clip, id, dur);
+    setProject((p) => ({ ...p, clips: p.clips.map((c) => (c.id === clip.id ? { ...c, transition: next.transition, kf: next.kf } : c)) }), `transition:${clip.id}`);
+    preview(clip, next.transition!);
   };
 
   const applyAll = () => {
@@ -37,26 +45,28 @@ export function TransitionPanel({ clip, project }: { clip: Clip; project: Projec
       clips: p.clips.map((c) => {
         if (!prevAdjacent(p, c)) return c;
         n++;
-        return { ...c, transition: { id: tr.id, dur: Math.min(tr.dur, maxTransition(p, c)) } };
+        const kf = Object.fromEntries([...Object.entries(c.kf).filter(([k]) => !k.startsWith('transition.')), ...Object.entries(clip.kf).filter(([k]) => k.startsWith('transition.'))]);
+        const transition = { ...tr, dur: tr.dur };
+        return { ...c, kf, transition: { ...transition, dur: Math.min(tr.dur, maxTransition(p, { ...c, transition })) } };
       }),
     }));
     toast(`Used on ${n} cut${n === 1 ? '' : 's'}`);
   };
 
   const remove = () => {
-    setTransition(clip.id, null);
+    removeTransition(clip.id);
     editor.set({ selectedTransition: null });
   };
 
   return (
     <>
       <div className="layer-title">
-        <b>{tr ? transitionById(tr.id)?.name ?? 'Transition' : 'Transition'}</b>
+        <b>{def?.name ?? 'Transition'}</b>
         <span className="dim small">{prev ? 'Between two clips on the same track' : 'This clip has no clip right before it, so there is nothing to transition from.'}</span>
       </div>
       <Section id="tr-type" title="Style">
         <div className="chips">
-          {['All', ...TRANSITION_CATEGORIES].map((c) => <button key={c} className={cat === c ? 'on' : ''} onClick={() => setCat(c)}>{c}</button>)}
+          {['All', ...(mine.length ? ['Mine'] : []), ...TRANSITION_CATEGORIES].map((c) => <button key={c} className={cat === c ? 'on' : ''} onClick={() => setCat(c)}>{c}</button>)}
         </div>
         <div className="tr-grid">
           {list.map((t) => (
@@ -67,11 +77,13 @@ export function TransitionPanel({ clip, project }: { clip: Clip; project: Projec
           ))}
         </div>
       </Section>
+      {tr && def?.shader && <Section id="tr-params" title="Settings"><FxParams clip={clip} base="transition" def={def} /></Section>}
       {tr && (
         <Section id="tr-time" title="Timing">
           <Slider label="Duration" value={Math.min(tr.dur, max)} min={0.1} max={max} step={0.05} defaultValue={DEFAULT_TRANSITION_DUR} onChange={(dur) => setTransition(clip.id, { ...tr, dur })} format={(v) => `${v.toFixed(2)} s`} />
+          <Slider label="Before the cut" value={(tr.align ?? 0.5) * 100} min={0} max={100} defaultValue={50} onChange={(v) => setTransition(clip.id, { ...tr, align: Math.abs(v - 50) < 0.5 ? undefined : v / 100 })} format={(v) => `${Math.round(v)}%`} />
           <div className="row">
-            <button className="btn sm grow" onClick={() => previewSpan(Math.max(0, clip.start - tr.dur / 2 - 0.3), clip.start + tr.dur / 2 + 0.3)}><Play size={12} /> Preview</button>
+            <button className="btn sm grow" onClick={() => preview(clip, tr)}><Play size={12} /> Preview</button>
             <button className="btn sm grow" onClick={applyAll}><CopyCheck size={13} /> Apply to all cuts</button>
             <button className="btn sm ghost" onClick={remove} title="Remove this transition"><Trash2 size={13} /></button>
           </div>

@@ -13,7 +13,7 @@ import {
   EFFECT_DURATION, STICKER_DURATION, addEffectClip, addSticker, cutsOn, dropClips, mainTrack, moveClips, setTransition, trimClips, trimRange,
 } from '../lib/timeline-actions';
 import { fmtTime } from './Controls';
-import { ClipBlock, ClipHandlers } from './timeline/ClipBlock';
+import { ClipBlock, ClipHandlers, clipLabel } from './timeline/ClipBlock';
 import { TrackHead } from './timeline/TrackHead';
 import { Toolbar } from './timeline/Toolbar';
 import { CutLayer, TransitionPicker } from './timeline/Transitions';
@@ -99,7 +99,7 @@ function snapPoints(p: Project, ignore: Set<string>, playhead: number) {
   return pts;
 }
 
-const nameOf = (c: Clip) => (c.kind === 'text' ? c.text?.content.split('\n')[0] || 'Text' : c.media ?? c.kind);
+const nameOf = (c: Clip) => (c.kind === 'text' ? c.text?.content.split('\n')[0] || 'Text' : clipLabel(c) || c.kind);
 const signed = (v: number) => `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(2)} s`;
 
 function useHoverPreview(): [boolean, (v: boolean) => void] {
