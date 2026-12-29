@@ -9,15 +9,16 @@ import { api, ExportJob, MediaItem } from './api';
 import { editor, ensureLuts, getLut, rootProject } from './editor';
 import { GradeParams, bakeGrade, finishUniforms } from './grade';
 import {
-  Clip, Project, clipDur, hasSource, projectDuration, visibleAt,
+  Clip, Project, clipDur, hasSource, projectDuration, visibleAt, remapped
 } from './project';
 import { TIE, sourceTimeAt } from './anim';
 import { ensureFonts } from './fonts';
 import { SourceProvider, Timed, composeFrame, timing } from './compose';
-import { ReadLayout, Renderer, YuvFrame } from './renderer';
+import { ReadLayout, Renderer } from './renderer';
 import { loadSticker } from './stickers';
 import { exportSegmenter, needsMatte } from './matte';
-import { smoothSource } from './ai/smooth';
+import { smoothReady, smoothSource } from './ai/smooth';
+import { FrameStream, RemapReader, lastFrame, readRate } from './frame-stream';
 import { flattenProject } from './compound';
 
 export type VideoFormat = 'h264' | 'hevc' | 'av1' | 'prores' | 'prores4444' | 'webm' | 'png' | 'gif';
@@ -93,9 +94,9 @@ export const audioClips = (snap: ExportSnapshot = snapshotEdit(), range?: { from
 
 // ---------------------------------------------------------------- source frames
 
-interface ClipSource { stream: FrameStream; reversed: boolean; mediaDur: number }
+interface ClipSource { stream: FrameStream | RemapReader; reversed: boolean; mediaDur: number }
 
-function streamFor(c: Clip, item: MediaItem, outW: number, outH: number, pads: { before: number; after: number }, startLocal = -Infinity): ClipSource {
+function streamFor(c: Clip, item: MediaItem, outW: number, outH: number, pads: { before: number; after: number }, startLocal: number, times: () => number[]): ClipSource {
   const mediaDur = item.duration || 0;
   const reversed = c.reverse;
   const toStream = (src: number) => (reversed ? mediaDur - src : src);
@@ -103,9 +104,7 @@ function streamFor(c: Clip, item: MediaItem, outW: number, outH: number, pads: {
   const b = toStream(sourceTimeAt(c, clipDur(c) + pads.after));
   // Smooth slow motion: read the copy with in-between frames, at its frame rate.
   const smooth = !reversed && c.kind === 'video' ? smoothSource(c) : null;
-  // 23.976, 29.97 and 59.94 stay exact; other odd rates are averages of phone videos, really the round number.
-  const whole = Math.max(1, Math.round(item.fps || 30)), ntsc = (whole * 1000) / 1001;
-  const fps = smooth ? Math.min(240, smooth.fps) : Math.min(120, Math.abs((item.fps || 30) - ntsc) < 0.01 ? ntsc : whole);
+  const fps = readRate(item, smooth);
   // Start on a frame of the file, so each frame read is one of its own and not a second rounding.
   const zero = smooth?.offset ?? 0;
   const from = Math.max(0, zero + (Math.floor((Math.min(a, b) - zero) * fps + TIE) - 1) / fps);
@@ -121,6 +120,8 @@ function streamFor(c: Clip, item: MediaItem, outW: number, outH: number, pads: {
   if (reversed) q.reverse = 1;
   else if (smooth) { q.smooth = smooth.frames; if (smooth.stab) q.stab = smooth.stab; }
   else if (c.kind === 'video' && c.stabilize !== 'off') q.stab = c.stabilize;
+  // Time keyframes go anywhere: the frames are read for the moments this export shows (frame-stream.ts).
+  if (remapped(c)) return { stream: new RemapReader({ query: q, zero, fps, last: lastFrame(mediaDur, zero, fps), w, h }, times()), reversed, mediaDur };
   return { stream: new FrameStream(api.framesUrl(q), from, fps, w, h), reversed, mediaDur };
 }
 
@@ -197,6 +198,8 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
   // Clips inside compound clips at timeline time; disabled clips left out.
   const flat = flattenProject(p);
   checkMedia(s, flat, from, to, opts);
+  // In-between frames still being made: wait for them, never write the plain ones instead.
+  if (!audioOnly) await smoothReady(timing(flat).shown.filter((x) => x.to > from && x.from < to).map((x) => x.clip), (q) => onProgress(0, `Drawing in-between frames ${Math.round(q * 100)}%`), signal);
 
   const alpha = ALPHA_FORMATS.has(opts.format) && p.canvas.bgMode === 'transparent';
   const nv12 = NV12_FORMATS.has(opts.format) && !alpha;
@@ -212,7 +215,11 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
     if (!src) {
       const item = s.media.find((m) => m.name === c.media)!;
       const pads = { before: c.start - x.from, after: x.to - x.end };
-      src = streamFor(c, item, L.iw, L.ih, pads, ranged ? Math.max(t, x.from) - c.start - 1 / fps : -Infinity);
+      src = streamFor(c, item, L.iw, L.ih, pads, ranged ? Math.max(t, x.from) - c.start - 1 / fps : -Infinity, () => {
+        const times: number[] = [];
+        for (let f = 0; f < Math.round(duration * fps); f++) { const at = from + f / fps; if (at >= x.from && at < x.to) times.push(sourceTimeAt(c, at - c.start)); }
+        return times;
+      });
       sources.set(c.id, src);
     }
     return src;

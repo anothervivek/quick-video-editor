@@ -11,20 +11,27 @@ import { Renderer } from '../../lib/renderer';
 import { ComposeState, SourceProvider, composeFrame } from '../../lib/compose';
 import { Clip, Project, clipEnd } from '../../lib/project';
 import { exportSegmenter, needsMatte } from '../../lib/matte';
+import { smoothSource } from '../../lib/ai/smooth';
+import { frameAt, lastFrame, readRate } from '../../lib/frame-stream';
 import { stabUrl } from '../../lib/stabilize';
 import { revUrl } from '../../lib/reverse';
 import { fmtTime } from '../Controls';
 
 interface Raw { data: Uint8Array; w: number; h: number }
 
-async function fetchFrame(c: Clip, src: number, fps: number): Promise<Raw | null> {
+async function fetchFrame(c: Clip, src: number): Promise<Raw | null> {
   const s = editor.get();
   const m = s.media.find((x) => x.name === c.media);
   if (!m || !m.width) return null;
   const k = Math.min(1, 4096 / Math.max(m.width, m.height));
   const w = Math.max(2, Math.round(m.width * k)), h = Math.max(2, Math.round(m.height * k));
-  const q: Record<string, string | number> = { media: m.name, from: Math.max(0, src), dur: 1 / fps, fps, w, h };
-  if (c.reverse && revUrl(c)) { q.reverse = 1; q.from = Math.max(0, m.duration - src); }
+  // The very frame of the file the export picks for this moment, from the same copy.
+  const reversed = c.reverse && !!revUrl(c), copy = reversed ? null : smoothSource(c);
+  const fps = readRate(m, copy), zero = copy?.offset ?? 0;
+  const i = frameAt({ zero, fps, last: lastFrame(m.duration, zero, fps) }, reversed ? m.duration - src : src);
+  const q: Record<string, string | number> = { media: m.name, from: (zero + i / fps).toFixed(6), dur: 1 / fps, fps, w, h };
+  if (reversed) q.reverse = 1;
+  else if (copy) { q.smooth = copy.frames; if (copy.stab) q.stab = copy.stab; }
   else if (c.stabilize !== 'off' && stabUrl(c)) q.stab = c.stabilize;
   const res = await fetch(api.framesUrl(q));
   if (!res.ok) return null;
@@ -54,7 +61,6 @@ export async function renderFrame(opts: { project?: Project; t?: number; maxSide
   await Promise.all([ensureLuts(p, s.params), ensureFonts(p)]);
   const k = opts.maxSide ? Math.min(1, opts.maxSide / Math.max(p.canvas.w, p.canvas.h)) : 1;
   const W = Math.max(2, Math.round(p.canvas.w * k)), H = Math.max(2, Math.round(p.canvas.h * k));
-  const fps = p.canvas.fps || 30;
   const st: ComposeState = { project: p, media: s.media, getLut };
 
   const cv = document.createElement('canvas');
@@ -76,7 +82,7 @@ export async function renderFrame(opts: { project?: Project; t?: number; maxSide
     const frames = new Map<string, Raw>();
     const images = new Map<string, HTMLImageElement>();
     await Promise.all([
-      ...[...wantVideo.values()].map(async ({ clip, src }) => { const f = await fetchFrame(clip, src, fps); if (f) frames.set(clip.id, f); }),
+      ...[...wantVideo.values()].map(async ({ clip, src }) => { const f = await fetchFrame(clip, src); if (f) frames.set(clip.id, f); }),
       ...[...wantImage].map(async (name) => { const url = await api.prepare(name).then((x) => x.url).catch(() => '/media/' + encodeURIComponent(name));
         const img = await loadImage(url); if (img) images.set(name, img); }),
     ]);

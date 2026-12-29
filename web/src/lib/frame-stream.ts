@@ -125,7 +125,9 @@ export class FrameStream {
 /** Where a clip's frames come from: frame i of the file is at source time zero + i / fps, `last` is the final one. */
 export interface FrameSource { query: Record<string, string | number>; zero: number; fps: number; last: number; w: number; h: number }
 
-export const frameAt = (s: FrameSource, src: number) => Math.max(0, Math.min(s.last, Math.round((src - s.zero) * s.fps + TIE)));
+/** Number of the last frame of a file `dur` seconds long (Infinity when unknown). */
+export const lastFrame = (dur: number, zero: number, fps: number) => (dur ? Math.max(0, Math.ceil((dur - zero) * fps - 1e-3) - 1) : Infinity);
+export const frameAt = (s: Pick<FrameSource, 'zero' | 'fps' | 'last'>, src: number) => Math.max(0, Math.min(s.last, Math.round((src - s.zero) * s.fps + TIE)));
 
 /** Frames i, i + step, ... (`count` of them) in one go. */
 function openAt(s: FrameSource, i: number, count: number, step = 1): FrameStream {
@@ -196,8 +198,6 @@ export class RemapReader {
         if (await stream.at(this.src.zero + i / this.src.fps) === 'none') break; // the file ended
         if (run.keep.has(i)) frames.set(i, stream.take()!);
       }
-      // The picture can end a little before the file says: its last frame stands for the rest.
-      if (stream.frame && !frames.has(run.hi)) frames.set(run.hi, stream.take()!);
       stream.close();
     };
     r = { stream, frames, done: read() };
