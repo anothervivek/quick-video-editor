@@ -42,7 +42,7 @@ const sounds = new Map<string, Loaded>();
 const voices = new Map<string, Voice>();
 /** Clips that started on an element because their samples were late: they stay there until the player stops or jumps. */
 const onElement = new Set<string>();
-let anchor: { t: number; c: number } | null = null; // timeline time t is at audio clock c
+let anchor: number | null = null; // audio clock minus timeline time, in whole samples: sounds keep the export's sample grid
 let drift = 0;
 let clockUse = 0;
 let stale = false; // measurements arrived: levels are made again
@@ -145,7 +145,8 @@ export function stopVoices(ctx: AudioContext | null) {
   anchor = null;
 }
 
-const clockAt = (t: number) => anchor!.c + (t - anchor!.t);
+const clockAt = (t: number) => anchor! + t;
+const onSample = (t: number) => Math.round(t * RATE) / RATE;
 
 /** Schedule a clip's level from where it is known to a few seconds on. */
 function levels(v: Voice, p: Project, c: Clip, t: number, afresh: boolean, ctx: AudioContext) {
@@ -180,8 +181,8 @@ function start(p: Project, c: Clip, part: Part, buffer: AudioBuffer, sig: string
   const { ctx } = o;
   const rate = rateOf(c);
   // Its first sample; joined in the middle when the player starts or jumps inside it.
-  const soonest = ctx.currentTime + 0.003;
-  let when = clockAt(c.start), offset = c.in - part.shift - part.a;
+  const soonest = onSample(ctx.currentTime + 0.003);
+  let when = clockAt(onSample(c.start)), offset = c.in - part.shift - part.a;
   const joined = when < soonest;
   if (joined) { offset += (soonest - when) * rate; when = soonest; }
   const left = c.out - part.shift - part.a - offset;
@@ -194,7 +195,7 @@ function start(p: Project, c: Clip, part: Part, buffer: AudioBuffer, sig: string
   out.connect(bus);
   gain.gain.value = 0;
   // Whole samples, as the export cuts them.
-  src.start(when, Math.max(0, Math.round(offset * RATE) / RATE), left);
+  src.start(onSample(when), Math.max(0, onSample(offset)), left);
   src.onended = () => { out.disconnect(); src.disconnect(); };
   const v: Voice = { sig, src, gain, l, r, out, track: c.track, upto: c.start, project: p };
   if (joined) gain.gain.setValueAtTime(0, soonest);
@@ -208,7 +209,7 @@ function start(p: Project, c: Clip, part: Part, buffer: AudioBuffer, sig: string
  * engine leaves those alone. `p` is the flattened project.
  */
 export function syncVoices(p: Project, t: number, clock: number, playing: boolean, jumped: boolean, loopEnd: number, o: Out | null): (c: Clip) => boolean {
-  if (jumped || !playing) { if (voices.size || anchor || onElement.size) stopVoices(o?.ctx ?? null); }
+  if (jumped || !playing) { if (voices.size || anchor !== null || onElement.size) stopVoices(o?.ctx ?? null); }
   const near: { c: Clip; part: Part; away: number }[] = [];
   const parts = new Map<string, Part>();
   for (const c of p.clips) {
@@ -229,12 +230,12 @@ export function syncVoices(p: Project, t: number, clock: number, playing: boolea
   const { ctx } = o;
   const latency = lag(ctx);
   const expected = ctx.currentTime + (t - clock) - latency;
-  if (anchor) {
+  if (anchor !== null) {
     // The audio clock moves in little jumps: only a lasting difference counts.
     drift = drift * 0.95 + (clockAt(t) - expected) * 0.05;
     if (Math.abs(drift) > LATE) { const keep = [...onElement]; stopVoices(ctx); keep.forEach((id) => onElement.add(id)); }
   }
-  if (!anchor) { anchor = { t, c: expected }; drift = 0; }
+  if (anchor === null) { anchor = onSample(expected - t); drift = 0; }
 
   const live = new Set<string>();
   for (const { c, part } of near) {
