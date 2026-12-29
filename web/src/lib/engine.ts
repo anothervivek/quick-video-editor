@@ -15,7 +15,7 @@ import { stabUrl } from './stabilize';
 import { revUrl } from './reverse';
 import { fxUrl, onFxProgress, FxCopy } from './audiofx';
 import { masterGain, previewLevels, trackGain } from './audio/mix';
-import { lag, onLoaded, stopVoices, syncVoices } from './audio/voices';
+import { forgetSound, lag, onLoaded, stopVoices, syncVoices } from './audio/voices';
 import { masterClip } from './audio/master';
 import './audio';
 import { smoothSource, smoothStore } from './ai/smooth';
@@ -645,5 +645,6 @@ function render(t: number) {
 export function forgetMedia(name: string) {
   urls.delete(name);
   images.delete(name);
+  forgetSound(name);
   renderer?.dropTexture('img:' + name);
 }

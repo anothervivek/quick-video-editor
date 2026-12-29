@@ -24,6 +24,7 @@ before(async () => {
       'soft.wav': src('0.5*sin(2*PI*440*t)', 3),
     },
     seed: (data) => {
+      execFileSync(FFMPEG, ['-y', '-v', 'error', '-i', path.join(data, 'media', 'song.wav'), '-c:a', 'libmp3lame', '-q:a', '2', path.join(data, 'media', 'tune.mp3')]);
       for (let i = 0; i < HITS; i++) {
         const file = path.join(MEDIA, `fx-hit${i}.wav`);
         if (!fs.existsSync(file)) execFileSync(FFMPEG, ['-y', '-v', 'error', ...src(`0.12*exp(-9*t)*sin(2*PI*${120 + 61 * i}*t)+0.05*exp(-60*t)*(random(${i})*2-1)`, 0.4 + (i % 7) * 0.1), file]);
@@ -31,13 +32,13 @@ before(async () => {
       }
     },
   });
-  await a.page.waitForFunction((n) => window.__qveDebug.editor.get().media.length >= n, 4 + HITS);
+  await a.page.waitForFunction((n) => window.__qveDebug.editor.get().media.length >= n, 5 + HITS);
   // The player's sound goes nowhere while testing, but is made all the same.
   await a.page.evaluate(async () => {
     const q = window.__qveDebug;
     q.actions.addMedia(q.editor.get().media.find((m) => m.name === 'soft.wav'));
     q.engine.play();
-    await new Promise((r) => setTimeout(r, 200));
+    for (let i = 0; i < 200 && !q.engine.audioOut(); i++) await new Promise((r) => setTimeout(r, 50));
     q.engine.pause();
     await q.engine.audioOut().ctx.setSinkId({ type: 'none' });
   });
@@ -223,6 +224,30 @@ test('a song stops and returns in time, to the sample', async () => {
   assert.equal((await a.tool('pause_song', { clip_id: e, at: 8, seconds: 1.9, resume_in_time: false })).data.gap, 1.9);
 });
 
+test('a muffled mp3 stops and goes on in time; many sounds one by one', async () => {
+  const id = await one('tune.mp3');
+  await a.tool('muffle_audio', { clip_id: id, from: 6, to: 12, cutoff: 900, fade: 0.2 });
+  const whole = await a.wav();
+  // Stopped in the middle of the muffle: the second half goes on muffled, and opens as late as the gap is long.
+  await a.tool('pause_song', { clip_id: id, at: 9.0123, seconds: 2.8001, resume_in_time: false });
+  const s = await a.wav();
+  const n = Math.round((9.0123 + 2.8001) * RATE) - Math.round(9.0123 * RATE);
+  for (const at of [10, 13]) near(lag(whole.l, s.l, at * RATE, 9600, n + 4800) - n, 0, 1, `offset at ${at} s, samples`);
+  // Each half has its own AAC copy, so noise comes back with the codec's own error (28 dB under it), not bit for bit.
+  const off = differs(whole.l, s.l, lag(whole.l, s.l, 13 * RATE, 9600, n + 4800), 10 * RATE, 11.9 * RATE);
+  const after = differs(whole.l, s.l, lag(whole.l, s.l, 13 * RATE, 9600, n + 4800), 12.5 * RATE, 14 * RATE);
+  console.log(`# mp3 after the gap: ${off.toFixed(1)} dB off while muffled, ${after.toFixed(1)} dB off when open`);
+  assert.ok(off < -60 && after < -44, `the same sound: ${off.toFixed(1)}, ${after.toFixed(1)} dB`);
+
+  await a.reset();
+  const t0 = performance.now();
+  for (let i = 0; i < 100; i++) await a.add(`hit${i % HITS}.wav`, { start: 0.1234 + i * 0.1 });
+  const ms = (performance.now() - t0) / 100;
+  const p = await a.project();
+  assert.ok(p.clips.every((c, i) => Math.abs(c.start - (0.1234 + i * 0.1)) < 1e-9), 'sounds are not moved to a frame');
+  console.log(`# add_to_timeline: ${ms.toFixed(1)} ms a call, ${p.tracks.filter((t) => t.type === 'audio').length} audio tracks`);
+});
+
 test('250 hits on many tracks: exact, the same in the player, and quick', async () => {
   await a.reset();
   const N = 250, beat = 60 / 171.3 / 2;
@@ -251,7 +276,8 @@ test('250 hits on many tracks: exact, the same in the player, and quick', async 
   const d = lag(x, g.l, 24000);
   const miss = differs(x, g.l, d, 9600, (secs - 0.5) * RATE);
   console.log(`# 250 sounds on ${data.tracks.length} tracks: added in ${added.toFixed(0)} ms, exported in ${mixed.toFixed(0)} ms, player ${miss.toFixed(1)} dB off the export, frames p95 ${g.frames.p95.toFixed(1)} ms, worst ${g.frames.worst.toFixed(1)} ms`);
-  assert.ok(miss < -70, `the player is ${miss.toFixed(1)} dB off the export`);
+  if (miss >= -80) for (let t = 0.25; t < secs - 0.5; t += 0.25) console.log(`#   ${t} s: ${differs(x, g.l, d, t * RATE, (t + 0.25) * RATE).toFixed(1)} dB`);
+  assert.ok(miss < -80, `the player is ${miss.toFixed(1)} dB off the export`);
   assert.equal(g.stats.elements, 0);
   assert.ok(mixed < 12000 * SLOW, `${mixed} ms to export`);
 });

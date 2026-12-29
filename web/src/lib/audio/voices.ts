@@ -99,7 +99,7 @@ async function load(p: Part, e: Loaded) {
     e.buffer = buffer;
     e.bytes = frames * 8;
   } catch (err) {
-    if ((err as Error).name === 'AbortError') sounds.delete(p.key);
+    if ((err as Error).name === 'AbortError') { if (sounds.get(p.key) === e) sounds.delete(p.key); }
     else { e.failed = performance.now(); console.warn((err as Error).message); }
   } finally {
     e.stop = null;
@@ -166,7 +166,8 @@ function levels(v: Voice, p: Project, c: Clip, t: number, afresh: boolean, ctx: 
       if (i === 0 && !afresh) { if (ks.length === 1) param.setValueAtTime(k.v, Math.max(now, at)); continue; }
       if (i === 0) {
         if (glide) param.linearRampToValueAtTime(k.v, Math.max(now, at) + SOFT);
-        else param.setValueAtTime(k.v, Math.max(now, at));
+        // A hair early, so the very first sample is heard too.
+        else param.setValueAtTime(k.v, Math.max(now, at - 0.5 / RATE));
       } else if (at > now + (glide ? SOFT : 0)) param.linearRampToValueAtTime(k.v, at);
     }
     // A flat stretch gets an end point, so a later ramp starts there and not here.
@@ -270,6 +271,11 @@ export function syncVoices(p: Project, t: number, clock: number, playing: boolea
     voices.delete(id);
   }
   return (c) => !onElement.has(c.id) && (voices.has(c.id) || !!ready(c));
+}
+
+/** Forget the samples of a media file (it was removed; another may take its name). */
+export function forgetSound(media: string) {
+  for (const key of sounds.keys()) if (key.startsWith(media + '|')) { sounds.get(key)!.stop?.abort(); sounds.delete(key); }
 }
 
 /** Seconds from the audio clock to the speaker. */

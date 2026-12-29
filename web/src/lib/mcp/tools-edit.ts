@@ -195,7 +195,7 @@ defineTools([
     run: (a) => {
       const item = mediaItem(a.media);
       const before = new Set(P().clips.map((c) => c.id));
-      addMedia(item, a.start !== undefined || a.track ? { track: a.track ?? null, start: a.start ?? editor.get().time } : undefined);
+      addMedia(item, a.start !== undefined || a.track ? { track: a.track ?? null, start: a.start ?? editor.get().time, exact: a.start !== undefined } : undefined);
       const c = P().clips.find((x) => !before.has(x.id));
       if (!c) fail('Could not add the clip');
       if (a.source_in !== undefined || a.duration !== undefined) {
@@ -729,7 +729,7 @@ defineTools([
           const item = editor.get().media.find((m) => m.name === name);
           if (!item || item.error) continue;
           const before = new Set(P().clips.map((c) => c.id));
-          addMedia(item, item.kind === 'audio' && a.start !== undefined ? { track: null, start: a.start } : undefined);
+          addMedia(item, item.kind === 'audio' && a.start !== undefined ? { track: null, start: a.start, exact: true } : undefined);
           const c = P().clips.find((x) => !before.has(x.id));
           if (c) added.push(c.id);
         }
