@@ -40,11 +40,15 @@ import * as script from './lib/review/script';
 import * as safezones from './lib/review/safezones';
 import * as duplicates from './lib/review/duplicates';
 import * as nle from './lib/nle';
+import * as remap from './lib/time-remap';
+import * as anim from './lib/anim';
+import * as smooth from './lib/ai/smooth';
+import { renderFrame } from './components/viewer/snapshot';
 import * as viewState from './components/viewer/viewState';
 
 (window as unknown as { __qveDebug: unknown }).__qveDebug = {
   editor, setProject, actions, engine, project, renderer: rendererMod, effects, transitions, exporter, timeline,
   appState, settings, keymap, exportQueue, proxy, compose, textStyles, stickers, animations,
   library, layouts, templates, audioFx, audioActions, color, looks, filters, busy, mcp, editing, transcript, multicam, capture, versions,
-  review: { comments, check, script, safezones, duplicates, nle }, viewState,
+  review: { comments, check, script, safezones, duplicates, nle }, viewState, remap, anim, smooth, renderFrame,
 };
