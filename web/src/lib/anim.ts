@@ -168,11 +168,11 @@ export { avgSpeed };
 export function keyframeValue(keys: Keyframe[], t: number): number {
   if (keys.length === 1 || t <= keys[0].t) return keys[0].v;
   const last = keys[keys.length - 1];
-  if (t >= last.t) return last.v;
+  if (t >= last.t - 1e-6) return last.v;
   let i = 1;
-  while (keys[i].t < t) i++;
+  while (keys[i].t <= t + 1e-6) i++; // on a key its own value counts (a hold before it is over)
   const a = keys[i - 1], b = keys[i];
-  const k = (t - a.t) / Math.max(1e-6, b.t - a.t);
+  const k = Math.max(0, t - a.t) / Math.max(1e-6, b.t - a.t);
   return a.v + (b.v - a.v) * ease(a.ease, k, a.bez);
 }
 
