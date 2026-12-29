@@ -3,7 +3,7 @@
 
 import { editor, rootProject } from '../editor';
 import { Project, aspectOf, projectDuration } from '../project';
-import { flattenProject } from '../compound';
+import { decodeList } from '../inputs';
 import { ensureReverse, pendingReverse } from '../reverse';
 import { ensureStab, pendingStab, stabKey } from '../stabilize';
 import { pendingSmooth } from '../ai/smooth';
@@ -23,7 +23,7 @@ const P = () => editor.get().project;
  * background; the export needs it finished (the export window waits the same way).
  */
 async function copiesReady(p: Project, ctx: ToolCtx) {
-  const clips = flattenProject(p).clips.filter((c) => !c.disabled);
+  const clips = decodeList(p, editor.get().media, true).map((x) => x.clip);
   const waiting = () => { const s = editor.get(); return [...pendingReverse(clips, s.rev), ...pendingStab(clips, s.stab), ...pendingSmooth(clips)]; };
   for (const c of clips) { ensureReverse(c); ensureStab(c); }
   for (const t0 = performance.now(); waiting().length; await new Promise((r) => setTimeout(r, 300))) {

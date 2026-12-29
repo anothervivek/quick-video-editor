@@ -3,7 +3,7 @@
 // move with it (ripple) or the change is limited so nothing overlaps.
 
 import { editor, setProject } from '../../lib/editor';
-import { Clip, Project, SpeedPoint, clipDur, clipEnd, tidyProject } from '../../lib/project';
+import { Clip, Project, SpeedPoint, clipDur, clipEnd, tidyProject, scaleClock } from '../../lib/project';
 import { applyLinkage, timedSource, wholeFrames } from '../../lib/timeline-actions';
 
 const EPS = 1e-3;
@@ -59,6 +59,7 @@ export function retime(clipId: string, patch: Partial<Clip>, ripple: boolean, ke
     for (const [path, keys] of Object.entries(c.kf)) kf[path] = keys.map((q) => ({ ...q, t: q.t * k }));
     next = { ...next, kf };
   }
+  if (oldDur > 0) next = scaleClock(next, newDur / oldDur);
   // In/out animations can't be longer than the clip.
   if (next.anim?.in || next.anim?.out) {
     const a = { ...next.anim };

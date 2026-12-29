@@ -215,6 +215,12 @@ export interface Clip {
 
   /** Part of a multicam clip (lib/multicam): which group, and which of its sources this piece shows / plays. */
   mc?: { group: string; source: number };
+
+  /**
+   * A piece of a longer clip (docs/FX.md): seconds of it before this clip starts and after it ends, and the id its
+   * noise is made from. What runs by itself (shaders, effects, loop animations) goes on over a cut instead of starting again.
+   */
+  clock?: { at: number; after: number; id: string };
 }
 
 /** A source of a multicam clip: its media and where its time 0 sits on the group's time (group time = source time + zero). */
@@ -397,6 +403,39 @@ export function tidyRemap(c: Clip): Clip {
   if (!remapped(c) || (c.in === 0 && c.speed === 1 && !c.curve && !c.reverse && !c.freeze)) return c;
   return { ...c, in: 0, out: c.out - c.in, speed: 1, curve: null, reverse: false, freeze: false };
 }
+
+// ---------------------------------------------------------------- the clock of what runs by itself
+
+/** Time that shaders, effects and loops count, `local` s after the clip's start: how long they have been running and how far through (0..1, unclamped) they are. */
+export function clockAt(c: Clip, local: number): { time: number; progress: number; span: number } {
+  const at = c.clock?.at ?? 0, span = at + clipDur(c) + (c.clock?.after ?? 0);
+  return { time: local + at, progress: span > 0 ? (local + at) / span : 0, span };
+}
+
+/** Does something in the clip run by its clock? (the clips inside a compound clip have their own) */
+const usesClock = (c: Clip) => c.kind === 'shader' || c.kind === 'effect' || !!c.effects?.length || !!c.anim?.loop;
+
+export function withClock(c: Clip, at: number, after: number, id = c.clock?.id ?? c.id): Clip {
+  const run = usesClock(c) && c.kind !== 'audio', a = run && at > 1e-6 ? at : 0, b = run && after > 1e-6 ? after : 0;
+  if (a || b || (id !== c.id && (run || c.kind === 'compound' || c.kind === 'model'))) return { ...c, clock: { at: a, after: b, id } };
+  if (!c.clock) return c;
+  const { clock: _c, ...rest } = c;
+  return rest;
+}
+
+/** The clip after an edge moved: `head` / `tail` s were cut off (below 0: put back). Past its beginning it starts anew. */
+export function trimClock(c: Clip, head: number, tail: number): Clip {
+  const { at = 0, after = 0 } = c.clock ?? {};
+  // The end of a whole clip is where its looks end; only a piece of a longer one keeps the length it came from.
+  return withClock(c, Math.max(0, at + head), after ? Math.max(0, after + tail) : 0);
+}
+
+/** The clip played `k` times as long. */
+export const scaleClock = (c: Clip, k: number): Clip => (c.clock ? { ...c, clock: { ...c.clock, at: c.clock.at * k, after: c.clock.after * k } } : c);
+
+/** Does b go on where a ended, as pieces of one clip? */
+export const clockGoesOn = (a: Clip, b: Clip): boolean => (a.clock?.id ?? a.id) === (b.clock?.id ?? b.id)
+  && Math.abs(a.kind === 'compound' ? a.out - b.in : (a.clock?.at ?? 0) + clipDur(a) - (b.clock?.at ?? 0)) < 1 / 120;
 
 /**
  * Average speed over the clip (the constant speed, or the curve's). Speed runs in a straight line
@@ -767,8 +806,9 @@ function normalizeTracks(rawTracks: Track[] | undefined, rawClips: Clip[] | unde
     // Same length as when it was saved: see avgSpeed.
     if (curve && oldCurves) curve = keepCurveLength(curve);
     const tr = c.transition;
+    const ck = isObj(c.clock) ? { at: num(c.clock.at, 0, 0), after: num(c.clock.after, 0, 0), id: String(c.clock.id ?? id) } : undefined;
     clips.push(tidyRemap({
-      ...base, ...c, id, start: num(c.start, 0, 0), in: from, out: to,
+      ...base, ...c, id, start: num(c.start, 0, 0), in: from, out: to, ...(c.clock !== undefined ? { clock: ck } : {}),
       x: num(c.x, 0.5), y: num(c.y, 0.5), scale: num(c.scale, 100), rotation: num(c.rotation, 0), opacity: num(c.opacity, 100, 0, 100), volume: num(c.volume, 100, 0),
       speed: finite(c.speed) && c.speed > 0 ? c.speed : 1, curve, fadeIn: num(c.fadeIn, 0, 0), fadeOut: num(c.fadeOut, 0, 0),
       transition: isObj(tr) && tr.id && finite(tr.dur) && tr.dur > 0 ? tr : null,

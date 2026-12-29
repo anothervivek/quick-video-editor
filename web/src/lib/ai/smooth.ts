@@ -10,7 +10,8 @@ import { createStore, useStore } from '../store';
 import { editor, toast } from '../editor';
 import { Clip, clipDur, remapped } from '../project';
 import { ensureStab, stabKey, stabUrl } from '../stabilize';
-import { sourceSpan, speedAt } from '../anim';
+import { pictures, shownAs } from '../inputs';
+import { sourceSpan, speedAt, sourceTimeAt } from '../anim';
 
 export interface SmoothStatus {
   state: 'none' | 'waiting' | 'running' | 'done' | 'error';
@@ -58,6 +59,16 @@ export function canSmooth(c: Clip): boolean {
   return minSpeed(c) * srcFps < (s.project.canvas.fps || 30) * 0.98;
 }
 
+/** The part of the source a clip shows, in its transitions too, and only what its compound clip shows of it. */
+function shownSpan(c: Clip): { from: number; to: number } {
+  const x = shownAs(editor.get().project, c);
+  if (!x) return sourceSpan(c);
+  const a = x.from - c.start, n = Math.max(2, Math.ceil((x.to - x.from) * (remapped(c) ? 60 : 4)));
+  let from = Infinity, to = -Infinity;
+  for (let i = 0; i <= n; i++) { const v = Math.max(0, sourceTimeAt(c, a + ((x.to - x.from) * i) / n)); from = Math.min(from, v); to = Math.max(to, v); }
+  return { from, to };
+}
+
 /** The copy a clip needs, or null if it needs none (off, not slowed, reversed...). */
 export function smoothNeed(c: Clip): SmoothNeed | null {
   if (!c.smooth || c.smooth === 'off' || !canSmooth(c)) return null;
@@ -70,7 +81,7 @@ export function smoothNeed(c: Clip): SmoothNeed | null {
   const most = remapped(c) ? Math.max(2, Math.min(10, Math.floor(240 / srcFps + 1e-3))) : 8;
   const mult = Math.max(2, Math.min(most, Math.ceil(outFps / (minSpeed(c) * srcFps) - 1e-3)));
   // Whole half-seconds around the used span, so small trims reuse the same copy.
-  const { from: a, to: b } = sourceSpan(c);
+  const { from: a, to: b } = shownSpan(c);
   const from = Math.max(0, Math.floor((a - 0.1) * 2) / 2);
   const to = Math.min(item.duration || b + 1, Math.ceil((b + 0.1) * 2) / 2);
   const stab = c.stabilize !== 'off' ? c.stabilize : null;
@@ -172,8 +183,9 @@ editor.subscribe(() => {
   lastClips = s.project.clips;
   lastStab = s.stab;
   lastMedia = s.media;
-  for (const c of s.project.clips) if (c.smooth && c.smooth !== 'off' && !remapped(c)) ensureSmooth(c);
+  const clips = pictures(s.project).map((x) => x.clip);
+  for (const c of clips) if (c.smooth && c.smooth !== 'off' && !remapped(c)) ensureSmooth(c);
   // Time keys are dragged about: start when they have been left alone for a moment.
   clearTimeout(calm);
-  if (s.project.clips.some((c) => c.smooth && c.smooth !== 'off' && remapped(c))) calm = setTimeout(() => { for (const c of editor.get().project.clips) if (remapped(c)) ensureSmooth(c); }, 700);
+  if (clips.some((c) => c.smooth && c.smooth !== 'off' && remapped(c))) calm = setTimeout(() => { for (const { clip: c } of pictures(editor.get().project)) if (remapped(c)) ensureSmooth(c); }, 700);
 });

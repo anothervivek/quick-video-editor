@@ -514,6 +514,13 @@ function stillLoading(t: number, now: number): boolean {
 let idsOf: Project | null = null;
 let ids = new Set<string>();
 
+const flatById = new WeakMap<Project, Map<string, Clip>>();
+function heardAs(flat: Project, c: Clip): Clip | undefined {
+  let m = flatById.get(flat);
+  if (!m) flatById.set(flat, (m = new Map(flat.clips.map((x) => [x.id, x]))));
+  return m.get(c.id);
+}
+
 /** Keep every media element where the timeline says it should be. */
 function sync(t: number) {
   const s = editor.get();
@@ -537,10 +544,11 @@ function sync(t: number) {
 
   for (const x of decodeList(s.project, s.media, true)) {
     const c = x.clip;
+    const heard = heardAs(p, c); // its sound: inside a compound clip cut to what that shows, at its volume
     const active = t >= x.from && t < x.to;
     const upcoming = !active && clock.playing && ((x.from > t && x.from - t < PREROLL) || wrap + x.from < PREROLL);
     if ((!active && !upcoming) || !hasSource(c) || voiced(c)) continue;
-    if (x.input) ensureSmooth(c); // a matte's in-between frames: nothing else asks for them
+    ensureSmooth(c); // in-between frames of mattes and of clips inside compound clips: nothing else asks for them
     const sl = slotFor(c);
     if (!sl) continue;
     sl.used = used;
@@ -562,7 +570,7 @@ function sync(t: number) {
     const target = toEl(sourceTimeAt(c, local));
     connect(sl.o, c.track);
     // Processed sound plays in step with the element and takes over its audio once loaded.
-    const snd = scrubOnly ? sndFor(sl, null, c.track) : sndFor(sl, fxUrl(c, sl.reversed), c.track);
+    const snd = scrubOnly ? sndFor(sl, null, c.track) : sndFor(sl, fxUrl(heard ?? c, sl.reversed), c.track);
     const sndTarget = snd ? target + (sl.reversed ? 0 : sl.offset) - snd.from : 0; // fx copies run on source time, not the smooth copy's
     const sndReady = !!snd && snd.o.el.readyState >= 2 && sndTarget >= 0 && sndTarget < snd.len - 0.05;
     const drive = (o: Chain, rate: number, target: number, still: number) => {
@@ -608,7 +616,7 @@ function sync(t: number) {
         if (sndTarget >= 0 && sndTarget < snd.len) drive(snd.o, rate, sndTarget, sndTarget);
         else park(snd.o, 0);
       }
-      const lv = c.freeze || x.input ? { gain: 0, l: 1, r: 1 } : previewLevels(p, c, t);
+      const lv = c.freeze || x.input || !heard ? { gain: 0, l: 1, r: 1 } : previewLevels(p, heard, t);
       setGain(sl.o, sndReady ? 0 : lv.gain, lv.l, lv.r);
       if (snd) setGain(snd.o, sndReady ? lv.gain : 0, lv.l, lv.r);
     } else {

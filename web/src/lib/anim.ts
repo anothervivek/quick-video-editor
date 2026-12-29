@@ -5,7 +5,7 @@
 //   - preset animations: in / out / loop (see animations.ts)
 // The preview and the export both resolve clips through here, so they agree.
 
-import { Bezier, Clip, Ease, EffectRef, Keyframe, atSpeed, avgSpeed, clipDur, remapped } from './project';
+import { Bezier, Clip, Ease, EffectRef, Keyframe, atSpeed, avgSpeed, clipDur, remapped, clockAt, withClock } from './project';
 import { ANIMATIONS, AnimOffset, NO_OFFSET } from './animations';
 
 // ---------------------------------------------------------------- easing
@@ -343,7 +343,7 @@ export function animOffset(c: Clip, local: number): AnimOffset {
   }
   if (a.loop) {
     const def = ANIMATIONS.find((x) => x.id === a.loop!.id);
-    if (def) add(def.at(((local * (a.loop.speed || 1)) % 1 + 1) % 1, 'loop'));
+    if (def) add(def.at(((clockAt(c, local).time * (a.loop.speed || 1)) % 1 + 1) % 1, 'loop'));
   }
   return o;
 }
@@ -368,11 +368,12 @@ function sliceCurve(pts: { x: number; y: number }[], u0: number, u1: number) {
  * reverse and keyframes carry over so both halves look exactly as before.
  */
 export function splitClip(c: Clip, local: number, rightId: string): [Clip, Clip] {
+  const { at = 0, after = 0 } = c.clock ?? {}, id = c.clock?.id ?? c.id;
   const leftAnim = { ...c.anim, out: undefined };
   const rightAnim = { ...c.anim, in: undefined };
   const base = {
-    left: { ...c, fadeOut: 0, anim: leftAnim },
-    right: { ...c, id: rightId, start: c.start + local, fadeIn: 0, transition: null, anim: rightAnim, kf: shiftKeyframes(dropKeyframes(c.kf, 'transition'), local) },
+    left: withClock({ ...c, fadeOut: 0, anim: leftAnim }, at, after + clipDur(c) - local, id),
+    right: withClock({ ...c, id: rightId, start: c.start + local, fadeIn: 0, transition: null, anim: rightAnim, kf: shiftKeyframes(dropKeyframes(c.kf, 'transition'), local) }, at + local, after, id),
   };
   if (remapped(c)) return [{ ...base.left, in: 0, out: local }, { ...base.right, in: 0, out: clipDur(c) - local }];
   if (!atSpeed(c)) {

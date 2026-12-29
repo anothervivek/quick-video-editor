@@ -98,14 +98,14 @@ export const audioClips = (snap: ExportSnapshot = snapshotEdit(), range?: { from
 
 interface ClipSource { x?: Timed; stream: FrameStream | RemapReader; reversed: boolean; mediaDur: number }
 
-function streamFor(c: Clip, item: MediaItem, outW: number, outH: number, pads: { before: number; after: number }, startLocal: number, times: () => number[]): ClipSource {
+function streamFor(c: Clip, item: MediaItem, outW: number, outH: number, pads: { before: number; after: number }, startLocal: number, copy: ReturnType<typeof smoothSource>, times: () => number[]): ClipSource {
   const mediaDur = item.duration || 0;
   const reversed = c.reverse;
   const toStream = (src: number) => (reversed ? mediaDur - src : src);
   const a = toStream(sourceTimeAt(c, Math.max(-pads.before, Math.min(clipDur(c), startLocal))));
   const b = toStream(sourceTimeAt(c, clipDur(c) + pads.after));
   // Smooth slow motion: read the copy with in-between frames, at its frame rate.
-  const smooth = !reversed && c.kind === 'video' ? smoothSource(c) : null;
+  const smooth = !reversed && c.kind === 'video' ? copy : null;
   const fps = readRate(item, smooth);
   // Start on a frame of the file, so each frame read is one of its own and not a second rounding.
   const zero = smooth?.offset ?? 0;
@@ -208,6 +208,8 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
   // In-between frames still being made: wait for them, never write the plain ones instead.
   if (!audioOnly) await smoothReady(decodeList(p, s.media).filter((x) => x.to > from && x.from < to).map((x) => x.clip), (q) => onProgress(0, `Drawing in-between frames ${Math.round(q * 100)}%`), signal);
 
+  // Chosen now: the edit may change while this runs.
+  const copies = new Map(decodeList(p, s.media).map((x) => [x.clip, smoothSource(x.clip)]));
   const alpha = ALPHA_FORMATS.has(opts.format) && p.canvas.bgMode === 'transparent';
   const nv12 = NV12_FORMATS.has(opts.format) && !alpha;
 
@@ -227,7 +229,7 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
     if (!src) {
       const item = s.media.find((m) => m.name === c.media)!;
       const pads = x.hold ? { before: 0, after: 0 } : { before: c.start - x.from, after: x.to - x.end };
-      src = streamFor(c, item, L.iw, L.ih, pads, ranged || x.input ? holdAt(Math.max(t, x.from), x.hold) - c.start - 1 / fps : -Infinity, () => {
+      src = streamFor(c, item, L.iw, L.ih, pads, ranged || x.input ? holdAt(Math.max(t, x.from), x.hold) - c.start - 1 / fps : -Infinity, copies.get(c) ?? null, () => {
         // Every moment this export draws, the frames before its start (for echoes) too.
         const times: number[] = [];
         for (let f = -runup; f < Math.max(1, Math.round(duration * fps)); f++) { const at = from + f / fps; if (at >= x.from && at < x.to) times.push(sourceTimeAt(c, holdAt(at, x.hold) - c.start)); }
