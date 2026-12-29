@@ -223,7 +223,7 @@ export async function extractClipAudio(clipId: string) {
     if (!track) { const t = newTrack('audio', p); p = insertTrack(p, t); track = t.id; }
     const audio = newClip('audio', track, start, item.duration, {
       media: item.name, in: c.in, out: c.out, speed: c.speed, curve: c.curve, reverse: c.reverse, preservePitch: c.preservePitch,
-      volume: c.volume, fadeIn: c.fadeIn, fadeOut: c.fadeOut, kf: c.kf.volume ? { volume: c.kf.volume } : {}, audio: c.audio, linkedTo: c.id,
+      volume: c.volume, fadeIn: c.fadeIn, fadeOut: c.fadeOut, kf: Object.fromEntries(Object.entries(c.kf).filter(([k]) => k === 'volume' || k.startsWith('audio.'))), audio: c.audio, linkedTo: c.id,
     });
     newId = audio.id;
     const clips = p.clips.map((x) => {

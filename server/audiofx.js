@@ -95,6 +95,7 @@ function release() {
 
 async function render(name, s, len, key, job) {
   await slot();
+  const lists = [];
   try {
     const file = await sourceOf(name, s.reverse);
     const extra = [];
@@ -104,14 +105,17 @@ async function render(name, s, len, key, job) {
       voices: VOICES,
       model: s.spec.fx.some((e) => e.id === 'isolate') ? await ensureRnnoise() : null,
       ir: (params) => { extra.push(impulseResponse(params)); return `[${extra.length}:a]`; },
+      // Moving params: their values over time are lists ffmpeg reads from files.
+      from: s.from, len,
+      commands: (text) => { const f = path.join(dir(), `${key}-${lists.length}.cmd.tmp`); fs.writeFileSync(f, text); lists.push(f); return f; },
     };
+    fs.mkdirSync(dir(), { recursive: true });
     const graph = [
       `[0:a:0]asetpts=PTS-STARTPTS,aresample=${RATE},${toStereo(await probe(file))}[src]`,
       ...chainGraph(s.spec, '[src]', '[pre]', ctx),
       // Exactly `len` long: tails (echo, reverb) and pitch shifting must not move the timeline.
       `[pre]apad=whole_dur=${len.toFixed(6)},atrim=end=${len.toFixed(6)},asetpts=PTS-STARTPTS[out]`,
     ];
-    fs.mkdirSync(dir(), { recursive: true });
     const out = path.join(dir(), `${key}.m4a`);
     const tmp = out.replace(/\.m4a$/, '.part.m4a');
     await ffmpeg([
@@ -126,6 +130,7 @@ async function render(name, s, len, key, job) {
     fs.rmSync(path.join(dir(), `${key}.part.m4a`), { force: true });
     throw err;
   } finally {
+    for (const f of lists) fs.rmSync(f, { force: true });
     release();
   }
 }
@@ -202,6 +207,26 @@ async function analysisInput(name, q) {
   const file = await sourceOf(name, s.reverse);
   return { file, a, b, shift: 0, stereo: toStereo(await probe(file)) };
 }
+
+/**
+ * The sound of a clip as the export's mixer reads it: 48 kHz stereo float samples of [a, b) of the
+ * source, or of a processed copy (`copy`: its file name). The preview plays short and
+ * medium sounds from these, on time to the sample. Closing the request stops ffmpeg.
+ */
+export async function soundSamples(name, q, res) {
+  const copy = /^[\w-]+\.m4a$/.test(String(q.copy ?? '')) ? path.join(dir(), String(q.copy)) : null;
+  if (copy && !fs.existsSync(copy)) throw fail(404, 'That processed copy is gone');
+  const file = copy ?? mediaPath(name);
+  const a = Math.max(0, num(q.a)), len = Math.min(MAX_SOUND, Math.max(0.001, num(q.b) - a));
+  const proc = spawnTool(FFMPEG, ['-v', 'error', '-nostdin', '-ss', a.toFixed(6), '-t', len.toFixed(6), '-i', file, '-vn', '-map', '0:a:0',
+    '-af', `asetpts=PTS-STARTPTS,aresample=${RATE},${toStereo(await probe(file))}`, '-ac', '2', '-ar', String(RATE), '-f', 'f32le', 'pipe:1']);
+  proc.stderr.on('data', () => {});
+  proc.on('error', () => res.destroy());
+  res.on('close', () => { if (proc.exitCode === null) proc.kill('SIGKILL'); });
+  res.setHeader('Content-Type', 'application/octet-stream');
+  proc.stdout.pipe(res);
+}
+const MAX_SOUND = 900; // s
 
 const windowArgs = (a, b) => [...(a > 0 ? ['-ss', a.toFixed(4)] : []), ...(b !== null ? ['-t', Math.max(0.05, b - a).toFixed(4)] : [])];
 const measured = new Map();

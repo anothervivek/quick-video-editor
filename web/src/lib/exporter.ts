@@ -245,6 +245,7 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
     canvas: { w: W, h: H, fps, pix: nv12 ? 'nv12' : 'rgba' },
     duration,
     audio,
+    softClip: p.softClip,
     output: { name: opts.name, format: opts.format, quality: opts.quality, bitrate: opts.bitrate, mute: opts.mute, alpha },
   });
   if (!audioOnly) for (const x of videos) if (first >= x.from && first < x.to) open(x, first);

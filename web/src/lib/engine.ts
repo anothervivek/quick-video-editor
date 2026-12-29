@@ -15,6 +15,8 @@ import { stabUrl } from './stabilize';
 import { revUrl } from './reverse';
 import { fxUrl, onFxProgress, FxCopy } from './audiofx';
 import { masterGain, previewLevels, trackGain } from './audio/mix';
+import { forgetSound, lag, onLoaded, stopVoices, syncVoices } from './audio/voices';
+import { masterClip } from './audio/master';
 import './audio';
 import { ensureSmooth, smoothSource, smoothStore } from './ai/smooth';
 import { FramePool, FrameSource, PoolFrame, lastFrame as endFrame, readRate } from './frame-stream';
@@ -88,6 +90,7 @@ const urls = new Map<string, string | Promise<string | null>>();
 const images = new Map<string, HTMLImageElement>();
 let audioCtx: AudioContext | null = null;
 let master: Bus | null = null;
+let softClip: ((p: Project) => void) | null = null;
 const buses = new Map<string, Bus>();
 // A 3D model arrived: draw it. One that can't be read says why.
 onModels((name, error) => { if (error) toast(`${name}: ${error}`); invalidate(); });
@@ -100,7 +103,7 @@ const PREROLL = 1.5; // s before a clip starts that its element is made and park
 const KEEP = 6; // elements kept after the playhead left their clip (stepping back is instant)
 const KEEP_TEXTURES = 96 << 20; // bytes of textures kept after their last use
 const HOLD_MS = 1000; // how long the last picture stays while the next clip's first one loads
-const clock = { playing: false, base: 0, t0: 0 };
+const clock = { playing: false, base: 0, t0: 0, wait: 0, was: 0 }; // `wait`: when play was pressed, while the sound card starts
 
 const host = document.createElement('div');
 host.className = 'media-host';
@@ -140,6 +143,7 @@ editor.subscribe(invalidate);
 smoothStore.subscribe(invalidate);
 settings.subscribe(invalidate);
 onFxProgress(invalidate);
+onLoaded(invalidate);
 // Assets that load in the background (SVG stickers) need a redraw when they arrive.
 window.addEventListener('qve:asset-loaded', invalidate);
 
@@ -156,7 +160,8 @@ export function play() {
   if (dur <= 0) return;
   let t = s.time;
   if (t >= dur - 0.02) t = 0;
-  Object.assign(clock, { playing: true, base: t, t0: performance.now() });
+  const now = performance.now();
+  Object.assign(clock, { playing: true, base: t, t0: now, wait: audioCtx ? now : 0, was: audioCtx?.currentTime ?? 0 });
   editor.set({ playing: true, time: t });
   setTimeout(checkOutput, SILENT_MS, audioCtx, audioCtx?.currentTime);
   retryOutput(audioCtx);
@@ -197,6 +202,7 @@ navigator.mediaDevices?.addEventListener('devicechange', () => {
 
 export function pause() {
   clock.playing = false;
+  stopVoices(audioCtx);
   for (const slot of slots.values()) { slot.o.el.pause(); slot.snd?.o.el.pause(); }
   editor.set({ playing: false });
 }
@@ -204,7 +210,7 @@ export function pause() {
 let jumped = false; // the playhead was moved while playing: everything follows at once
 /** Called after the store's time was changed by a seek. */
 export function seeked(t: number) {
-  if (clock.playing) { Object.assign(clock, { base: t, t0: performance.now() }); jumped = true; }
+  if (clock.playing) { Object.assign(clock, { base: t, t0: performance.now(), wait: 0 }); jumped = true; }
   invalidate();
 }
 
@@ -244,7 +250,7 @@ function mediaUrl(name: string): string | null {
 function ensureAudio() {
   if (!audioCtx) {
     try {
-      audioCtx = new AudioContext();
+      audioCtx = new AudioContext({ sampleRate: 48000 }); // the rate everything is mixed at
     } catch {
       return;
     }
@@ -271,7 +277,13 @@ function makeBus(ctx: AudioContext, dest: AudioNode): Bus {
 
 function masterBus(): Bus | null {
   if (!audioCtx) return null;
-  master ??= makeBus(audioCtx, audioCtx.destination);
+  if (!master) {
+    // The meters show what comes out after the soft clip.
+    const out = makeBus(audioCtx, audioCtx.destination);
+    const input = audioCtx.createGain();
+    softClip = masterClip(audioCtx, input, out.input);
+    master = { input, meters: out.meters };
+  }
   return master;
 }
 
@@ -283,6 +295,9 @@ function busFor(track: string | null): Bus | null {
   if (!b) { b = makeBus(audioCtx, m.input); buses.set(track, b); }
   return b;
 }
+
+/** Where the preview's sound goes (for recording it in tests). */
+export const audioOut = () => (audioCtx && master ? { ctx: audioCtx, master: master.meters } : null);
 
 /** Route an element into the mix (once), or move it to another track's bus. */
 function connect(o: Chain, track: string | null) {
@@ -443,9 +458,15 @@ function tick(now: number) {
 
   if (clock.playing) {
     const dur = projectDuration(p);
-    t = clock.base + (now - clock.t0) / 1000;
+    if (clock.wait) {
+      // The sound card needs a moment to start. The clock waits for it, and for the way
+      // to the speaker, so the very first sound is heard whole and in step with the picture.
+      if (audioCtx && now - clock.wait < 300 && (audioCtx.state !== 'running' || audioCtx.currentTime === clock.was)) clock.t0 = now;
+      else { clock.wait = 0; clock.t0 = now + (audioCtx ? lag(audioCtx) * 1000 + 10 : 0); }
+    }
+    t = Math.max(clock.base, clock.base + (now - clock.t0) / 1000);
     if (t >= dur) {
-      if (s.loop && dur > 0) { t = 0; Object.assign(clock, { base: 0, t0: now }); jumped = true; }
+      if (s.loop && dur > 0) { t = 0; Object.assign(clock, { base: 0, t0: now, wait: 0 }); jumped = true; }
       else { t = dur; pause(); }
     }
     const was = dirty;
@@ -509,12 +530,16 @@ function sync(t: number) {
   }
   // Near the end of a looping edit the first clips get ready again.
   const wrap = clock.playing && s.loop ? projectDuration(p) - t : Infinity;
+  // Audio clips play from memory where they can (lib/audio/voices.ts); elements play the rest.
+  const sounding = clock.playing && !clock.wait;
+  const voiced = syncVoices(p, t, sounding ? clock.base + (performance.now() - clock.t0) / 1000 : t, sounding, jumped, s.loop ? projectDuration(p) : Infinity,
+    audioCtx ? { ctx: audioCtx, bus: (track) => busFor(track)?.input ?? null } : null);
 
   for (const x of decodeList(s.project, s.media, true)) {
     const c = x.clip;
     const active = t >= x.from && t < x.to;
     const upcoming = !active && clock.playing && ((x.from > t && x.from - t < PREROLL) || wrap + x.from < PREROLL);
-    if ((!active && !upcoming) || !hasSource(c)) continue;
+    if ((!active && !upcoming) || !hasSource(c) || voiced(c)) continue;
     if (x.input) ensureSmooth(c); // a matte's in-between frames: nothing else asks for them
     const sl = slotFor(c);
     if (!sl) continue;
@@ -603,6 +628,7 @@ function sync(t: number) {
   // Faders: tracks (mute / solo are applied per clip) and the master.
   for (const [id, bus] of buses) bus.input.gain.value = trackGain(p.tracks.find((tr) => tr.id === id));
   if (master) master.input.gain.value = s.previewMuted ? 0 : masterGain(p);
+  softClip?.(p);
 }
 
 // ---------------------------------------------------------------- time keyframes
@@ -792,5 +818,6 @@ export function forgetMedia(name: string) {
   urls.delete(name);
   images.delete(name);
   forgetModel(name);
+  forgetSound(name);
   renderer?.dropTexture('img:' + name);
 }

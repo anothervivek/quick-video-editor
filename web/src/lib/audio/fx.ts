@@ -4,7 +4,8 @@
 
 import * as shared from '../../../../shared/audiofx.js';
 import { editor, setProject, toast } from '../editor';
-import { AudioFx, AudioRole, Clip, ClipAudio, DEFAULT_CLIP_AUDIO, DEFAULT_DUCK, Project, Track, uid } from '../project';
+import { fxAuto, remapFxKeys, withoutFxKeys } from './automation';
+import { AudioFx, AudioRole, Clip, ClipAudio, DEFAULT_CLIP_AUDIO, DEFAULT_DUCK, Project, SoftClip, Track, uid } from '../project';
 
 export interface EqBand { n: number; type: 'lowshelf' | 'bell' | 'highshelf'; label: string; f: number }
 export interface EqPreset { id: string; name: string; params: Record<string, number> }
@@ -18,12 +19,15 @@ export const EQ_PRESETS = shared.EQ_PRESETS as unknown as EqPreset[];
 export const AUDIO_PRESETS = shared.AUDIO_PRESETS as unknown as AudioPresetDef[];
 export const defaultFxParams = (id: string) => shared.defaultFxParams(id) as Record<string, number>;
 export const eqResponse = (params: Record<string, number>, freqs: number[], band?: number) => shared.eqResponse(params, freqs, band) as number[];
+export const filterResponse = (params: Record<string, number>, freqs: number[]) => shared.filterResponse(params, freqs) as number[];
 export const cutResponse = (params: Record<string, number>, freqs: number[]) => shared.cutResponse(params, freqs) as number[];
 export { EFFECT_ORDER };
 
 export interface FxParam {
   key: string; label: string; min: number; max: number; step?: number; def: number; unit?: string; hint?: string;
   options?: { value: number; label: string }[];
+  /** Keyframes may move it; `log`: on a log scale. */
+  anim?: boolean; log?: boolean;
 }
 export interface FxDef { id: string; name: string; group: string; hint: string; params: FxParam[] }
 export const fxDef = (id: string): FxDef | undefined => (AUDIO_EFFECTS as Record<string, FxDef>)[id];
@@ -33,12 +37,12 @@ export const FX_LIST: FxDef[] = EFFECT_ORDER.map((id: string) => fxDef(id)!).fil
 export const VOICE_IDS = ['none', 'chipmunk', 'deep', 'robot', 'echo', 'telephone', 'megaphone', 'hall'];
 const VOICE_SET: Record<string, true> = Object.fromEntries(VOICE_IDS.map((v) => [v, true as const]));
 
-export interface Spec { fx: { id: string; params: Record<string, number> }[]; voice?: string }
+export interface Spec { fx: { id: string; params: Record<string, number>; auto?: Record<string, [number, number][]> }[]; voice?: string }
 
-/** The processing spec of a clip (what the processed copy contains), or null. */
-export function clipSpec(c: Clip): Spec | null {
+/** The processing spec of a clip (what the processed copy contains, moving params included), or null. */
+export function clipSpec(c: Clip, mediaDur = 0): Spec | null {
   if (!c.media || (c.kind !== 'video' && c.kind !== 'audio')) return null;
-  return specOf(audioOf(c), VOICE_SET) as Spec | null;
+  return specOf(audioOf(c), VOICE_SET, fxAuto(c, mediaDur)) as Spec | null;
 }
 
 export const audioOf = (c: Clip): ClipAudio => c.audio ?? DEFAULT_CLIP_AUDIO;
@@ -64,10 +68,17 @@ export function roleOf(c: Clip): Exclude<AudioRole, 'auto'> {
 
 // ---------------------------------------------------------------- edits
 
-/** Change the audio settings of clips (undoable; drags with the same key coalesce). */
+/** Change the audio settings of clips (undoable; drags with the same key coalesce). Keyframes stay with their effect. */
 export function setAudio(ids: string[], fn: (a: ClipAudio, c: Clip) => ClipAudio, key?: string) {
   const set = new Set(ids);
-  setProject((p) => ({ ...p, clips: p.clips.map((c) => (set.has(c.id) ? { ...c, audio: fn(audioOf(c), c) } : c)) }), key);
+  setProject((p) => ({
+    ...p,
+    clips: p.clips.map((c) => {
+      if (!set.has(c.id)) return c;
+      const old = audioOf(c), audio = fn(old, c);
+      return { ...c, audio, kf: remapFxKeys(c.kf, old.fx, audio.fx) };
+    }),
+  }), key);
 }
 
 /** The classic noise reduction switch, moved into the rack on the first rack edit. */
@@ -97,6 +108,12 @@ export function removeFx(clipId: string, index: number) {
   setAudio([clipId], (a0) => { const a = migrated(a0); return { ...a, fx: a.fx.filter((_, i) => i !== index) }; });
 }
 
+/** Back to its default params, without keyframes. */
+export function resetFx(clipId: string, index: number) {
+  setAudio([clipId], (a) => ({ ...a, fx: a.fx.map((e, i) => (i === index ? { ...e, params: defaultFxParams(e.id) } : e)) }), `fx-reset:${clipId}`);
+  setProject((p) => ({ ...p, clips: p.clips.map((c) => (c.id === clipId ? { ...c, kf: Object.fromEntries(Object.entries(c.kf).filter(([k]) => !k.startsWith(`audio.fx.${index}.`))) } : c)) }), `fx-reset:${clipId}`);
+}
+
 export function moveFx(clipId: string, from: number, to: number) {
   setAudio([clipId], (a0) => {
     const a = migrated(a0);
@@ -110,15 +127,14 @@ export function moveFx(clipId: string, from: number, to: number) {
 
 /** Everything back to the defaults (volume and fades stay; they live on the clip). */
 export function resetAudio(ids: string[]) {
-  setAudio(ids, () => DEFAULT_CLIP_AUDIO);
-  setProject((p) => ({ ...p, clips: p.clips.map((c) => { if (!ids.includes(c.id) || !c.kf['audio.pan']) return c; const kf = { ...c.kf }; delete kf['audio.pan']; return { ...c, kf }; }) }));
+  setProject((p) => ({ ...p, clips: p.clips.map((c) => (ids.includes(c.id) ? { ...c, audio: DEFAULT_CLIP_AUDIO, kf: withoutFxKeys(c.kf, true) } : c)) }));
 }
 
 /** Apply a whole-clip preset: type, effect rack, loudness and ducking. */
 export function applyPreset(ids: string[], presetId: string) {
   const pr = AUDIO_PRESETS.find((x) => x.id === presetId);
   if (!pr) return;
-  setAudio(ids, (a) => ({
+  const next = (a: ClipAudio): ClipAudio => ({
     ...a,
     denoise: false,
     role: pr.role as AudioRole,
@@ -127,7 +143,9 @@ export function applyPreset(ids: string[], presetId: string) {
     normMode: 'loudness',
     lufs: pr.normalize ?? a.lufs,
     duck: pr.duck ? { ...DEFAULT_DUCK, ...a.duck, ...pr.duck } : { ...a.duck, on: false },
-  }));
+  });
+  // The old rack goes, and its keyframes with it.
+  setProject((p) => ({ ...p, clips: p.clips.map((c) => (ids.includes(c.id) ? { ...c, audio: next(audioOf(c)), kf: withoutFxKeys(c.kf) } : c)) }));
   toast(`${pr.name} applied${ids.length > 1 ? ` to ${ids.length} clips` : ''}`);
 }
 
@@ -242,7 +260,7 @@ export const QUICK_FOR: Record<Exclude<AudioRole, 'auto'>, string[]> = {
 /** Does the clip's audio differ from the defaults (Audio tab dot)? */
 export function audioChanged(c: Clip): boolean {
   const a = audioOf(c);
-  return c.volume !== 100 || !!c.kf?.volume?.length || !!c.kf?.['audio.pan']?.length || a.denoise || a.normalize || a.voice !== 'none'
+  return c.volume !== 100 || Object.keys(c.kf ?? {}).some((p) => (p === 'volume' || p.startsWith('audio.')) && c.kf[p].length > 0) || a.denoise || a.normalize || a.voice !== 'none'
     || a.gain !== 0 || a.pan !== 0 || a.mute || a.fx.length > 0 || a.role !== 'auto' || a.duck.on;
 }
 
@@ -254,6 +272,11 @@ export function setTrack(id: string, patch: Partial<Track>, key?: string) {
 
 export function setMaster(db: number, key = 'master-volume') {
   setProject((p) => ({ ...p, masterVolume: db }), key);
+}
+
+/** The master's soft clip (rounds off peaks after the fader). */
+export function setSoftClip(patch: Partial<SoftClip>) {
+  setProject((p) => ({ ...p, softClip: { on: true, drive: 0, ceiling: -1, ...p.softClip, ...patch } }), 'master-soft-clip');
 }
 
 export function toggleSolo(id: string) {

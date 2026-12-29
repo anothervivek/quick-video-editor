@@ -13,7 +13,7 @@ const { build } = createRequire(require.resolve('vite'))('esbuild');
 const store = new Map();
 globalThis.localStorage ??= { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, String(v)), removeItem: (k) => void store.delete(k) };
 globalThis.window ??= Object.assign(new EventTarget(), { matchMedia: () => ({ matches: false, addEventListener() {} }), localStorage, setTimeout, clearTimeout, location: { search: '', pathname: '/', hash: '' } });
-globalThis.document ??= Object.assign(new EventTarget(), { createElement: () => ({ getContext: () => null, style: {}, setAttribute() {}, canPlayType: () => '' }), documentElement: { style: {}, dataset: {}, classList: { add() {}, remove() {}, toggle() {} } }, body: {}, fonts: { ready: Promise.resolve(), addEventListener() {} } });
+globalThis.document ??= Object.assign(new EventTarget(), { createElement: () => ({ getContext: () => null, style: {}, setAttribute() {}, canPlayType: () => '' }), documentElement: { style: {}, dataset: {}, classList: { add() {}, remove() {}, toggle() {} } }, body: { appendChild() {} }, fonts: { ready: Promise.resolve(), addEventListener() {} } });
 globalThis.location ??= window.location;
 
 // Timers the app's modules start must not keep the test process alive.

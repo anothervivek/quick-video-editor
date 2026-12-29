@@ -28,6 +28,8 @@ const NAMES: Record<string, string> = {
   'mask.feather': 'Mask feather', 'mask.round': 'Mask corners',
 };
 export function propName(path: string): string {
+  const band = /^audio\.fx\.\d+\.params\.([fgq])(\d)$/.exec(path); // the equalizer's
+  if (band) return `Band ${band[2]} ${{ f: 'frequency', g: 'gain', q: 'width' }[band[1]]}`;
   if (NAMES[path]) return NAMES[path];
   const last = path.split('.').pop() ?? path;
   return last.charAt(0).toUpperCase() + last.slice(1).replace(/([A-Z])/g, ' $1').toLowerCase();

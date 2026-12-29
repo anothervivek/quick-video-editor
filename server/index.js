@@ -15,7 +15,7 @@ import { startExport } from './export.js';
 import { getJob, cancelJob } from './jobs.js';
 import { startStabilize, stabilizeStatus } from './stabilize.js';
 import { startReverse, reverseStatus } from './reverse.js';
-import { startAudioFx, audioFxStatus, measureAudio, speechRanges, finePeaks } from './audiofx.js';
+import { startAudioFx, audioFxStatus, measureAudio, speechRanges, finePeaks, soundSamples } from './audiofx.js';
 import { streamFrames } from './frames.js';
 import { startRenderExport, postFrames, finishRender } from './render-export.js';
 import { installedFonts } from './fonts.js';
@@ -52,7 +52,8 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1',
 
   const app = express();
   app.disable('x-powered-by');
-  const server = http.createServer(app);
+  // Sound settings with many keyframes travel in the address (audiofx.js).
+  const server = http.createServer({ maxHeaderSize: 1 << 20 }, app);
   server.requestTimeout = 0; // importing a huge file from a slow disk may take longer than Node's 5 minutes
   app.use(guard);
 
@@ -130,6 +131,7 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1',
   app.post('/api/media/:name/afx', h(async (req, res) => res.json(await startAudioFx(req.params.name, req.query))));
   app.get('/api/media/:name/loudness', h(async (req, res) => res.json(await measureAudio(req.params.name, req.query))));
   app.get('/api/media/:name/speech', h(async (req, res) => res.json(await speechRanges(req.params.name, req.query))));
+  app.get('/api/media/:name/sound', h((req, res) => soundSamples(req.params.name, req.query, res)));
   app.get('/api/media/:name/peaks', h(async (req, res) => res.json(await finePeaks(req.params.name, req.query.rate))));
 
   // ---------- Sound effects, extracted audio, voiceover ----------
