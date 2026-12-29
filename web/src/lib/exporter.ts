@@ -9,11 +9,13 @@ import { api, ExportJob, MediaItem } from './api';
 import { editor, ensureLuts, getLut, rootProject } from './editor';
 import { GradeParams, bakeGrade, finishUniforms } from './grade';
 import {
-  Clip, Project, clipDur, hasSource, projectDuration, visibleAt,
+  Clip, Project, clipDur, fpsOf, hasSource, projectDuration, visibleAt,
 } from './project';
 import { TIE, sourceTimeAt } from './anim';
 import { ensureFonts } from './fonts';
-import { SourceProvider, Timed, composeFrame, timing } from './compose';
+import { SourceProvider, Timed, composeFrame, runupFrames, timing } from './compose';
+import { decodeList, drawnClips, holdAt, inputUse } from './inputs';
+import { prepareSources } from './sources';
 import { ReadLayout, Renderer, YuvFrame } from './renderer';
 import { loadSticker } from './stickers';
 import { exportSegmenter, needsMatte } from './matte';
@@ -187,7 +189,7 @@ class FrameStream {
   }
 }
 
-interface ClipSource { stream: FrameStream; reversed: boolean; mediaDur: number }
+interface ClipSource { x?: Timed; stream: FrameStream; reversed: boolean; mediaDur: number }
 
 function streamFor(c: Clip, item: MediaItem, outW: number, outH: number, pads: { before: number; after: number }, startLocal = -Infinity): ClipSource {
   const mediaDur = item.duration || 0;
@@ -267,6 +269,11 @@ function checkMedia(s: ExportSnapshot, flat: Project, from: number, to: number, 
     const item = s.media.find((m) => m.name === c.media);
     if (!item || item.error) gone.add(c.media);
   }
+  if (seen.size) {
+    const use = inputUse(s.project, s.media);
+    const read = [...use.videos.filter((x) => x.to > from && x.from < to).map((x) => x.clip.media!), ...use.images];
+    for (const name of read) { const item = s.media.find((m) => m.name === name); if (!item || item.error) gone.add(name); }
+  }
   if (gone.size) throw new Error(`${[...gone].slice(0, 3).map((n) => `“${n}”`).join(', ')}${gone.size > 3 ? ` and ${gone.size - 3} more` : ''} can’t be read. Import ${gone.size > 1 ? 'them' : 'it'} again or delete the clip, then export.`);
 }
 
@@ -299,14 +306,20 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
 
   // Decoders of the clips showing now or in a moment.
   const sources = new Map<string, ClipSource>();
-  const videos = timing(flat).shown.filter((x) => x.clip.kind === 'video' && hasSource(x.clip));
+  // The videos that show and the ones shaders read.
+  const videos = decodeList(p, s.media).filter((x) => x.clip.kind === 'video' && hasSource(x.clip));
+  // Echoes start with the frames before the range: those are drawn, not written.
+  const runup = audioOnly ? 0 : Math.ceil((runupFrames(p, from) * fps) / fpsOf(p));
+  const first = from - runup / fps;
   const open = (x: Timed, t: number): ClipSource => {
     const c = x.clip;
     let src = sources.get(c.id);
+    if (src && src.x !== x) { src.stream.close(); src = undefined; } // the same clip at another time
     if (!src) {
       const item = s.media.find((m) => m.name === c.media)!;
-      const pads = { before: c.start - x.from, after: x.to - x.end };
-      src = streamFor(c, item, L.iw, L.ih, pads, ranged ? Math.max(t, x.from) - c.start - 1 / fps : -Infinity);
+      const pads = x.hold ? { before: 0, after: 0 } : { before: c.start - x.from, after: x.to - x.end };
+      src = streamFor(c, item, L.iw, L.ih, pads, ranged || x.input ? holdAt(Math.max(t, x.from), x.hold) - c.start - 1 / fps : -Infinity);
+      src.x = x;
       sources.set(c.id, src);
     }
     return src;
@@ -320,9 +333,9 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
     audio,
     output: { name: opts.name, format: opts.format, quality: opts.quality, bitrate: opts.bitrate, mute: opts.mute, alpha },
   });
-  if (!audioOnly) for (const x of videos) if (from >= x.from && from < x.to) open(x, from);
+  if (!audioOnly) for (const x of videos) if (first >= x.from && first < x.to) open(x, first);
   // Letterboxed: the picture is rendered at its own size and placed in a black frame (startRead).
-  const drawing = audioOnly ? null : Promise.all([ensureLuts(p, s.params), ensureFonts(p)]).then(() => {
+  const drawing = audioOnly ? null : Promise.all([ensureLuts(p, s.params), ensureFonts(p), prepareSources(drawnClips(p, s.media), s.media)]).then(() => {
     const r = new Renderer(new OffscreenCanvas(L.iw, L.ih));
     r.setLut(bakeGrade(s.params, getLut(s.params.lut.id), 64));
     return r;
@@ -373,8 +386,9 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
 
       // Everything that isn't video is loaded up front.
       onProgress(0, 'Preparing');
-      const images = new Set<string>();
-      for (const c of flat.clips) if (c.kind === 'image' && c.media) images.add(c.media);
+      const drawn = drawnClips(p, s.media);
+      const images = new Set<string>(inputUse(p, s.media).images);
+      for (const c of drawn) if (c.kind === 'image' && c.media) images.add(c.media);
       if (p.canvas.bgMode === 'image' && p.canvas.bgImage) images.add(p.canvas.bgImage);
       for (const name of images) {
         check();
@@ -388,7 +402,7 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
         }
         r.upload('img:' + name, img, img.naturalWidth, img.naturalHeight);
         // Photos with an AI matte: segment once.
-        for (const c of flat.clips) {
+        for (const c of drawn) {
           if (c.kind !== 'image' || c.media !== name || !needsMatte(c) || !exportSegmenter) continue;
           const cv = new OffscreenCanvas(img.naturalWidth, img.naturalHeight);
           const ctx = cv.getContext('2d')!;
@@ -398,7 +412,7 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
           if (m) r.uploadRaw('matte:' + c.id, m.mask, m.w, m.h);
         }
       }
-      for (const c of flat.clips) if (c.kind === 'sticker' && c.sticker) {
+      for (const c of drawn) if (c.kind === 'sticker' && c.sticker) {
         const cv = await loadSticker(c.sticker);
         if (cv) r.upload('stk:' + c.sticker, cv, cv.width, cv.height);
       }
@@ -409,7 +423,7 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
         image: (name) => (R.hasTexture('img:' + name) ? 'img:' + name : null),
         matte: (c) => (R.hasTexture('matte:' + c.id) ? 'matte:' + c.id : null),
       };
-      const st = { project: p, media: s.media, getLut };
+      const st = { project: p, media: s.media, getLut, gap: Math.max(1, Math.ceil(fpsOf(p) / fps - 1e-3)) };
       const total = Math.max(1, Math.round(duration * fps));
       const layout: ReadLayout = { w: W, h: H, x: L.ox, y: L.oy, nv12, bar: [0, 0, 0, alpha ? 0 : 1] }; // letterbox bars: black, or clear with alpha
       const frameBytes = nv12 ? (W * H * 3) / 2 : W * H * 4;
@@ -434,7 +448,7 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
       };
 
       const started = performance.now();
-      for (let f = 0; f < total; f++) {
+      for (let f = -runup; f < total; f++) {
         await turn();
         check();
         const t = from + f / fps;
@@ -446,7 +460,7 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
           if (t >= x.to) {
             // Close streams of clips that are over.
             const src = sources.get(c.id);
-            if (src) { src.stream.close(); sources.delete(c.id); r.dropTexture(c.id); r.dropTexture('matte:' + c.id); }
+            if (src?.x === x) { src.stream.close(); sources.delete(c.id); r.dropTexture(c.id); r.dropTexture('matte:' + c.id); }
             continue;
           }
           if (t < x.from) {
@@ -456,7 +470,7 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
             continue;
           }
           const src = open(x, t);
-          const orig = sourceTimeAt(c, t - c.start);
+          const orig = sourceTimeAt(c, holdAt(t, x.hold) - c.start);
           const got = await src.stream.at(src.reversed ? src.mediaDur - orig : orig).catch((err) => {
             throw canceled ? err : new Error(`“${c.media}”: ${(err as Error).message}`);
           });
@@ -471,6 +485,7 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
 
         while (r.readsPending >= READS) await collect();
         r.draw(composeFrame(t, st, r, provider), false);
+        if (f < 0) continue;
         r.startRead(layout);
 
         if (f % 5 === 0) {

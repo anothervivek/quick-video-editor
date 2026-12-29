@@ -96,17 +96,17 @@ export function expandCompound(p: Project, c: Clip): Clip[] {
   return clips;
 }
 
-const viewCache = new WeakMap<Clip, { seq: Sequence; p: Project }>();
+const viewCache = new WeakMap<Clip, { seq: Sequence; p: Project; root: Project['canvas'] }>();
 
 /** The sequence of compound c as a project at timeline time (for drawing its picture). */
 export function compoundView(p: Project, c: Clip): Project {
   const seq = seqOf(p, c)!;
   const hit = viewCache.get(c);
-  if (hit && hit.seq === seq && hit.p.compounds === p.compounds && hit.p.canvas === p.canvas) return hit.p;
+  if (hit && hit.seq === seq && hit.p.compounds === p.compounds && hit.p.shaders === p.shaders && hit.root === p.canvas) return hit.p;
   const view: Project = { ...p, canvas: p.canvas, tracks: seq.tracks, clips: expandCompound(p, c), markers: [], nestOf: undefined };
   // No blurred / image background inside a nest: empty areas stay transparent.
   if (p.canvas.bgMode !== 'color') view.canvas = { ...p.canvas, bgMode: 'color' };
-  viewCache.set(c, { seq, p: view });
+  viewCache.set(c, { seq, p: view, root: p.canvas });
   return view;
 }
 
