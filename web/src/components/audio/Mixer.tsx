@@ -162,13 +162,13 @@ export function MixerPanel() {
           <button className={'ax-soft' + (soft?.on ? ' on' : '')} aria-pressed={!!soft?.on} onClick={() => setSoftClip({ on: !soft?.on })}
             title="Soft clip: rounds off the peaks of the whole mix instead of cutting them hard">Soft</button>
         </div>
+        {soft?.on && (
+          <div className="ax-soft-set">
+            <Slider label="Drive" value={soft.drive} min={0} max={24} step={0.5} defaultValue={0} onChange={(drive) => setSoftClip({ drive })} format={(v) => `+${v.toFixed(1)} dB`} />
+            <Slider label="Ceiling" value={soft.ceiling} min={-24} max={0} step={0.1} defaultValue={-1} onChange={(ceiling) => setSoftClip({ ceiling })} format={(v) => `${v.toFixed(1)} dB`} />
+          </div>
+        )}
       </div>
-      {soft?.on && (
-        <div className="ax-soft-set">
-          <Slider label="Drive" value={soft.drive} min={0} max={24} step={0.5} defaultValue={0} onChange={(drive) => setSoftClip({ drive })} format={(v) => `+${v.toFixed(1)} dB`} />
-          <Slider label="Ceiling" value={soft.ceiling} min={-24} max={0} step={0.1} defaultValue={-1} onChange={(ceiling) => setSoftClip({ ceiling })} format={(v) => `${v.toFixed(1)} dB`} />
-        </div>
-      )}
     </aside>
   );
 }
