@@ -138,6 +138,8 @@ const PROPS = obj({
   freeze: bool('Show a still of the first frame'),
   stabilize: str('Stabilize a shaky video (renders a steadied copy)', ['off', 'minimal', 'recommended', 'max']),
   removeBg: bool('Remove the background behind people (on-device AI)'),
+  shutter: num('Motion blur of the clip\'s own movement (keyframes): how much of each frame the shutter is open, 0 = off, 0.5 = like film, 1 = the whole frame', { min: 0, max: 1 }),
+  matteMedia: str('A black and white video or image (media name) that cuts the clip out instead of the AI: white stays, black goes. Turns removeBg on unless you pass removeBg false (then only shaders read it). "" takes it away'),
   graded: bool('Apply the project color look to this clip'),
   smooth: str('Smooth slow motion for clips slower than 1x', ['off', 'blend', 'flow']),
 }, [], 'Only the fields you pass change');
@@ -152,6 +154,17 @@ function applyProps(c: Clip, a: Args): Clip {
   if (a.text) must(a.text, TEXT_IN, 'text');
   if (a.text?.font) a.text = { ...a.text, font: asFont(a.text.font) };
   for (const k of SIMPLE_KEYS) if (a[k] !== undefined) (n as unknown as Args)[k] = a[k];
+  if (a.shutter !== undefined || a.matteMedia !== undefined) {
+    if (c.kind === 'audio' || c.kind === 'effect') fail(`shutter and matteMedia need a clip with a picture (${c.id} is ${c.kind})`);
+  }
+  if (a.shutter !== undefined) n.shutter = a.shutter || undefined;
+  if (a.matteMedia !== undefined) {
+    const m = a.matteMedia ? mediaItem(a.matteMedia) : null;
+    if (m && m.kind !== 'video' && m.kind !== 'image') fail(`matteMedia must be a video or an image ("${m.name}" is ${m.kind})`);
+    n.matteMedia = m?.name;
+    // Without its file the cutout would go over to the AI; that has to be asked for.
+    if (a.removeBg === undefined) n.removeBg = m ? true : c.matteMedia ? false : c.removeBg;
+  }
   if (a.crop) {
     n.crop = { ...c.crop, ...a.crop };
     if (n.crop.l + n.crop.r >= 0.99 || n.crop.t + n.crop.b >= 0.99) fail('That crop leaves nothing of the picture');

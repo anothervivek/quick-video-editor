@@ -337,6 +337,34 @@ test('the inspector: a control for every param with keyframes, inputs, reorder, 
   assert.match(await page.locator(`[data-clip="${id}"]`).innerText(), /solid/);
 });
 
+test('motion blur and a matte file: the slider and set_clip_properties', async () => {
+  const { page } = a;
+  await run(() => {
+    F.set([['image', 0, 2, { media: 'half.png' }], ['shader', 2, 2, { effect: { id: 'sh:solid', params: {} } }], ['text', 4, 1, {}, 2], ['effect', 0, 1, { effect: { id: 'blur', params: {} } }]], [SH.solid]);
+    window.__qveDebug.editor.set({ rightTab: 'clip', selectedTransition: null });
+  });
+  for (const id of ['c0', 'c1', 'c2']) {
+    await run((id) => { window.__qveDebug.editor.set({ selection: [id] }); window.dispatchEvent(new CustomEvent('qve:inspector-sub', { detail: 'basic' })); }, id);
+    await page.getByRole('slider', { name: 'Motion blur' }).first().waitFor();
+  }
+  const props = (id, properties) => a.call('set_clip_properties', { clip_ids: [id], properties });
+  const clip = async (i) => (await a.project()).clips[i];
+  assert.ok(!(await props('c1', { shutter: 0.5 })).err);
+  assert.equal((await clip(1)).shutter, 0.5);
+  await props('c1', { shutter: 0 });
+  assert.equal((await clip(1)).shutter, undefined);
+  assert.ok((await props('c1', { shutter: 2 })).err);
+  assert.match((await props('c3', { shutter: 0.5 })).text, /need a clip with a picture/);
+  const state = async () => { const c = await clip(0); return [c.matteMedia, c.removeBg]; };
+  assert.ok(!(await props('c0', { matteMedia: 'half.png' })).err);
+  assert.deepEqual(await state(), ['half.png', true]);
+  await props('c0', { matteMedia: '' });
+  assert.deepEqual(await state(), [undefined, false]);
+  await props('c0', { matteMedia: 'half.png', removeBg: false });
+  assert.deepEqual(await state(), ['half.png', false]);
+  assert.match((await props('c0', { matteMedia: 'nope.mp4' })).text, /No media named/);
+});
+
 test('preview, still and export agree: a video only a shader reads, an echo, a transition', async () => {
   await run(() => {
     const read = { id: 'read', kind: 'effect', inputs: [{ key: 'pic', label: 'Picture', from: 'clip' }, { key: 'file', label: 'File', from: 'clip' }], glsl: 'vec4 effect(vec2 uv) { return uv.x < 0.5 ? tex(pic, uv) : tex(file, uv); }' };
