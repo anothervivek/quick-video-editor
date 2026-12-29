@@ -8,7 +8,8 @@
 
 import { useEditor, editor } from '../../lib/editor';
 import { updateClip, seek } from '../../lib/actions';
-import { getPath, keyframeValue, withKeyframe, withoutKeyframe } from '../../lib/anim';
+import { getPath, setPath, withKeyframe, withoutKeyframe } from '../../lib/anim';
+import { keyedValue } from '../../lib/audio/automation';
 import { Clip, Ease, Keyframe, clipDur } from '../../lib/project';
 
 export { KeyframeButton, KfSlider, KeyframeStrip } from './KeyframeButton';
@@ -18,13 +19,8 @@ const near = (a: number, b: number, fps: number) => Math.abs(a - b) < 0.5 / fps;
 
 /** A patch that sets a (possibly nested) numeric clip property. */
 export function patchPath(c: Clip, path: string, v: number): Partial<Clip> {
-  const [head, ...rest] = path.split('.');
-  if (!rest.length) return { [head]: v } as Partial<Clip>;
-  const set = (o: Record<string, unknown>, parts: string[]): Record<string, unknown> => {
-    const [h, ...r] = parts;
-    return { ...o, [h]: r.length ? set((o[h] ?? {}) as Record<string, unknown>, r) : v };
-  };
-  return { [head]: set(((c as unknown as Record<string, unknown>)[head] ?? {}) as Record<string, unknown>, rest) } as Partial<Clip>;
+  const head = path.split('.')[0] as keyof Clip;
+  return { [head]: setPath(c, path, v)[head] } as Partial<Clip>;
 }
 
 /** Clip-local playhead time, clamped into the clip. */
@@ -35,7 +31,7 @@ export function localTime(c: Clip, time: number) {
 /** Value of a property at clip-local time `local` (keyframes win over the base value). */
 export function valueAt(c: Clip, path: string, local: number): number {
   const keys = c.kf?.[path];
-  if (keys?.length) return keyframeValue(keys, local);
+  if (keys?.length) return keyedValue(c, path, keys, local);
   return getPath(c, path) ?? 0;
 }
 

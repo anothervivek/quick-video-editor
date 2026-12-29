@@ -185,11 +185,21 @@ export function getPath(obj: unknown, path: string): number | undefined {
   return typeof o === 'number' ? o : undefined;
 }
 
-function setPath<T>(obj: T, path: string, v: number): T {
-  const [head, ...rest] = path.split('.');
+/** Parts of a clip that may be missing: a keyframe never brings back a transition or an effect that is gone. */
+const OPTIONAL = new Set(['transition', 'effect', 'effects', 'model', 'fx']);
+
+/** `obj` with the number at `path` set, e.g. 'mask.feather' or 'effects.0.params.amount'. Lists stay lists. */
+export function setPath<T>(obj: T, path: string, v: number): T {
+  const dot = path.indexOf('.'), head = dot < 0 ? path : path.slice(0, dot);
   const o = obj as Record<string, unknown>;
-  if (!rest.length) return { ...o, [head]: v } as T;
-  return { ...o, [head]: setPath((o[head] ?? {}) as object, rest.join('.'), v) } as T;
+  const list = Array.isArray(o);
+  if (list && !(Number(head) >= 0 && Number(head) < o.length)) return obj;
+  if (dot >= 0 && o[head] == null && (list || OPTIONAL.has(head))) return obj;
+  const val = dot < 0 ? v : setPath((o[head] ?? {}) as object, path.slice(dot + 1), v);
+  if (!list) return { ...o, [head]: val } as T;
+  const out = [...(o as unknown as unknown[])];
+  out[Number(head)] = val;
+  return out as T;
 }
 
 export function hasKeyframes(c: Clip, path?: string): boolean {

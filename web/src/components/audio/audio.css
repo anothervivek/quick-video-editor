@@ -164,3 +164,8 @@
 .ax-band-tabs button { height: 22px; font-size: 10.5px; color: var(--muted); border-radius: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 2px; }
 .ax-band-tabs button.on { background: var(--panel-3); color: var(--text); }
 .ax-band-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 3px; vertical-align: 1px; }
+
+/* master soft clip */
+.ax-soft { height: 20px; padding: 0 8px; border-radius: 5px; font-size: 10px; color: var(--muted); background: var(--panel-2); }
+.ax-soft.on { background: var(--accent); color: #000; }
+.ax-soft-set { display: flex; flex-direction: column; gap: 8px; padding: 8px 10px; border-top: 1px solid var(--line, #ffffff14); }

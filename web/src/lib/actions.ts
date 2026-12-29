@@ -196,7 +196,8 @@ export function addMedia(item: MediaItem, at?: { track: string | null; start: nu
     let start: number;
     if (at) {
       const target = at.track ? p.tracks.find((t) => t.id === at.track) : undefined;
-      const s0 = Math.max(0, toFrame(at.start, fpsOf(p)));
+      // Sounds may sit between frames: a hit on the beat is heard, not seen.
+      const s0 = Math.max(0, item.kind === 'audio' ? at.start : toFrame(at.start, fpsOf(p)));
       if (at.track === 'new') {
         const t = newTrack(type, p);
         p = insertTrack(p, t);

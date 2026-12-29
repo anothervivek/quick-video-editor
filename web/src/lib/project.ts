@@ -96,9 +96,10 @@ export interface ClipAdjust {
   hsl?: GradeParams['hsl'];
 }
 /** One effect in a clip's audio rack (catalog in shared/audiofx.js). */
+export interface SoftClip { on: boolean; drive: number; ceiling: number }
 export interface AudioFx { id: string; on: boolean; params: Record<string, number> }
 export type AudioRole = 'auto' | 'dialogue' | 'music' | 'sfx' | 'ambience';
-export interface AudioDuck { on: boolean; amount: number; attack: number; release: number } // dB, s, s
+export interface AudioDuck { on: boolean; amount: number; attack: number; release: number; /** What it dips under: speech (default), hits (each sfx clip as it starts), or both. */ under?: 'dialogue' | 'sfx' | 'both' } // dB, s, s
 export interface ClipAudio {
   denoise: boolean; // classic noise reduction switch (round 1)
   normalize: boolean; // level to `lufs` (or `peak`), measured and applied as gain
@@ -284,6 +285,8 @@ export interface Project {
   markers: Marker[];
   /** Master fader, dB. */
   masterVolume?: number;
+  /** Soft clip after the master fader (dB): rounds off peaks at `ceiling`; `drive` pushes the mix into it. */
+  softClip?: SoftClip;
   /**
    * Clips whose media file is missing (moved, renamed or deleted). They are kept
    * out of `clips` so nothing tries to play them, and saved with the project so
@@ -689,6 +692,7 @@ export function normalizeProject(raw: Partial<Project> | undefined): Project {
   return tidyProject({
     ...(raw.name ? { name: String(raw.name) } : {}), media: [...new Set([...(Array.isArray(raw.media) ? raw.media.map(String) : []), ...usedMedia({ ...raw, clips, compounds, offline, multicams, canvas })])],
     canvas, tracks, clips, markers, masterVolume: num(raw.masterVolume, 0), timing: TIMING,
+    ...(isObj(raw.softClip) ? { softClip: { on: !!raw.softClip.on, drive: num(raw.softClip.drive, 0, 0, 24), ceiling: num(raw.softClip.ceiling, -1, -24, 0) } } : {}),
     ...(Object.keys(compounds).length ? { compounds } : {}),
     ...(offline.length ? { offline } : {}),
     ...(multicams.length ? { multicams } : {}),

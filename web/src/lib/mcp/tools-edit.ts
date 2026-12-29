@@ -9,6 +9,7 @@ import { MediaItem } from '../api';
 import * as actions from '../actions';
 import { addMedia, seek, select, TEXT_PRESETS, TEXT_DURATION } from '../actions';
 import { getPath } from '../anim';
+import { fxPath } from '../audio/automation';
 import {
   ASPECT_PRESETS, Clip, DEFAULT_ADJUST, DEFAULT_CHROMA, DEFAULT_MASK, DEFAULT_TEXT, Keyframe, Project, TextStyle, canvasFor, clipDur, clipEnd, collides, fpsOf, frameCeil, frameFloor, freeStart,
   insertTrack, newClip, newTrack, projectDuration, toFrame, trackAccepts, aspectOf,
@@ -110,7 +111,7 @@ const TEXT_IN = like(DEFAULT_TEXT, {
 const asFont = (v: string) => (v.includes(',') ? v : fontValue(firstFamily(v)));
 
 /** What set_keyframes may animate: how a clip looks and sounds, never where it sits or which part of its source plays. */
-const KEYED = /^(x|y|scale|rotation|opacity|volume|audio\.pan|(adjust|mask|crop|chroma|text)\.[\w.]+)$/;
+const KEYED = /^(x|y|scale|rotation|opacity|volume|audio\.pan|audio\.fx\.\d+\.params\.\w+|(adjust|mask|crop|chroma|text)\.[\w.]+)$/;
 
 const PROPS = obj({
   x: num('Center x, 0..1 of the canvas (0.5 = middle)', POS),
@@ -344,7 +345,7 @@ defineTools([
     name: 'set_keyframes', title: 'Set keyframes', label: () => 'Animating',
     input: obj({
       clip_id: str('Clip id'),
-      property: str('Numeric property path: x, y, scale, rotation, opacity, volume, audio.pan, adjust.brightness (any adjust field), mask.feather, mask.cx, crop.l ...'),
+      property: str('Numeric property path: x, y, scale, rotation, opacity, volume, audio.pan, adjust.brightness (any adjust field), mask.feather, mask.cx, crop.l, audio.fx.<index>.params.<key> (audio effect params, see list_audio_effects: `moves`; index = place in the rack, from 0) ...'),
       keyframes: arr(obj({ time: num('Seconds from the clip start (0 = first frame of the clip)', { min: 0 }), value: num('Value in the property\'s units'), ease: str('Motion to the next keyframe (default inout)', EASES) }, ['time', 'value']), 'Keyframes', { max: 200 }),
       mode: str('replace (default) the property\'s keyframes, merge with existing ones, or clear them', ['replace', 'merge', 'clear']),
     }, ['clip_id', 'property']),
@@ -352,7 +353,10 @@ defineTools([
     run: (a) => {
       const c = findClip(a.clip_id);
       if (!KEYED.test(a.property)) fail(`"${a.property}" can't be animated. Use x, y, scale, rotation, opacity, volume, audio.pan or a field of adjust, mask, crop, chroma or text`);
-      if (typeof getPath(c, a.property) !== 'number') fail(`"${a.property}" is not a numeric property of this ${c.kind} clip`);
+      const sound = a.property.startsWith('audio.fx.') ? fxPath(c, a.property) : null;
+      if (a.property.startsWith('audio.fx.') && !sound) fail(`"${a.property}" does not move. This clip's rack: ${c.audio.fx.map((f, i) => `${i} ${f.id}`).join(', ') || 'empty (add_audio_effect first)'}. Params that can move are listed as "moves" by list_audio_effects`);
+      if (sound) for (const k of a.keyframes ?? []) if (k.value < sound.param.min || k.value > sound.param.max) fail(`${sound.param.label} goes from ${sound.param.min} to ${sound.param.max}`);
+      if (!sound && typeof getPath(c, a.property) !== 'number') fail(`"${a.property}" is not a numeric property of this ${c.kind} clip`);
       const dur = clipDur(c);
       const mode = a.mode ?? 'replace';
       if (mode !== 'clear' && !a.keyframes?.length) fail('Give keyframes (or mode "clear")');

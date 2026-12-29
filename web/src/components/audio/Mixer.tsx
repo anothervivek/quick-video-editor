@@ -2,9 +2,10 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { Film, Music, X } from 'lucide-react';
 import { useEditor } from '../../lib/editor';
 import { Track } from '../../lib/project';
-import { setMaster, setTrack, trackHasSound } from '../../lib/audio/fx';
+import { setMaster, setSoftClip, setTrack, trackHasSound } from '../../lib/audio/fx';
 import { soloActive } from '../../lib/audio/mix';
 import { toggleMixer } from '../../lib/audio/actions';
+import { Slider } from '../Controls';
 import { Meter } from './Meter';
 import './audio.css';
 import { keys } from '../../lib/platform';
@@ -129,6 +130,7 @@ export function MixerPanel() {
   const clips = useEditor((s) => s.project.clips);
   const masterDb = useEditor((s) => s.project.masterVolume ?? 0);
   const project = useEditor((s) => s.project);
+  const soft = project.softClip;
   const ref = useRef<HTMLDivElement>(null);
   const [h, setH] = useState(120);
   useLayoutEffect(() => {
@@ -157,9 +159,16 @@ export function MixerPanel() {
             <Meter id="master" height={h} />
             <Fader value={masterDb} onChange={(db) => setMaster(db)} height={h} label="Master level" />
           </div>
-          <div className="ax-pan-spacer" />
+          <button className={'ax-soft' + (soft?.on ? ' on' : '')} aria-pressed={!!soft?.on} onClick={() => setSoftClip({ on: !soft?.on })}
+            title="Soft clip: rounds off the peaks of the whole mix instead of cutting them hard">Soft</button>
         </div>
       </div>
+      {soft?.on && (
+        <div className="ax-soft-set">
+          <Slider label="Drive" value={soft.drive} min={0} max={24} step={0.5} defaultValue={0} onChange={(drive) => setSoftClip({ drive })} format={(v) => `+${v.toFixed(1)} dB`} />
+          <Slider label="Ceiling" value={soft.ceiling} min={-24} max={0} step={0.1} defaultValue={-1} onChange={(ceiling) => setSoftClip({ ceiling })} format={(v) => `${v.toFixed(1)} dB`} />
+        </div>
+      )}
     </aside>
   );
 }

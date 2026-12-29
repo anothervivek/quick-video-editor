@@ -68,6 +68,8 @@ export const api = {
 
   revStatus: (name: string) => fetch(`/api/media/${encodeURIComponent(name)}/reverse`).then((r) => json<StabStatus>(r)),
   revStart: (name: string) => post(`/api/media/${encodeURIComponent(name)}/reverse`).then((r) => json<StabStatus>(r)),
+  /** 48 kHz stereo float samples of [a, b) of a file's sound (`copy`: of one of its processed copies), as the export reads them. */
+  sound: (name: string, a: number, b: number, copy?: string, signal?: AbortSignal) => fetch(`/api/media/${encodeURIComponent(name)}/sound?a=${a}&b=${b}${copy ? `&copy=${encodeURIComponent(copy)}` : ''}`, { signal }),
   afxStatus: (name: string, q: string) => fetch(`/api/media/${encodeURIComponent(name)}/afx?${q}`).then((r) => json<StabStatus>(r)),
   afxStart: (name: string, q: string) => post(`/api/media/${encodeURIComponent(name)}/afx?${q}`).then((r) => json<StabStatus>(r)),
 

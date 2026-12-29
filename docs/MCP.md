@@ -82,7 +82,7 @@ The server instructions tell the assistant about this. Turning the switch off se
 
 **Pro editing**: `group_clips`, `ungroup_clips`, `make_compound`, `break_compound`, `rename_compound`, `open_compound`, `close_compound`, `enable_clips`, `label_clips`, `ripple_trim`, `roll_edit`, `slip_clip`, `slide_clip`, `list_history`, `jump_history`. `set_track` also locks, renames, reorders and sizes tracks; clips on locked tracks can't be edited until the track is unlocked.
 
-**Audio**: `audio_gain`, `normalize_audio`, `add_audio_effect`, `remove_audio_effects`, `apply_audio_preset`, `set_audio_role`, `set_ducking`, `set_clip_audio`, `add_music`, `add_sfx`
+**Audio**: `audio_gain`, `normalize_audio`, `add_audio_effect`, `remove_audio_effects`, `apply_audio_preset`, `set_audio_role`, `set_ducking`, `set_clip_audio`, `add_music`, `add_sfx`, `muffle_audio` (a low-pass that closes for a moment and opens up exactly on time), `pause_song` (stops for some beats and goes on where it stopped, in time), `add_sounds` (up to 1000 hits in one step, each to the sample), `set_master_audio` (master volume, soft clip). `set_ducking` can dip under hits as well as speech. `set_keyframes` moves effect params: `audio.fx.<index>.params.<key>` (cutoffs glide in octaves; `list_audio_effects` marks what can move)
 
 **AI (on device)**: `generate_captions`, `style_captions`, `remove_captions`, `remove_silences`, `remove_filler_words`, `detect_scenes`, `split_scenes`, `beat_markers`, `cut_to_beats`, `remove_background`, `auto_reframe`, `stabilize`, `track_motion`, `find_shorts`, `make_shorts`, `speak_text`, `enlarge_clip`
 

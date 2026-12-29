@@ -210,14 +210,16 @@ async function analysisInput(name, q) {
 
 /**
  * The sound of a clip as the export's mixer reads it: 48 kHz stereo float samples of [a, b) of the
- * source, its reversed copy, or the processed copy (query as for afx). The preview plays short and
+ * source, or of a processed copy (`copy`: its file name). The preview plays short and
  * medium sounds from these, on time to the sample. Closing the request stops ffmpeg.
  */
 export async function soundSamples(name, q, res) {
-  const inp = await analysisInput(name, q);
-  const len = Math.min(MAX_SOUND, inp.b === null ? MAX_SOUND : inp.b - inp.a);
-  const proc = spawnTool(FFMPEG, ['-v', 'error', '-nostdin', '-ss', inp.a.toFixed(6), '-t', Math.max(0.001, len).toFixed(6), '-i', inp.file, '-vn', '-map', '0:a:0',
-    '-af', `asetpts=PTS-STARTPTS,aresample=${RATE},${inp.stereo}`, '-ac', '2', '-ar', String(RATE), '-f', 'f32le', 'pipe:1']);
+  const copy = /^[\w-]+\.m4a$/.test(String(q.copy ?? '')) ? path.join(dir(), String(q.copy)) : null;
+  if (copy && !fs.existsSync(copy)) throw fail(404, 'That processed copy is gone');
+  const file = copy ?? mediaPath(name);
+  const a = Math.max(0, num(q.a)), len = Math.min(MAX_SOUND, Math.max(0.001, num(q.b) - a));
+  const proc = spawnTool(FFMPEG, ['-v', 'error', '-nostdin', '-ss', a.toFixed(6), '-t', len.toFixed(6), '-i', file, '-vn', '-map', '0:a:0',
+    '-af', `asetpts=PTS-STARTPTS,aresample=${RATE},${toStereo(await probe(file))}`, '-ac', '2', '-ar', String(RATE), '-f', 'f32le', 'pipe:1']);
   proc.stderr.on('data', () => {});
   proc.on('error', () => res.destroy());
   res.on('close', () => { if (proc.exitCode === null) proc.kill('SIGKILL'); });
