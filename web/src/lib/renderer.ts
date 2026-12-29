@@ -940,21 +940,28 @@ export class Renderer {
     this.textures.set(key, { tex: t.tex, w: W, h: H, used: this.drawn });
   }
 
-  /** A texture `key` that somebody else draws into (a 3D model): premultiplied, bottom row first like every target. */
-  targetFor(key: string, w: number, h: number, hf = false): { fbo: WebGLFramebuffer; tex: WebGLTexture } {
-    hf = hf && this.halfFloat;
+  /** Half float pictures that may pass white (canvas.hdr). */
+  private hdr = false;
+  setHdr(on: boolean) { this.hdr = on && this.halfFloat; }
+  get isHdr() { return this.hdr; }
+
+  /** Let `draw` paint a picture of its own (a 3D model) into the texture `key`: premultiplied, bottom row first like every target. */
+  renderTo(key: string, w: number, h: number, draw: (gl: WebGL2RenderingContext, target: { fbo: WebGLFramebuffer; w: number; h: number; hdr: boolean }) => void): string {
+    const hf = this.hdr;
     let t = this.nested.get(key);
     if (!t || !!t.hf !== hf) {
       this.dropTexture(key);
       t = this.newTarget(w, h, hf);
       this.nested.set(key, t);
     } else this.sizeTarget(t, w, h);
+    draw(this.gl, { fbo: t.fbo, w, h, hdr: hf });
+    this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, null);
     this.textures.set(key, { tex: t.tex, w, h, used: this.drawn });
-    return t;
+    return key;
   }
 
   /** The texture under `key`, to read from. */
-  textureFor(key: string): { tex: WebGLTexture; w: number; h: number } | null {
+  textureOf(key: string): { tex: WebGLTexture; w: number; h: number } | null {
     const t = this.textures.get(key);
     if (t) t.used = this.drawn;
     return t ?? null;

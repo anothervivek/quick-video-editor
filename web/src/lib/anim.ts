@@ -138,7 +138,7 @@ function sourceProgress(c: Clip, local: number): number {
  * to `in`; the reversed proxy's own time is `mediaDuration - result`.
  */
 export function sourceTimeAt(c: Clip, local: number): number {
-  if (c.kind === 'image' || c.kind === 'text' || c.kind === 'sticker' || c.kind === 'effect') return local;
+  if (c.kind === 'image' || c.kind === 'model' || c.kind === 'text' || c.kind === 'sticker' || c.kind === 'effect') return local;
   if (c.freeze) return c.in;
   const span = c.out - c.in;
   const u = sourceProgress(c, local);

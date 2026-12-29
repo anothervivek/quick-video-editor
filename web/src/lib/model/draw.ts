@@ -13,7 +13,6 @@ export type Model = Omit<ModelMesh, 'images'> & { bitmaps: (ImageBitmap | null)[
 export interface Shot {
   poses: ModelLook[]; // averaged: more than one is motion blur
   w: number; h: number; // px
-  hdr: boolean;
   env: string | null; // texture key of what chrome reflects
 }
 
@@ -230,7 +229,7 @@ export class ModelPainter {
   private shapes: Shape[] = [];
   private skins = new Map<Model, Skin>();
   private surface: Surface | null = null;
-  private part: { fbo: WebGLFramebuffer; tex: WebGLTexture; w: number; h: number } | null = null;
+  private parts: { fbo: WebGLFramebuffer; tex: WebGLTexture; w: number; h: number }[] | null = null;
   private float: boolean;
   private clock = 0;
   /** What each texture key holds, to skip drawing the same picture again. */
@@ -391,62 +390,72 @@ export class ModelPainter {
     return s;
   }
 
-  /** One moment of a blurred frame. */
-  private partOf(w: number, h: number) {
+  /** Half float textures for a blurred frame: one moment, and the sum of them. */
+  private partsOf(w: number, h: number) {
     const gl = this.r.gl;
-    let p = this.part;
-    if (p && p.w === w && p.h === h) return p;
-    if (p) { gl.deleteTexture(p.tex); gl.deleteFramebuffer(p.fbo); }
-    const tex = this.texture(gl.NEAREST), fbo = gl.createFramebuffer()!;
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
-    p = this.part = { fbo, tex, w, h };
+    let p = this.parts;
+    if (p && p[0].w === w && p[0].h === h) return p;
+    for (const o of p ?? []) { gl.deleteTexture(o.tex); gl.deleteFramebuffer(o.fbo); }
+    p = this.parts = [0, 1].map(() => {
+      const tex = this.texture(gl.NEAREST), fbo = gl.createFramebuffer()!;
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      return { fbo, tex, w, h };
+    });
     return p;
   }
 
   /** Draw a model into the Renderer's texture `key` (premultiplied, clear around it). */
   draw(key: string, model: Model, cut: ModelCut | null, shot: Shot) {
-    const gl = this.r.gl, { w, h, poses } = shot;
+    const { r } = this, { w, h, poses } = shot, gl = r.gl;
     this.clock++;
-    const blur = poses.length > 1 && this.float, hf = this.float && (shot.hdr || blur);
-    const shape = this.shapeOf(model, cut), surface = this.surfaceOf(w, h, hf), out = this.r.targetFor(key, w, h, hf);
-    const part = blur ? this.partOf(w, h) : null;
-    if (blur) {
-      gl.bindFramebuffer(gl.FRAMEBUFFER, out.fbo);
+    const shape = this.shapeOf(model, cut);
+    if (poses.length > 1 && this.float) {
+      const [part, sum] = this.partsOf(w, h);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, sum.fbo);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
-    }
-    for (const pose of blur ? poses : poses.slice(0, 1)) {
-      gl.bindFramebuffer(gl.FRAMEBUFFER, surface.fbo);
-      gl.viewport(0, 0, w, h);
-      this.paint(shape, pose, shot);
-      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, surface.fbo);
-      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, part?.fbo ?? out.fbo);
-      gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
-      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, surface.fbo);
-      gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT]);
-      if (!part) continue;
-      const P = (this.add ??= this.program('', QUAD_VERT, ADD_FRAG));
-      gl.bindFramebuffer(gl.FRAMEBUFFER, out.fbo);
-      gl.useProgram(P.p);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, part.tex);
-      gl.uniform1i(P.u.uTex, 0);
-      gl.uniform1f(P.u.uShare, 1 / poses.length);
-      gl.enable(gl.BLEND);
-      gl.blendFunc(gl.ONE, gl.ONE);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
-      gl.disable(gl.BLEND);
-    }
+      for (const pose of poses) {
+        this.pose(shape, pose, shot, part.fbo, true, r.isHdr);
+        this.copy(part.tex, sum.fbo, w, h, 1 / poses.length, true);
+      }
+      r.renderTo(key, w, h, (_, t) => this.copy(sum.tex, t.fbo, w, h, 1, false));
+    } else r.renderTo(key, w, h, (_, t) => this.pose(shape, poses[0], shot, t.fbo, t.hdr, t.hdr));
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     // Models nobody drew for a while leave the card.
     this.drop((s) => this.clock - s.used > IDLE);
     for (const [m, s] of this.skins) if (this.clock - s.used > IDLE) { for (const t of s.textures) if (t) gl.deleteTexture(t); this.skins.delete(m); }
   }
 
+  /** One pose, antialiased, into a framebuffer of the same format. */
+  private pose(shape: Shape, look: ModelLook, shot: Shot, to: WebGLFramebuffer, hf: boolean, hdr: boolean) {
+    const gl = this.r.gl, { w, h } = shot, surface = this.surfaceOf(w, h, hf);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, surface.fbo);
+    gl.viewport(0, 0, w, h);
+    this.paint(shape, look, shot, hdr);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, surface.fbo);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, to);
+    gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT]);
+  }
+
+  private copy(tex: WebGLTexture, to: WebGLFramebuffer, w: number, h: number, share: number, onto: boolean) {
+    const gl = this.r.gl, P = (this.add ??= this.program('', QUAD_VERT, ADD_FRAG));
+    gl.bindFramebuffer(gl.FRAMEBUFFER, to);
+    gl.viewport(0, 0, w, h);
+    gl.useProgram(P.p);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.uniform1i(P.u.uTex, 0);
+    gl.uniform1f(P.u.uShare, share);
+    if (onto) { gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); } else gl.disable(gl.BLEND);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.disable(gl.BLEND);
+  }
+
   /** One pose onto the bound surface. */
-  private paint(shape: Shape, look: ModelLook, shot: Shot) {
+  private paint(shape: Shape, look: ModelLook, shot: Shot, hdr: boolean) {
     const gl = this.r.gl, { w, h } = shot, { model } = shape;
     gl.disable(gl.BLEND);
     gl.depthMask(true);
@@ -464,7 +473,7 @@ export class ModelPainter {
     gl.uniform1f(u.uFly, shape.cut ? Math.max(0, look.break) : 0);
     gl.uniform1f(u.uSpin, look.spin);
     gl.uniform1f(u.uLight, Math.max(0, look.light) / 100);
-    gl.uniform1i(u.uHdr, shot.hdr && this.float ? 1 : 0);
+    gl.uniform1i(u.uHdr, hdr ? 1 : 0);
     gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(gl.TEXTURE_2D, shape.pieces);
     gl.uniform1i(u.uPieces, 2);
@@ -475,7 +484,7 @@ export class ModelPainter {
       gl.bindVertexArray(shape.wire);
       gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, shape.cut!.wire.piece.length);
     } else {
-      const m = MATERIAL[look.material] ?? 0, xray = m === 2, env = m === 1 && shot.env ? this.r.textureFor(shot.env) : null;
+      const m = MATERIAL[look.material] ?? 0, xray = m === 2, env = m === 1 && shot.env ? this.r.textureOf(shot.env) : null;
       gl.uniform1i(u.uMaterial, m);
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, env?.tex ?? null);

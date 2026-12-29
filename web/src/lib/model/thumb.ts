@@ -17,9 +17,8 @@ let line: Promise<void> = Promise.resolve();
 export function makeModelThumb(name: string) {
   if (asked.has(name)) return;
   asked.add(name);
-  line = line.then(() => draw(name)).catch(() => {}); // no picture: the icon stays
+  line = line.then(() => draw(name)).then(() => { asked.delete(name); }).catch(() => {}); // no picture: the icon stays
 }
-export const forgetModelThumb = (name: string) => { asked.delete(name); };
 
 async function draw(name: string) {
   const w = 320, h = 200;

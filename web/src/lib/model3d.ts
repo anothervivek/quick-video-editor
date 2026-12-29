@@ -118,6 +118,12 @@ export function modelLoading(c: Clip): boolean {
 
 // ---------------------------------------------------------------- drawing
 
+const hurried = new WeakMap<Renderer, () => boolean>();
+/** While `on` says so (the player is playing) motion blur of this renderer uses few moments, to keep up. */
+export function hurryModels(r: Renderer, on: () => boolean) {
+  hurried.set(r, on);
+}
+
 const painters = new WeakMap<Renderer, ModelPainter>();
 function painterOf(r: Renderer): ModelPainter {
   let p = painters.get(r);
@@ -161,11 +167,11 @@ export function drawModel(r: Renderer, clip: Clip, local: number, o: ModelOption
   const size = Math.min(2, Math.max(0.25, Math.ceil(clip.scale / 25) / 4)), most = 4096 / Math.max(r.canvas.width, r.canvas.height);
   const k = Math.min(size, Math.max(1, most));
   const w = Math.max(2, Math.round(r.canvas.width * k)), h = Math.max(2, Math.round(r.canvas.height * k));
-  const hdr = !!o.canvas.hdr, env = look.material === 'chrome' && o.env && r.hasTexture(o.env) ? o.env : null;
-  const poses = posesOf(look, o.original ?? clip, local, o.canvas.fps || 30);
-  const same = JSON.stringify([clip.media, poses, w, h, hdr, env, cut?.seed]);
+  const env = look.material === 'chrome' && o.env && r.hasTexture(o.env) ? o.env : null;
+  const poses = posesOf(look, o.original ?? clip, local, o.canvas.fps || 30, hurried.get(r)?.() ? 5 : MOST_POSES);
+  const same = JSON.stringify([clip.media, poses, w, h, r.isHdr, env, cut?.seed]);
   if (painter.drawn.get(key) === same && r.hasTexture(key) && (!env || o.envStill)) return key;
-  painter.draw(key, e.model, cut, { poses, w, h, hdr, env });
+  painter.draw(key, e.model, cut, { poses, w, h, env });
   painter.drawn.set(key, same);
   return key;
 }
@@ -174,7 +180,7 @@ const ANIMATED: (keyof ModelLook)[] = ['yaw', 'pitch', 'roll', 'dist', 'fov', 'b
 const MOST_POSES = 24;
 
 /** The moments one frame shows: several while the shutter is open and the model moves, more for a bigger move. */
-export function posesOf(look: ModelLook, c: Clip, local: number, fps: number): ModelLook[] {
+export function posesOf(look: ModelLook, c: Clip, local: number, fps: number, most = MOST_POSES): ModelLook[] {
   const open = Math.max(0, c.shutter ?? 0) / fps;
   if (!open || !ANIMATED.some((p) => hasKeyframes(c, 'model.' + p))) return [look];
   const at = (t: number): ModelLook => {
@@ -190,7 +196,7 @@ export function posesOf(look: ModelLook, c: Clip, local: number, fps: number): M
     way += Math.abs(a.yaw - b.yaw) * rad + Math.abs(a.pitch - b.pitch) * rad + Math.abs(a.roll - b.roll) * rad
       + Math.abs(a.break - b.break) * (3 + 3 * Math.abs(look.spin)) + Math.abs(a.dist - b.dist) / Math.max(0.5, look.dist) + Math.abs(a.fov - b.fov) * rad * 1.5;
   }
-  const n = Math.min(MOST_POSES, Math.ceil(way / 0.012));
+  const n = Math.min(most, Math.ceil(way / 0.012));
   if (n < 2) return [look];
   return Array.from({ length: n }, (_, i) => at(local + ((i + 0.5) / n - 0.5) * open));
 }

@@ -22,7 +22,7 @@ import { TIE, sourceTimeAt, speedAt } from './anim';
 import { SourceProvider, composeFrame, timing } from './compose';
 import { settings } from './settings';
 import { flattenProject } from './compound';
-import { forgetModel, modelLoading, onModels } from './model3d';
+import { forgetModel, hurryModels, modelLoading, onModels } from './model3d';
 
 let PREVIEW_MAX = 1920; // longest preview side, device px
 
@@ -108,6 +108,7 @@ document.body.appendChild(host);
 
 export function attach(r: Renderer) {
   renderer = r;
+  hurryModels(r, isPlaying);
   r.onRestored = invalidate; // the graphics card was reset: everything is uploaded again
   invalidate();
 }
