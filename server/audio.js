@@ -17,7 +17,11 @@
 // The source window is [in, in + dur*speed]. With `reverse`, `in` is measured on
 // the reversed copy's timeline (see reverse.js).
 
-import { probe, mediaPath } from './media.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { FFMPEG } from './bin.js';
+import { probe, mediaPath, run } from './media.js';
 import { reversedPath } from './reverse.js';
 import { ensureAudioFx } from './audiofx.js';
 import { tempoChain as sharedTempo, pitchFilters } from '../shared/audiofx.js';
@@ -27,6 +31,7 @@ const RATE = 48000;
 export const DENOISE = 'afftdn=nr=14:nf=-40';
 const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
 const f4 = (v) => num(v).toFixed(4);
+const toSample = (t) => Math.round(num(t) * RATE);
 const f6 = (v) => num(v).toFixed(6);
 
 const tempoChain = sharedTempo;
@@ -83,18 +88,90 @@ export function volumeExpr(keys, scale = 100) {
   return expr;
 }
 
+const GROUP = 16; // clips mixed together first
+const LONG = 30; // s, clips that stay out of the groups
+const MANY_KEYS = 120; // level points after which a clip is rendered on its own
+
+/**
+ * Hundreds of clips in one ffmpeg command are slow (every chain is polled for every block) and
+ * longer than a command may be on Windows. Neighbors in time are mixed to files first.
+ * Answers [[clip, ...], ...] and the clips that go straight into the last mix.
+ */
+function groupClips(list) {
+  const keys = (a) => (a.gainKeys?.length ?? 0) + (a.panL?.length ?? 0) + (a.panR?.length ?? 0);
+  const busy = list.filter((a) => keys(a) > MANY_KEYS);
+  const short = list.filter((a) => keys(a) <= MANY_KEYS && num(a.dur) <= LONG).sort((x, y) => num(x.start) - num(y.start));
+  const groups = busy.map((a) => [a]);
+  if (short.length > GROUP * 1.5) for (let i = 0; i < short.length; i += GROUP) groups.push(short.slice(i, i + GROUP));
+  const taken = new Set(groups.flat());
+  return { groups, rest: list.filter((a) => !taken.has(a)) };
+}
+
+/** Mix one group to a float WAV; answers its file and where it starts (samples), or null when it has no sound. */
+async function premix(group, dir, i) {
+  const base = Math.min(...group.map((a) => toSample(Math.max(0, num(a.start)))));
+  const { inputs, filters, mixed } = await clipChains(group, 0, base);
+  if (!mixed.length) return null;
+  const file = path.join(dir, `${i}.wav`), script = path.join(dir, `${i}.txt`);
+  fs.writeFileSync(script, [...filters, `${mixed.join('')}${sum(mixed.length)}[out]`].join(';\n'));
+  await run(FFMPEG, ['-v', 'error', '-nostdin', '-y', ...inputs.flat(), '-filter_complex_script', script, '-map', '[out]', '-c:a', 'pcm_f32le', '-rf64', 'auto', file]);
+  return { file, base };
+}
+
+const sum = (n) => (n > 1 ? `amix=inputs=${n}:normalize=0:dropout_transition=0` : 'anull');
+
+/** The master's soft clip (shared formula with the preview, lib/audio/mix.ts): out = ceiling * tanh(drive * in / ceiling). */
+export function softClipFilters(m) {
+  if (!m || !m.on) return [];
+  const c = Math.pow(10, Math.min(0, Math.max(-24, num(m.ceiling, -1))) / 20), g = Math.pow(10, Math.min(24, Math.max(0, num(m.drive, 0))) / 20);
+  return [`volume=${f6(g / c)}`, 'asoftclip=type=tanh', `volume=${f6(c)}`];
+}
+
 /**
  * Build the audio part of an ffmpeg command.
  * `firstInput` is the index the first audio input will get.
- * Returns {inputs: string[][], filters: string[], label: '[aout]' | null}.
+ * Returns {inputs: string[][], filters: string[], label: '[aout]' | null, cleanup()}.
+ * Call cleanup() when ffmpeg is done: long lists of clips are mixed to files first.
  * With `fill`, an all-silent timeline still yields `duration` seconds of silence.
+ * `softClip`: {on, drive, ceiling} (dB), rounds off the peaks of the whole mix.
  */
-export async function buildAudio(clips, { duration, firstInput = 0, fill = false }) {
+export async function buildAudio(clips, { duration, firstInput = 0, fill = false, softClip = null }) {
+  const list = (Array.isArray(clips) ? clips : []).filter((a) => a && !a.freeze);
+  const { groups, rest } = groupClips(list);
+  let dir = null;
+  const cleanup = () => { if (dir) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }); };
+  const pre = [];
+  if (groups.length) {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qve-mix-'));
+    try {
+      let next = 0;
+      await Promise.all(Array.from({ length: 4 }, async () => { while (next < groups.length) { const i = next++; pre[i] = await premix(groups[i], dir, i); } }));
+    } catch (err) { cleanup(); throw err; }
+  }
+  const { inputs, filters, mixed } = await clipChains(rest, firstInput, 0);
+  for (const [i, g] of pre.entries()) {
+    if (!g) continue;
+    filters.push(`[${firstInput + inputs.length}:a:0]aformat=sample_fmts=fltp:channel_layouts=stereo${g.base > 0 ? `,adelay=${g.base}S:all=1` : ''}[g${i}]`);
+    inputs.push(['-i', g.file]);
+    mixed.push(`[g${i}]`);
+  }
+  const end = `${softClipFilters(softClip).map((f) => f + ',').join('')}apad,atrim=0:${f6(duration)}[aout]`;
+  if (mixed.length) {
+    filters.push(`${mixed.join('')}${sum(mixed.length)},${end}`);
+  } else if (fill) {
+    filters.push(`anullsrc=r=${RATE}:cl=stereo,atrim=0:${f6(duration)}[aout]`);
+  } else {
+    return { inputs, filters, label: null, cleanup };
+  }
+  return { inputs, filters, label: '[aout]', cleanup };
+}
+
+/** One chain per clip, placed on the timeline from sample `base` on. */
+async function clipChains(clips, firstInput, base) {
   const inputs = [];
   const filters = [];
   const mixed = [];
-  for (const [n, a] of (Array.isArray(clips) ? clips : []).entries()) {
-    if (!a || a.freeze) continue;
+  for (const [n, a] of clips.entries()) {
     const dur = Math.max(0.01, num(a.dur));
     const speed = Math.min(100, Math.max(0.05, num(a.speed, 1)));
     const span = dur * speed; // seconds of source
@@ -132,7 +209,7 @@ export async function buildAudio(clips, { duration, firstInput = 0, fill = false
     if (length <= 0.001) continue;
 
     const idx = firstInput + inputs.length;
-    inputs.push(['-ss', f4(from), '-t', f4(length), '-i', file]);
+    inputs.push(['-ss', f6(from), '-t', f6(length), '-i', file]);
     const af = ['asetpts=PTS-STARTPTS', `aresample=${RATE}`, toStereo(info)];
     if (reverseHere) af.push('areverse');
     if (a.denoise && !processed) af.push(DENOISE);
@@ -143,7 +220,9 @@ export async function buildAudio(clips, { duration, firstInput = 0, fill = false
     const voice = processed ? null : VOICES[a.voice];
     if (voice) af.push(...voice.filters);
     if (a.normalize) af.push('loudnorm=I=-16:TP=-1.5:LRA=11', `aresample=${RATE}`);
-    af.push(`atrim=end=${f4(dur)}`, 'asetpts=PTS-STARTPTS');
+    // Placed to the sample: clips that touch on the timeline touch here too.
+    const begin = toSample(Math.max(0, num(a.start)));
+    af.push(`atrim=end_sample=${Math.max(1, toSample(Math.max(0, num(a.start)) + dur) - begin)}`, 'asetpts=PTS-STARTPTS');
 
     const valid = (ks) => (Array.isArray(ks) ? ks.filter((k) => k && Number.isFinite(Number(k.t)) && Number.isFinite(Number(k.v))) : []);
     const gainKeys = valid(a.gainKeys);
@@ -168,8 +247,8 @@ export async function buildAudio(clips, { duration, firstInput = 0, fill = false
     const fo = Math.min(dur, Math.max(0, num(a.fadeOut)));
     if (fi > 0) af.push(`afade=t=in:st=0:d=${f4(fi)}`);
     if (fo > 0) af.push(`afade=t=out:st=${f4(dur - fo)}:d=${f4(fo)}`);
-    const delay = Math.round(Math.max(0, num(a.start)) * 1000);
-    if (delay > 0) af.push(`adelay=${delay}:all=1`);
+    const delay = begin - base;
+    if (delay > 0) af.push(`adelay=${delay}S:all=1`);
     if (panStmt) {
       // Fades and placement come after the channel gains.
       const tail = [];
@@ -182,16 +261,5 @@ export async function buildAudio(clips, { duration, firstInput = 0, fill = false
     }
     mixed.push(`[a${n}]`);
   }
-
-  const end = `apad,atrim=0:${f4(duration)}[aout]`;
-  if (mixed.length > 1) {
-    filters.push(`${mixed.join('')}amix=inputs=${mixed.length}:normalize=0:dropout_transition=0,${end}`);
-  } else if (mixed.length === 1) {
-    filters.push(`${mixed[0]}anull,${end}`);
-  } else if (fill) {
-    filters.push(`anullsrc=r=${RATE}:cl=stereo,atrim=0:${f4(duration)}[aout]`);
-  } else {
-    return { inputs, filters, label: null };
-  }
-  return { inputs, filters, label: '[aout]' };
+  return { inputs, filters, mixed };
 }
