@@ -330,10 +330,15 @@ function connect(o: Chain, track: string | null) {
 
 /** Peak levels (linear, left and right) of the master or a track's bus right now, or null before sound started. */
 const meterBuf = new Float32Array(1024);
+const meterClock = { at: -1, since: 0 };
 export function meterLevels(id: 'master' | string): [number, number] | null {
   const b = id === 'master' ? master : buses.get(id);
-  if (!b) return null;
+  if (!b || !audioCtx) return null;
   const out: [number, number] = [0, 0];
+  // A clock that stands still (speakers that don't respond) leaves the last samples there: that is no sound.
+  const now = performance.now();
+  if (audioCtx.currentTime !== meterClock.at) Object.assign(meterClock, { at: audioCtx.currentTime, since: now });
+  else if (now - meterClock.since > 300) return out;
   b.meters.forEach((m, i) => {
     m.getFloatTimeDomainData(meterBuf);
     let peak = 0;

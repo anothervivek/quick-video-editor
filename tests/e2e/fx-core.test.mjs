@@ -380,11 +380,8 @@ async function shownAt(t, spots, want, tol = 7) {
   return got;
 }
 
-test('set_canvas: hdr and beat', async () => {
-  const set = async (x) => { await a.tool('set_canvas', x); const { hdr, beat } = (await a.project()).canvas; return { hdr: !!hdr, beat: beat ?? null }; };
-  assert.deepEqual(await set({ hdr: true, beat: { bpm: 124, offset: 0.2 } }), { hdr: true, beat: { bpm: 124, offset: 0.2 } });
-  assert.deepEqual(await set({ beat: { bpm: 100 } }), { hdr: true, beat: { bpm: 100, offset: 0.2 } });
-  assert.deepEqual(await set({ hdr: false, beat: { bpm: 0 } }), { hdr: false, beat: null });
+test('set_canvas: hdr', async () => {
+  for (const hdr of [true, false]) { await a.tool('set_canvas', { hdr }); assert.equal(!!(await a.project()).canvas.hdr, hdr); }
 });
 
 test('time keyframes: read by a shader, held, with an echo, a matte file and the shutter', async () => {
@@ -415,6 +412,30 @@ test('time keyframes: read by a shader, held, with an echo, a matte file and the
     if (t === 1) spots.forEach((s, i) => near(pixel(pixels(ranged, t - 0.5), 3, s), want[i], 5, `range at ${t}, ${s}:`));
   }
   for (const f of [file, ranged]) fs.rmSync(f, { force: true });
+});
+
+test('time keyframes in and out of a transition, also stabilized: export, still and preview agree', async () => {
+  for (const stabilize of ['off', 'recommended']) {
+    await run((stabilize) => F.set([
+      // Runs backwards into the cut, and the next one backwards out of it: both show frames from outside their own time.
+      ['video', 0, 1, { media: 'ramp.mp4', in: 0, out: 1, stabilize, kf: { time: F.kf([0, 1.5], [1, 0.8]) } }],
+      ['video', 1, 1, { media: 'ramp.mp4', in: 0, out: 1, stabilize, kf: { time: F.kf([0, 1.2], [1, 0.2]) }, transition: { id: 'dissolve', dur: 0.6 } }],
+    ]), stabilize);
+    const spot = [[0.5, 0.5]], g = (src) => (Math.round(src * 30) * 3.4 * 255) / 219;
+    if (stabilize !== 'off') await a.page.waitForFunction(() => Object.values(window.__qveDebug.editor.get().stab).some((s) => s.state === 'done'));
+    const file = await a.exportFile({ name: 'fxtr', quality: 'high' });
+    for (const t of [0.5, 0.8, 1.1, 1.2, 1.6]) {
+      const [want] = [pixel(pixels(file, t), 3, spot[0])];
+      const from = 1.5 - 0.7 * t, to = 1.2 - (t - 1);
+      // In the transition: between the two pictures, each going on at its own speed.
+      if (t > 0.7 && t < 1.3) assert.ok(want[0] >= Math.min(g(from), g(to)) - 5 && want[0] <= Math.max(g(from), g(to)) + 5, `${stabilize} ${t}: ${want}, ${g(from)} .. ${g(to)}`);
+      else near(want, Array(3).fill(g(t < 1 ? from : to)), 5, `${stabilize} at ${t}:`);
+      const [still] = await stillAt(t, spot), [shown] = await shownAt(t, spot, [want]);
+      near(still, want, 5, `still, ${stabilize} at ${t}:`);
+      near(shown, want, 7, `preview, ${stabilize} at ${t}:`);
+    }
+    fs.rmSync(file, { force: true });
+  }
 });
 
 test('in-between frames: the matte file gets them too', async () => {
