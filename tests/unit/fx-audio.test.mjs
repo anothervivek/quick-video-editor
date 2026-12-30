@@ -3,8 +3,13 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { load } from './features-load.mjs';
 import { autoAt, chainGraph, normalizeSpec } from '../../shared/audiofx.js';
+import { FFMPEG } from '../../server/bin.js';
 
 const { auto, fx, moves, mix, anim, project } = await load(`
   export * as auto from './lib/audio/automation';
@@ -117,4 +122,22 @@ test('commands for ffmpeg: only where something moves, and nothing for plain spe
   const plain = chainGraph(normalizeSpec({ fx: [{ id: 'cut', params: { hp: 80, lp: 0 } }] }, {}), '[a]', '[b]', ctx());
   assert.deepEqual(plain, ['[a]highpass=f=80:t=q:w=0.707,highpass=f=80:t=q:w=0.707,anull[b]']);
   assert.equal(lists.length, 0);
+});
+
+test('the ffmpeg of this system does what the commands say (its versions name filters differently)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qve-cmd-'));
+  try {
+    let n = 0;
+    const ctx = { from: 0, len: 4, commands: (t) => { const f = path.join(dir, `${n++}.txt`); fs.writeFileSync(f, t); return f; } };
+    const spec = normalizeSpec({ fx: [{ id: 'filter', params: { slope: 12 }, auto: { cutoff: [[1, 20000], [1.1, 260], [2.9, 260], [3, 20000]] } }, { id: 'eq', params: {}, auto: { g3: [[3.2, 0], [3.3, -12]] } }] }, {});
+    const graph = ['aevalsrc=0.5*sin(2*PI*1000*t):s=48000:d=4,aformat=channel_layouts=stereo[a]', ...chainGraph(spec, '[a]', '[b]', ctx)].join(';');
+    const out = execFileSync(FFMPEG, ['-v', 'error', '-filter_complex', graph, '-map', '[b]', '-ac', '1', '-f', 'f32le', '-'], { maxBuffer: 1 << 26 });
+    const x = new Float32Array(out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength));
+    const db = (t0, t1) => { let e = 0; const a = t0 * 48000, b = t1 * 48000; for (let i = a; i < b; i++) e += x[i] ** 2; return 10 * Math.log10(e / (b - a)); };
+    const open = db(0.2, 0.9);
+    near(open, -9.03, 0.2);
+    assert.ok(db(1.5, 2.5) < open - 20, `closed: ${db(1.5, 2.5).toFixed(1)} dB, open ${open.toFixed(1)} dB`);
+    near(db(3.05, 3.15), open, 0.5);
+    near(db(3.5, 3.9), open - 12, 0.5);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

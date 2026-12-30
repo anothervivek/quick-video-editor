@@ -356,7 +356,8 @@ function moving(e, keys, name, opts, fixed, ctx) {
       if (Math.abs(v - last[j]) <= 0.0015 * Math.max(Math.abs(last[j]), 1e-3) && i < i1) continue;
       if (v === last[j]) continue;
       last[j] = v;
-      now.push(`${id} ${cmd} ${f6(v)}`);
+      // A named filter is "m1" up to ffmpeg 6.0 (our Macs) and "lowpass@m1" after it (our Windows); the other name reaches nobody.
+      now.push(`${id} ${cmd} ${f6(v)}`, `${name}@${id} ${cmd} ${f6(v)}`);
     }
     if (now.length) cmds.push(`${f6(Math.max(0, i * step - 2e-6))} ${now.join(', ')};`);
   }
