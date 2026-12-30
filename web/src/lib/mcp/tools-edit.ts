@@ -9,7 +9,7 @@ import { MediaItem } from '../api';
 import * as actions from '../actions';
 import { addMedia, seek, select, TEXT_PRESETS, TEXT_DURATION } from '../actions';
 import {
-  ASPECT_PRESETS, Clip, DEFAULT_ADJUST, DEFAULT_CHROMA, DEFAULT_MASK, DEFAULT_MODEL, DEFAULT_TEXT, EffectRef, Project, TextStyle, canvasFor, clipDur, clipEnd, collides, fpsOf, frameCeil, frameFloor, freeStart,
+  ASPECT_PRESETS, Clip, DEFAULT_ADJUST, DEFAULT_CHROMA, DEFAULT_MASK, DEFAULT_TEXT, EffectRef, Project, TextStyle, canvasFor, clipDur, clipEnd, collides, fpsOf, frameCeil, frameFloor, freeStart,
   insertTrack, newClip, newTrack, projectDuration, toFrame, trackAccepts, aspectOf, remapped,
 } from '../project';
 import {
@@ -28,6 +28,7 @@ import { DEFAULT_LAYOUT_OPTIONS, applyLayout, layoutById, layoutTargets } from '
 import { stickerById } from '../stickers';
 import { ensureStab } from '../stabilize';
 import * as engine from '../engine';
+import { MODEL_FIELDS, modelLook } from './model-args';
 import { KEY_ITEM, MAX_KEYS, checkProperty, keyClip, readKeys, round } from './keys';
 import { shaderValues, useShader } from './shader-args';
 import { isShaderId, shaderDefaults } from '../shaders';
@@ -138,15 +139,10 @@ const PROPS = obj({
   removeBg: bool('Remove the background behind people (on-device AI)'),
   shutter: num('Motion blur of the clip\'s own movement (keyframes): how much of each frame the shutter is open, 0 = off, 0.5 = like film, 1 = the whole frame', { min: 0, max: 1 }),
   matteMedia: str('A black and white video or image (media name) that cuts the clip out instead of the AI: white stays, black goes. Turns removeBg on unless you pass removeBg false (then only shaders read it). "" takes it away'),
-  model: obj({}, [], '3D model clips only, any of: yaw, pitch, roll (degrees), dist (camera distance in model radii, default 3.6), fov (degrees), material (original|chrome|xray|clay|wire), break (0 whole .. 1 flown apart), spin (turns of the flying pieces), seed (another way to break), light (0..200 %)', true),
+  model: obj({}, [], '3D model clips only, any of: ' + MODEL_FIELDS, true),
   graded: bool('Apply the project color look to this clip'),
   smooth: str('Smooth slow motion for clips slower than 1x', ['off', 'blend', 'flow']),
 }, [], 'Only the fields you pass change');
-
-const MODEL_IN = obj({
-  yaw: num(''), pitch: num(''), roll: num(''), dist: num('', { min: 0.2, max: 50 }), fov: num('', { min: 1, max: 160 }), material: str('', ['original', 'chrome', 'xray', 'clay', 'wire']),
-  break: num('', { min: 0, max: 4 }), spin: num('', { min: -20, max: 20 }), seed: int('', { min: 0, max: 9999 }), light: num('', { min: 0, max: 200 }), env: obj({ clip: str(''), media: str(''), time: num('') }),
-});
 
 const SIMPLE_KEYS = ['x', 'y', 'scale', 'rotation', 'opacity', 'fit', 'flipH', 'flipV', 'blend', 'volume', 'fadeIn', 'fadeOut', 'reverse', 'preservePitch', 'freeze', 'stabilize', 'removeBg', 'graded', 'smooth'] as const;
 
@@ -185,8 +181,7 @@ function applyProps(c: Clip, a: Args): Clip {
   }
   if (a.model) {
     if (c.kind !== 'model') fail(`Clip ${c.id} is not a 3D model; "model" only applies to 3D model clips`);
-    must(a.model, MODEL_IN, 'model');
-    n.model = { ...DEFAULT_MODEL, ...c.model, ...a.model };
+    n.model = modelLook(c.model, a.model as Args, 'model');
   }
   if (a.text) {
     if (!c.text) fail(`Clip ${c.id} is not a text clip; "text" only applies to text clips`);
@@ -359,7 +354,7 @@ defineTools([
           const kf = { ...n.kf };
           for (const k of ['x', 'y', 'scale', 'rotation', 'opacity', 'volume']) if (rest[k] !== undefined) delete kf[k];
           if (rest.adjust) for (const k of Object.keys(rest.adjust)) delete kf[`adjust.${k}`];
-          if (rest.model) for (const k of Object.keys(rest.model)) delete kf[`model.${k}`];
+          if (rest.model) for (const k of Object.keys(rest.model)) for (const p of Object.keys(kf)) if (p === `model.${k}` || p.startsWith(`model.${k}.`)) delete kf[p];
           return { ...n, kf };
         });
         if (rest.stabilize && rest.stabilize !== 'off') for (const id of a.clip_ids) ensureStab(findClip(id));

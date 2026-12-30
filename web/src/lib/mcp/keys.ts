@@ -5,7 +5,7 @@ import { getPath } from '../anim';
 import { fxPath } from '../audio/automation';
 import { fitKeyframes } from '../fx/keyfit';
 import { beatToTime } from '../fx/beats';
-import { Clip, Ease, Keyframe, Project, clipDur } from '../project';
+import { Clip, Ease, Keyframe, MODEL_MORE, Project, clipDur } from '../project';
 import { mediaLength, remapOff, remapOn, withTimeKeys } from '../time-remap';
 import { isShaderId, paramKeys } from '../shaders';
 import { effectById } from '../effects';
@@ -26,7 +26,7 @@ export function checkProperty(p: Project, c: Clip, path: string) {
     if (!fxPath(c, path)) fail(`"${path}" does not move. This clip's rack: ${c.audio.fx.map((f, i) => `${i} ${f.id}`).join(', ') || 'empty (add_audio_effect first)'}. Params that can move are listed as "moves" by list_audio_effects`);
     return;
   }
-  if (typeof getPath(c, path) === 'number') return;
+  if (typeof getPath(c, path) === 'number' || (c.model && typeof getPath({ model: MODEL_MORE }, path) === 'number')) return;
   // A param that is still at its default may not be stored yet.
   const m = /^(effects\.(\d+)|effect|transition)\.params\.(\w+)$/.exec(path);
   if (m) {

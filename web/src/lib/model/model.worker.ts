@@ -25,8 +25,8 @@ self.onmessage = async (e: MessageEvent) => {
   try {
     const m = e.data;
     if (m.type === 'cut') {
-      const c = cutMesh(m, m.seed);
-      post({ cut: c }, [c.extra.buffer, c.piece.buffer, c.indices.buffer, c.data.buffer, c.wire.lines.buffer, c.wire.piece.buffer]);
+      const c = cutMesh(m, m.seed, m.how);
+      post({ cut: c }, [c.extra.buffer, c.piece.buffer, c.edge.buffer, c.indices.buffer, c.data.buffer, c.wire.lines.buffer, c.wire.piece.buffer]);
       return;
     }
     const res = await fetch(m.url);
@@ -34,8 +34,8 @@ self.onmessage = async (e: MessageEvent) => {
     const mesh = parseGlb(await res.arrayBuffer());
     const bitmaps = await Promise.all(mesh.images.map(decode));
     const wraps = mesh.images.map((i) => [i.wrapS, i.wrapT]);
-    const { positions, normals, uvs, colors, indices, groups } = mesh;
-    post({ model: { positions, normals, uvs, colors, indices, groups, bitmaps, wraps } },
+    const { positions, normals, uvs, colors, indices, groups, parts, center, scale } = mesh;
+    post({ model: { positions, normals, uvs, colors, indices, groups, parts, center, scale, bitmaps, wraps } },
       [positions.buffer, normals.buffer, uvs.buffer, colors.buffer, indices.buffer, ...bitmaps.filter((b): b is ImageBitmap => !!b)]);
   } catch (err) {
     post({ error: (err as Error).message || 'The model can’t be read' });

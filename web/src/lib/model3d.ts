@@ -4,15 +4,15 @@
 
 import type { Canvas, Clip, ModelLook } from './project';
 import { DEFAULT_MODEL } from './project';
-import { hasKeyframes, keyframeValue } from './anim';
+import { keyframeValue, setPath } from './anim';
 import type { Renderer } from './renderer';
 import { registerSource } from './sources';
-import type { ModelCut } from './model/chunks';
+import type { CutHow, ModelCut } from './model/chunks';
 import { ModelPainter, type Model } from './model/draw';
 
 // ---------------------------------------------------------------- files
 
-interface Entry { job: Promise<Model>; model: Model | null; error: string | null; cuts: Map<number, ModelCut>; cutting: Map<number, Promise<ModelCut>>; used: number }
+interface Entry { job: Promise<Model>; model: Model | null; error: string | null; cuts: Map<string, ModelCut>; cutting: Map<string, Promise<ModelCut>>; failed: Set<string>; used: number }
 const files = new Map<string, Entry>();
 const KEEP_BYTES = 800e6; // of models kept in memory; past it the longest unused one goes
 const KEEP_CUTS = 12; // cuts kept per model
@@ -44,7 +44,7 @@ function entryOf(name: string): Entry {
   let e = files.get(name);
   if (!e) {
     const n: Entry = {
-      model: null, error: null, cuts: new Map(), cutting: new Map(), used: 0,
+      model: null, error: null, cuts: new Map(), cutting: new Map(), failed: new Set(), used: 0,
       job: work<{ model: Model }>({ type: 'load', url: new URL('/media/' + encodeURIComponent(name), location.href).href }).then((r) => {
         n.model = r.model;
         listeners.forEach((l) => l(name, null));
@@ -66,20 +66,28 @@ function entryOf(name: string): Entry {
   return e;
 }
 
-function cutOf(name: string, e: Entry, seed: number): Promise<ModelCut> {
-  const have = e.cuts.get(seed);
+const texts = new WeakMap<object, string>();
+/** What tells one way to cut from another: the seed, the part that bends, the list of pieces. */
+function cutKey(seed: number, how: CutHow): string {
+  const text = (o?: object) => { if (!o) return ''; let t = texts.get(o); if (t === undefined) texts.set(o, t = JSON.stringify(o)); return t; };
+  return [seed, text(how.part), text(how.pieces)].join('|');
+}
+const howOf = (l: Partial<ModelLook> = {}): CutHow => ({ part: l.part, pieces: l.pieces });
+
+function cutOf(name: string, e: Entry, seed: number, how: CutHow): Promise<ModelCut> {
+  const key = cutKey(seed, how), have = e.cuts.get(key);
   if (have) return Promise.resolve(have);
-  let job = e.cutting.get(seed);
+  let job = e.cutting.get(key);
   if (!job) {
-    job = e.job.then((m) => work<{ cut: ModelCut }>({ type: 'cut', positions: m.positions, normals: m.normals, indices: m.indices, seed })).then(({ cut }) => {
-      e.cutting.delete(seed);
+    job = e.job.then((m) => work<{ cut: ModelCut }>({ type: 'cut', positions: m.positions, normals: m.normals, indices: m.indices, parts: m.parts, center: m.center, scale: m.scale, seed, how })).then(({ cut }) => {
+      e.cutting.delete(key);
       if (e.cuts.size >= KEEP_CUTS) e.cuts.delete(e.cuts.keys().next().value!);
-      e.cuts.set(seed, cut);
+      e.cuts.set(key, cut);
       listeners.forEach((l) => l(name, null));
       return cut;
     });
-    job.catch(() => {});
-    e.cutting.set(seed, job);
+    job.catch(() => { e.cutting.delete(key); e.failed.add(key); });
+    e.cutting.set(key, job);
   }
   return job;
 }
@@ -90,8 +98,8 @@ export function forgetModel(name: string) {
 }
 
 const seedOf = (v: number) => Math.round(v) || 0;
-/** Does the clip ever come apart, or need the lines of the wire look? */
-const needsCut = (c: Clip) => !!c.kf?.['model.break']?.length || (c.model?.break ?? 0) > 0 || c.model?.material === 'wire';
+/** Does the clip ever come apart, crack or bend, or need the lines of the wire look? */
+const needsCut = (c: Clip) => c.model?.material === 'wire' || (['break', 'cracks', 'bend'] as const).some((k) => !!c.kf?.['model.' + k]?.length || !!c.model?.[k]);
 /** Every seed a clip shows (a keyframed one runs through the whole numbers between its keys). */
 function seedsOf(c: Clip): number[] {
   const keys = c.kf?.['model.seed'];
@@ -109,7 +117,7 @@ export async function prepareModels(clips: readonly Clip[]): Promise<void> {
     const e = entryOf(c.media!);
     try {
       await e.job;
-      if (needsCut(c)) for (const s of seedsOf(c)) await cutOf(c.media!, e, s);
+      if (needsCut(c)) for (const s of seedsOf(c)) await cutOf(c.media!, e, s, howOf(c.model));
     } catch (err) {
       throw new Error(`“${c.media}” can’t be read: ${(err as Error).message}`);
     }
@@ -121,6 +129,12 @@ export function modelLoading(c: Clip): boolean {
   if (!isModel(c)) return false;
   const e = entryOf(c.media!);
   return !e.error && (!e.model || (needsCut(c) && !e.cuts.size));
+}
+
+/** Names of the objects in a model's file, to pick the part that bends. Empty while it loads. */
+export function modelNames(file: string): string[] {
+  const m = files.get(file)?.model;
+  return m ? [...new Set(m.parts.flatMap((p) => p.names))] : [];
 }
 
 // ---------------------------------------------------------------- drawing
@@ -163,10 +177,12 @@ export function drawModel(r: Renderer, clip: Clip, local: number, o: ModelOption
   if (!isModel(clip) || r.lost) return null;
   const e = entryOf(clip.media!);
   if (!e.model) return null;
-  const look = { ...DEFAULT_MODEL, ...clip.model }, seed = seedOf(look.seed);
-  let cut = e.cuts.get(seed) ?? null;
+  // The list of pieces is only for the cut.
+  const { part, pieces, ...rest } = { ...DEFAULT_MODEL, ...clip.model }, look: ModelLook = rest, seed = seedOf(look.seed), want = cutKey(seed, { part, pieces });
+  let cut = e.cuts.get(want) ?? null;
   if (!cut) {
-    void cutOf(clip.media!, e, seed); // ready before somebody drags "Break apart"
+    // Ready before somebody drags "Break apart". One at a time: dragging a side of the part asks for many.
+    if (!e.cutting.size && !e.failed.has(want)) cutOf(clip.media!, e, seed, { part, pieces }).catch(() => {});
     cut = [...e.cuts.values()].pop() ?? null;
   }
   const painter = painterOf(r), key = o.key ?? 'model:' + clip.id;
@@ -176,32 +192,33 @@ export function drawModel(r: Renderer, clip: Clip, local: number, o: ModelOption
   const w = Math.max(2, Math.round(r.canvas.width * k)), h = Math.max(2, Math.round(r.canvas.height * k));
   const env = look.material === 'chrome' && o.env && r.hasTexture(o.env) ? o.env : null;
   const poses = posesOf(look, o.original ?? clip, local, o.canvas.fps || 30, hurried.get(r)?.() ? 5 : MOST_POSES);
-  const same = JSON.stringify([clip.media, poses, w, h, r.isHdr, env, cut?.seed]);
+  const same = JSON.stringify([clip.media, poses, w, h, r.isHdr, env, cut && numberOf(cut)]);
   if (painter.drawn.get(key) === same && r.hasTexture(key) && (!env || o.envStill)) return key;
   painter.draw(key, e.model, cut, { poses, w, h, env });
   painter.drawn.set(key, same);
   return key;
 }
 
-const ANIMATED: (keyof ModelLook)[] = ['yaw', 'pitch', 'roll', 'dist', 'fov', 'break', 'spin', 'light'];
+const numbers = new WeakMap<ModelCut, number>();
+let cutsSeen = 0;
+const numberOf = (c: ModelCut) => { let n = numbers.get(c); if (!n) numbers.set(c, n = ++cutsSeen); return n; };
+
 const MOST_POSES = 24;
 
 /** The moments one frame shows: several while the shutter is open and the model moves, more for a bigger move. */
 export function posesOf(look: ModelLook, c: Clip, local: number, fps: number, most = MOST_POSES): ModelLook[] {
   const open = Math.max(0, c.shutter ?? 0) / fps;
-  if (!open || !ANIMATED.some((p) => hasKeyframes(c, 'model.' + p))) return [look];
-  const at = (t: number): ModelLook => {
-    const l = { ...look };
-    for (const p of ANIMATED) if (c.kf['model.' + p]?.length) (l as unknown as Record<string, number>)[p] = keyframeValue(c.kf['model.' + p], t);
-    return l;
-  };
+  const moving = open ? Object.keys(c.kf ?? {}).filter((p) => p.startsWith('model.') && p !== 'model.seed' && c.kf[p].length) : [];
+  if (!moving.length) return [look];
+  const at = (t: number): ModelLook => moving.reduce((l, p) => setPath(l, p.slice(6), keyframeValue(c.kf[p], t)), look);
   // How far the surface travels, in model radii.
   const ts = [-0.5, -0.25, 0, 0.25, 0.5].map((q) => at(local + q * open)), rad = Math.PI / 180;
   let way = 0;
   for (let i = 1; i < ts.length; i++) {
     const a = ts[i - 1], b = ts[i];
     way += Math.abs(a.yaw - b.yaw) * rad + Math.abs(a.pitch - b.pitch) * rad + Math.abs(a.roll - b.roll) * rad
-      + Math.abs(a.break - b.break) * (3 + 3 * Math.abs(look.spin)) + Math.abs(a.dist - b.dist) / Math.max(0.5, look.dist) + Math.abs(a.fov - b.fov) * rad * 1.5;
+      + Math.abs(a.break - b.break) * (3 + 3 * Math.abs(look.spin)) + Math.abs(a.dist - b.dist) / Math.max(0.5, look.dist) + Math.abs(a.fov - b.fov) * rad * 1.5
+      + Math.abs((a.bend ?? 0) - (b.bend ?? 0)) * rad;
   }
   const n = Math.min(most, Math.ceil(way / 0.012));
   if (n < 2) return [look];

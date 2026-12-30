@@ -17,6 +17,10 @@ export interface ModelMesh {
   indices: Uint32Array; // triangles
   groups: ModelGroup[];
   images: ModelImage[];
+  /** Named objects of the file: runs of `indices`, with the names of what they are in. */
+  parts: { names: string[]; start: number; count: number }[];
+  /** A place in the file times `scale` after taking away `center` is a place here. */
+  center: number[]; scale: number;
 }
 
 export class ModelError extends Error {}
@@ -166,24 +170,25 @@ export function parseGlb(buf: ArrayBuffer): ModelMesh {
   };
 
   // ---- the scene: every mesh with its place
-  const world = new Map<number, Mat>(), placed: { mesh: number; node: number; skin?: number }[] = [];
+  const world = new Map<number, Mat>(), placed: { mesh: number; node: number; skin?: number; names: string[] }[] = [];
   const nodes: Json[] = g.nodes ?? [];
-  const walk = (i: number, parent: Mat) => {
+  const walk = (i: number, parent: Mat, above: string[]) => {
     const n = nodes[i];
     if (!n || world.has(i)) return;
     const m = mul(parent, nodeMatrix(n));
     world.set(i, m);
-    if (n.mesh !== undefined) placed.push({ mesh: n.mesh, node: i, skin: n.skin });
-    for (const c of n.children ?? []) walk(c, m);
+    const names = typeof n.name === 'string' && n.name ? [...above, n.name] : above;
+    if (n.mesh !== undefined) placed.push({ mesh: n.mesh, node: i, skin: n.skin, names });
+    for (const c of n.children ?? []) walk(c, m, names);
   };
   const scene = g.scenes?.[g.scene ?? 0];
-  if (scene) for (const i of scene.nodes ?? []) walk(i, IDENTITY);
-  else nodes.forEach((_, i) => walk(i, IDENTITY));
+  if (scene) for (const i of scene.nodes ?? []) walk(i, IDENTITY, []);
+  else nodes.forEach((_, i) => walk(i, IDENTITY, []));
 
-  interface Part { pos: Float32Array; nor: Float32Array; uv: Float32Array; col: Uint8Array; idx: Uint32Array; image: number; alpha: ModelGroup['alpha']; cutoff: number }
+  interface Part { pos: Float32Array; nor: Float32Array; uv: Float32Array; col: Uint8Array; idx: Uint32Array; image: number; alpha: ModelGroup['alpha']; cutoff: number; names: string[] }
   const parts: Part[] = [];
   let triangles = 0;
-  for (const { mesh, node, skin } of placed) {
+  for (const { mesh, node, skin, names } of placed) {
     for (const prim of g.meshes?.[mesh]?.primitives ?? []) {
       if (prim.extensions) for (const e of Object.keys(prim.extensions)) if (COMPRESSED[e]) fail(`This model is packed with ${COMPRESSED[e]}, which isn't supported. Export it without compression`);
       const mode = prim.mode ?? 4, at = prim.attributes ?? {};
@@ -242,7 +247,7 @@ export function parseGlb(buf: ArrayBuffer): ModelMesh {
         pos = p; uv = u; col = c;
         nor = smoothNormals(pos, idx);
       }
-      parts.push({ pos, nor, uv, col, idx, image: mat.image, alpha: mat.alpha, cutoff: mat.cutoff });
+      parts.push({ pos, nor, uv, col, idx, image: mat.image, alpha: mat.alpha, cutoff: mat.cutoff, names });
     }
   }
   if (!parts.length) fail('There is no 3D shape in this file');
@@ -253,7 +258,7 @@ export function parseGlb(buf: ArrayBuffer): ModelMesh {
   const nv = parts.reduce((n, p) => n + p.pos.length / 3, 0);
   let out: ModelMesh = {
     positions: new Float32Array(nv * 3), normals: new Int16Array(nv * 4), uvs: new Float32Array(nv * 2), colors: new Uint8Array(nv * 4),
-    indices: new Uint32Array(triangles * 3), groups: [], images,
+    indices: new Uint32Array(triangles * 3), groups: [], images, parts: [], center: [0, 0, 0], scale: 1,
   };
   let v = 0, at = 0;
   for (const p of parts) {
@@ -265,10 +270,13 @@ export function parseGlb(buf: ArrayBuffer): ModelMesh {
     const last = out.groups[out.groups.length - 1];
     if (last && last.image === p.image && last.alpha === p.alpha && last.cutoff === p.cutoff) last.count += p.idx.length;
     else out.groups.push({ start: at, count: p.idx.length, image: p.image, alpha: p.alpha, cutoff: p.cutoff });
+    const run = out.parts[out.parts.length - 1];
+    if (run && run.names === p.names && run.start + run.count === at) run.count += p.idx.length;
+    else if (p.names.length) out.parts.push({ names: p.names, start: at, count: p.idx.length });
     v += p.pos.length / 3;
     at += p.idx.length;
   }
-  normalizeSize(out.positions, out.indices);
+  Object.assign(out, normalizeSize(out.positions, out.indices));
   out = refine(out);
   return out;
 }
@@ -341,7 +349,7 @@ function packNormals(src: Float32Array, dst: Int16Array, at: number) {
 }
 
 /** Center on 0 and scale so the furthest corner is 1 away. Only corners that triangles use count. */
-function normalizeSize(p: Float32Array, idx: Uint32Array) {
+function normalizeSize(p: Float32Array, idx: Uint32Array): { center: number[]; scale: number } {
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < idx.length; i++) for (let k = 0; k < 3; k++) { const x = p[idx[i] * 3 + k]; if (x < lo[k]) lo[k] = x; if (x > hi[k]) hi[k] = x; }
   const c = lo.map((l, k) => (l + hi[k]) / 2);
@@ -350,6 +358,7 @@ function normalizeSize(p: Float32Array, idx: Uint32Array) {
   if (!Number.isFinite(r) || r <= 0) fail('There is no 3D shape in this file');
   const s = 1 / Math.sqrt(r);
   for (let i = 0; i < p.length; i += 3) for (let k = 0; k < 3; k++) p[i + k] = (p[i + k] - c[k]) * s;
+  return { center: c, scale: s };
 }
 
 /**
@@ -393,5 +402,6 @@ export function refine(m: ModelMesh, side = 0.12, max = 60_000): ModelMesh {
   return {
     positions: Float32Array.from(pos), normals: Int16Array.from(nor), uvs: Float32Array.from(uv), colors: Uint8Array.from(col, Math.round), indices: out,
     groups: m.groups.map((q) => ({ ...q, start: q.start * n * n, count: q.count * n * n })), images: m.images,
+    parts: m.parts.map((q) => ({ ...q, start: q.start * n * n, count: q.count * n * n })), center: m.center, scale: m.scale,
   };
 }

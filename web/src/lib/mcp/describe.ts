@@ -42,11 +42,10 @@ export function clipSummary(c: Clip): Record<string, unknown> {
   const o: Record<string, unknown> = { id: c.id, kind: c.kind, track: c.track, start: r3(c.start), end: r3(clipEnd(c)), dur: r3(clipDur(c)) };
   if (c.media) { o.media = c.media; if (c.kind !== 'image' && c.kind !== 'model') { const { from, to } = sourceSpan(c); o.in = r3(from); o.out = r3(to); } }
   if (c.text) { o.text = c.text.content; if (c.text.preset) o.look = c.text.preset; }
-  if (c.kind === 'model' && c.model) o.model = c.model;
   if (c.sticker) o.sticker = c.sticker.startsWith('qs:') ? 'shape' : c.sticker;
   if (isFilter(c)) o.filter = filterName(c);
   else if (c.effect) { o.effect = c.effect.id; if (isShaderId(c.effect.id)) o.shader = c.effect; }
-  if (c.model) o.model = c.model;
+  if (c.model) o.model = c.model.pieces ? { ...c.model, pieces: `${c.model.pieces.seeds.length} seeds` } : c.model;
   if (c.shutter) o.shutter = c.shutter;
   if (c.matteMedia) o.matteMedia = c.matteMedia;
   if (c.x !== 0.5 || c.y !== 0.5) { o.x = r3(c.x); o.y = r3(c.y); }

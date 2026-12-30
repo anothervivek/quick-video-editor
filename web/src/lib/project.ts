@@ -234,10 +234,48 @@ export interface ModelLook {
   break: number; // 0 whole .. 1 flown apart
   spin: number; // extra turns of the pieces while they fly
   seed: number;
-  light: number; // 0..200 %
+  light: number; // 0..1000 %, 100 = normal
   env?: InputRef; // what a chrome model reflects
+  // The rest is optional (MODEL_MORE has the values used without them). Places are in model
+  // radii from the model's middle: x right, y up, z to the viewer. Colors are #rrggbb.
+  shiftX?: number; // -1..1 of the canvas: moves the model in its frame, not cut at the frame's old edge
+  shiftY?: number; // + down
+  studio?: 'soft' | 'dark'; // dark: hard contrast, black where no light is, lit as if from far away
+  envTurn?: number; // degrees the reflections are turned
+  clayColor?: string; // empty: the studio's own
+  key?: number; // a colored light for clay and original, 0 = off
+  keyColor?: string;
+  keyAt?: Place3; // where it shines from
+  part?: ModelPart; // what bends
+  bend?: number; // degrees the part is turned
+  bendAt?: Place3; // its hinge
+  bendAxis?: Place3; // the line it turns around
+  cracks?: number; // 0..1, glowing borders between the pieces
+  crackWidth?: number; // 1 = normal
+  crackColor?: string;
+  inner?: number; // light inside, 1 = normal
+  innerColor?: string;
+  innerAt?: Place3;
+  pieces?: ModelPieces; // how it breaks, instead of by seed
+}
+export interface Place3 { x: number; y: number; z: number }
+/** Triangles whose middle is in one of the boxes, or that belong to a named object of the file. */
+export interface ModelPart { names?: string[]; boxes?: PartBox[] }
+/** A side left out is open. `tilt` raises y1 by that much per z from z0 (0 without one). */
+export interface PartBox { x0?: number; x1?: number; y0?: number; y1?: number; z0?: number; z1?: number; tilt?: number }
+/** Places in the coordinates of the .glb file. A triangle goes with the seed nearest to its middle. */
+export interface ModelPieces {
+  seeds: number[][];
+  /** Per seed, and per side of the bent part: middle, random numbers 0..1 (turn axis and speed; way and speed; when it cracks), way it flies. */
+  pieces?: { seed: number; part?: boolean; center?: number[]; rand?: number[]; dir?: number[] }[];
 }
 export const DEFAULT_MODEL: ModelLook = { yaw: 0, pitch: 0, roll: 0, dist: 3.6, fov: 35, material: 'original', break: 0, spin: 1, seed: 1, light: 100 };
+/** What the optional fields are when a clip doesn't have them. */
+export const MODEL_MORE = {
+  shiftX: 0, shiftY: 0, studio: 'soft' as 'soft' | 'dark', envTurn: 0, clayColor: '', key: 0, keyColor: '#ff5914', keyAt: { x: 1, y: 0.1, z: -0.35 },
+  bend: 0, bendAt: { x: 0, y: 0, z: 0 }, bendAxis: { x: 1, y: 0, z: 0 },
+  cracks: 0, crackWidth: 1, crackColor: '#ffcc7a', inner: 0, innerColor: '#ffdb9e', innerAt: { x: 0, y: 0, z: 0 },
+};
 
 /** The nested timeline of a compound clip. */
 export interface Sequence { id: string; name: string; tracks: Track[]; clips: Clip[] }
