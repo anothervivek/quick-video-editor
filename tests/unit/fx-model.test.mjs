@@ -9,9 +9,9 @@ import { load } from './features-load.mjs';
 import { cubeGlb, packGlb } from './fx-model-glb.mjs';
 import { checkGlb } from '../../server/glb.js';
 
-const { parseGlb, refine, cutMesh, rotation, posesOf } = await load(`
-  export { parseGlb, refine } from './lib/model/glb'; export { cutMesh } from './lib/model/chunks';
-  export { rotation } from './lib/model/draw'; export { posesOf } from './lib/model3d';`);
+const { parseGlb, refine, cutMesh, readPieces, around, rotation, posesOf } = await load(`
+  export { parseGlb, refine } from './lib/model/glb'; export { cutMesh, readPieces } from './lib/model/chunks';
+  export { around, rotation } from './lib/model/draw'; export { posesOf } from './lib/model3d';`);
 const ab = (b) => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
 const parse = (b) => parseGlb(ab(b));
 const near = (a, b, e = 1e-4) => assert.ok(Math.abs(a - b) < e, `${a} is not ${b}`);
@@ -114,10 +114,10 @@ test('pieces: same for the same seed, whole triangles, nothing lost', () => {
     seen.add(a.piece[a.indices[i]]);
   }
   assert.equal(seen.size, a.pieces);
-  assert.equal(a.data.length, a.pieces * 8);
+  assert.equal(a.data.length, a.pieces * 12);
   // Pieces are lumps, not dust: their corners are near their middle.
   let far = 0;
-  a.indices.forEach((v) => { const q = a.piece[v] * 8, p = from(v) * 3; far = Math.max(far, Math.hypot(...[0, 1, 2].map((k) => m.positions[p + k] - a.data[q + k]))); });
+  a.indices.forEach((v) => { const q = a.piece[v] * 12, p = from(v) * 3; far = Math.max(far, Math.hypot(...[0, 1, 2].map((k) => m.positions[p + k] - a.data[q + k]))); });
   assert.ok(far < 0.5, `a corner ${far} from its piece's middle`);
   assert.equal(a.wire.lines.length, a.wire.piece.length * 9);
   assert.ok(a.wire.piece.length > 100);
@@ -126,6 +126,49 @@ test('pieces: same for the same seed, whole triangles, nothing lost', () => {
 test('one triangle can be cut too', () => {
   const m = { positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), normals: new Int16Array(12), indices: new Uint32Array([0, 1, 2]) };
   assert.equal(cutMesh(m, 5).pieces, 1);
+});
+
+test('a part to bend: in a box or a named object, cut off from the rest', () => {
+  const m = parse(cubeGlb({ edit: (g) => { g.nodes = [{ name: 'Box', children: [1, 2] }, { name: 'Lid', mesh: 0, translation: [0, 2, 0] }, { name: 'Case', mesh: 0 }]; } }));
+  assert.deepEqual(m.parts.map((p) => p.names), [['Box', 'Lid'], ['Box', 'Case']]);
+  assert.equal(m.parts[1].start + m.parts[1].count, m.indices.length, 'the runs follow the divided triangles');
+  // Which triangles (by the height of their middle) bend.
+  const heights = (cut) => { const on = [], off = []; for (let i = 0; i < m.indices.length; i += 3) (cut.data[cut.piece[cut.indices[i]] * 12 + 3] ? on : off).push((m.positions[m.indices[i] * 3 + 1] + m.positions[m.indices[i + 1] * 3 + 1] + m.positions[m.indices[i + 2] * 3 + 1]) / 3); return [on, off]; };
+  const [lid, rest] = heights(cutMesh(m, 1, { part: { names: ['Lid'] } }));
+  assert.equal(lid.length, rest.length); assert.ok(Math.min(...lid) >= -1e-6 && Math.max(...rest) <= 1e-6);
+  const [top, below] = heights(cutMesh(m, 1, { part: { boxes: [{ y0: 0.3 }] } }));
+  assert.ok(top.length && below.length && Math.min(...top) >= 0.3 && Math.max(...below) < 0.3);
+  assert.equal(heights(cutMesh(m, 1, { part: { names: ['Box'] } }))[1].length, 0, 'an object with everything in it');
+  assert.equal(heights(cutMesh(m, 1))[0].length, 0);
+  const tilted = cutMesh(m, 1, { part: { boxes: [{ y1: 0, z0: 0, tilt: 1 }] } }), flat = cutMesh(m, 1, { part: { boxes: [{ y1: 0, z0: 0 }] } });
+  assert.ok(heights(tilted)[0].length > heights(flat)[0].length);
+});
+
+test('cracks: the distance to the border is 0 between two pieces', () => {
+  const m = parse(cubeGlb()), c = cutMesh(m, 1), nv = m.positions.length / 3, by = new Map();
+  assert.equal(c.edge.length, c.piece.length);
+  assert.ok(c.edge.some((v) => v > 0.05));
+  c.extra.forEach((v, i) => { if (!by.has(v)) by.set(v, [v]); by.get(v).push(nv + i); });
+  // A corner two pieces share: inside one of them at most.
+  for (const all of by.values()) assert.ok(all.filter((v) => c.edge[v] > 1e-6).length <= 1);
+});
+
+test('pieces from a list: in the file’s coordinates, or said what is wrong', () => {
+  const m = parse(cubeGlb({ node: { translation: [5, 0, 0] } })), seeds = [[4, 0, 0], [6, 0, 0]];
+  near(m.center[0], 5); near(m.scale, 1 / Math.sqrt(3));
+  const list = readPieces({ about: 'x', seeds, pieces: [{ seed: 1, centre: [6, 0, 0], rand: [0.1, 0.2, 0.3], dir: [0, 1, 0] }] });
+  const c = cutMesh(m, 1, { pieces: list });
+  assert.equal(c.pieces, 2); near(c.unit, m.scale);
+  const at = [0, 1].map((i) => [...c.data.subarray(i * 12, i * 12 + 12)]).sort((a, b) => b[0] - a[0]);
+  near(at[0][0], m.scale); near(at[0][4], 0.1); near(at[0][6], 0.3); assert.deepEqual(at[0].slice(7, 11), [1, 0, 1, 0]);
+  assert.equal(at[1][7], 0);
+  assert.equal(readPieces({ seeds, pieces: [{ seed: 0, jaw: true }] }).pieces[0].part, true);
+  for (const [v, m] of [[{}, /seeds/], [{ seeds: [[1, 2]] }, /seeds/], [{ seeds, pieces: [{ seed: 7 }] }, /seed/], [{ seeds, pieces: [{ seed: 0, rand: [1] }] }, /rand/], [null, /seeds/]]) assert.throws(() => readPieces(v), m);
+});
+
+test('bending turns around any line', () => {
+  const r = around({ x: 2, y: 0, z: 0 }, 90); near(r[3 + 2], 1); near(r[3 + 1], 0); // up goes to the viewer
+  assert.deepEqual([...around({ x: 0, y: 0, z: 0 }, 90)], [1, 0, 0, 0, 1, 0, 0, 0, 1]);
 });
 
 test('turning: yaw to the right, pitch forward, roll clockwise', () => {
@@ -146,4 +189,8 @@ test('motion blur: more moments for more movement, none when still', () => {
   assert.ok(slow.length > 1 && fast.length > slow.length && fast.length <= 24, `${slow.length} ${fast.length}`);
   near(fast.reduce((s, p) => s + p.yaw, 0) / fast.length, 360, 1e-6);
   near(fast.at(-1).yaw - fast[0].yaw, (720 * 0.5) / 30 * (1 - 1 / fast.length), 1e-6);
+  // Numbers inside a field too, without touching the clip's look.
+  const bent = { ...look, bend: 0 }, b = posesOf(bent, clip({ 'model.bend': k(900), 'model.innerAt.y': k(1) }), 0.5, 30);
+  assert.ok(b.length > 1 && b[0].bend < b.at(-1).bend && b[0].innerAt.y < b.at(-1).innerAt.y);
+  assert.equal(bent.bend, 0);
 });

@@ -5,8 +5,7 @@
 import guide from '../../../../docs/FX.md?raw';
 import { api } from '../api';
 import { editor, setProject } from '../editor';
-import { clipDur, collides, fpsOf, insertTrack, newClip, newTrack, projectDuration, toFrame, type Clip, type EffectRef, type ModelLook, type Project } from '../project';
-import { DEFAULT_MODEL } from '../project';
+import { clipDur, collides, fpsOf, insertTrack, newClip, newTrack, projectDuration, toFrame, type Clip, type EffectRef, type Project } from '../project';
 import { GLSL_HELPERS } from '../effects';
 import { ShaderDef, isShaderId, shaderDefaults } from '../shaders';
 import { renderFrame } from '../../components/viewer/snapshot';
@@ -23,6 +22,7 @@ import { SHADER_TEMPLATES } from '../fx/templates';
 import { select } from '../actions';
 import { cancelJob } from './jobs';
 import { clipSummary, findClip, findClips, r3, stamp } from './describe';
+import { MODEL_FIELDS, modelLook } from './model-args';
 import { KEY_ITEM, MAX_KEYS, UNITS, checkProperty, clock, readKeys, readSamples, keyClip } from './keys';
 import { projectShader, shaderValues, useShader } from './shader-args';
 import { b64 } from './tools-view';
@@ -249,21 +249,16 @@ defineTools([
     name: 'add_model', title: 'Add a 3D model', label: () => 'Adding a 3D model',
     input: obj({
       media: str('A .glb file from list_media'), start: num('Timeline time (default: the playhead)', { min: 0 }), duration: num('Seconds (default 5)', { min: 0.01 }), track: str('Media track id, or "new"'),
-      look: obj({}, [], `yaw, pitch, roll (degrees), dist (camera distance in model radii, ${DEFAULT_MODEL.dist}), fov, material (original|chrome|xray|clay|wire), break (0 whole .. 1 flown apart), spin, seed, light (0..200 %), env ({clip} or {media, time}: what chrome reflects)`, true),
+      look: obj({}, [], MODEL_FIELDS, true),
     }, ['media']),
-    description: 'Put a 3D model (.glb) on the timeline. Animate it with keyframes on model.yaw, model.dist, model.break and the other numbers.',
+    description: 'Put a 3D model (.glb) on the timeline. Animate it with keyframes on model.yaw, model.dist, model.break, model.bend, model.cracks and the other numbers.',
     run: (a) => {
       const m = editor.get().media.find((x) => x.name.toLowerCase() === String(a.media).toLowerCase());
       if (!m) fail(`No media named "${a.media}". list_media shows the library; import_media brings in local files.`);
       if (!/\.glb$/i.test(m!.name)) fail(`${m!.name} is not a .glb model`);
-      const D = DEFAULT_MODEL, look = (a.look ?? {}) as Partial<ModelLook>;
-      must(look, obj({
-        ...Object.fromEntries(Object.entries(D).filter(([, v]) => typeof v === 'number').map(([k]) => [k, num('')])),
-        dist: num('', { min: 0.1, max: 100 }), fov: num('', { min: 5, max: 120 }), break: num('', { min: 0, max: 1 }), light: num('', { min: 0, max: 200 }),
-        material: str('', ['original', 'chrome', 'xray', 'clay', 'wire']), env: obj({ clip: str(''), media: str(''), time: num('', { min: 0 }) }),
-      }), 'look');
+      const look = modelLook(undefined, (a.look ?? {}) as Args, 'look');
       if (look.env?.clip) findClip(look.env.clip);
-      const c = placeClip('model', a, { media: m!.name, model: { ...D, ...look } });
+      const c = placeClip('model', a, { media: m!.name, model: look });
       return reply(`Added ${m!.name} as ${c.id}`, clipSummary(c));
     },
   },

@@ -49,6 +49,8 @@ Clip kinds: `video`, `image`, `text`, `audio`, `sticker` (built-in art, `sticker
 
 3D models: `server/glb.js` checks a file on import, `web/src/lib/model/model.worker.ts` reads it (`glb.ts`) and cuts it into pieces (`chunks.ts`),
 `model/draw.ts` draws it in the Renderer's context (own depth and 4x antialiasing), `lib/model3d.ts` keeps the files and decides what to draw.
+`ModelLook` (project.ts) is the whole look; its optional fields and their values without them are in `MODEL_MORE`. The cut follows seed, `part` (what bends, always cut off)
+and `pieces` (a list of seed points in the file's coordinates instead of the seed); each combination is cut once and kept. Everything else is a uniform, so any number can move.
 Not supported: Draco and meshopt compression, normal maps, animation. The page draws the thumbnail once and stores it with `PUT /api/media/:name/thumb`.
 
 Project: `canvas.bgMode: 'color' | 'blur' | 'image'`, `canvas.bgBlur` (0..100), `canvas.bgImage`, `markers: [{t, color, note}]`.

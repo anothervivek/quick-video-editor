@@ -1,7 +1,7 @@
 // Draws a loaded model with plain WebGL2 in the Renderer's own context: depth,
 // 4x antialiasing, materials, flying pieces. model3d.ts decides what and when.
 
-import type { ModelLook } from '../project';
+import { MODEL_MORE, type ModelLook, type Place3 } from '../project';
 import type { Renderer } from '../renderer';
 import type { ModelCut } from './chunks';
 import type { ModelMesh } from './glb';
@@ -30,16 +30,23 @@ layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec4 aNor;
 layout(location = 2) in vec2 aUv;
 layout(location = 3) in vec4 aColor;
+layout(location = 5) in float aEdge;
 out vec2 vUv;
 out vec4 vColor;
+out float vEdge;
+flat out float vWhen; // how far the cracks are when this piece gets its
 #endif
 layout(location = 4) in uint aPiece;
-uniform highp sampler2D uPieces; // two texels a piece: center, random
+uniform highp sampler2D uPieces; // three texels a piece: center + bends, random + has a way, way
 uniform mat3 uRot;
 uniform vec2 uLens;
+uniform vec2 uShift;
 uniform float uDist;
 uniform float uFly;
 uniform float uSpin;
+uniform float uUnit;
+uniform mat3 uBend;
+uniform vec3 uHinge;
 out vec3 vN;
 out vec3 vW;
 mat3 turned(vec3 a, float t) {
@@ -51,17 +58,21 @@ mat3 turned(vec3 a, float t) {
 }
 // A piece turns around its own middle and flies away from the model's.
 vec3 fly(vec3 p, inout vec3 n) {
+  vec4 q = texelFetch(uPieces, ivec2(0, int(aPiece)), 0);
+  vec3 c = q.xyz;
+  if (q.w > 0.5) { p = uBend * (p - uHinge) + uHinge; c = uBend * (c - uHinge) + uHinge; n = uBend * n; }
   if (uFly == 0.0) return p; // whole: corners stay exactly where they meet
-  vec3 c = texelFetch(uPieces, ivec2(0, int(aPiece)), 0).xyz, h = texelFetch(uPieces, ivec2(1, int(aPiece)), 0).xyz;
+  vec4 r = texelFetch(uPieces, ivec2(1, int(aPiece)), 0);
+  vec3 h = r.xyz;
   mat3 B = turned(h - 0.5, uFly * (1.5 + 4.0 * h.x) * uSpin);
   n = B * n;
-  vec3 d = normalize(c + (h - 0.5) * 0.7 + 1e-5);
-  return B * (p - c) * (1.0 - 0.12 * min(uFly, 1.0)) + c + d * uFly * (0.9 + 2.3 * h.y);
+  vec3 d = r.w > 0.5 ? texelFetch(uPieces, ivec2(2, int(aPiece)), 0).xyz : normalize(c + (h - 0.5) * 0.7 * uUnit + 1e-5);
+  return B * (p - c) * (1.0 - 0.12 * min(uFly, 1.0)) + c + d * uFly * uUnit * (0.9 + 2.3 * h.y);
 }
 const float NEAR = 0.05, FAR = 60.0;
 vec4 project(vec3 w) {
   float z = uDist - w.z; // away from the camera
-  return vec4(w.xy * uLens, (z * (FAR + NEAR) - 2.0 * FAR * NEAR) / (FAR - NEAR), z);
+  return vec4(w.xy * uLens + uShift * z, (z * (FAR + NEAR) - 2.0 * FAR * NEAR) / (FAR - NEAR), z);
 }
 void main() {
 #ifdef WIRE
@@ -86,6 +97,8 @@ void main() {
   vN = uRot * n;
   vUv = aUv;
   vColor = aColor;
+  vEdge = aEdge;
+  vWhen = texelFetch(uPieces, ivec2(1, int(aPiece)), 0).z;
   gl_Position = project(vW);
 #endif
 }`;
@@ -114,6 +127,19 @@ void main() {
 #else
 in vec2 vUv;
 in vec4 vColor;
+in float vEdge;
+flat in float vWhen;
+uniform bool uDark; // the dark studio
+uniform float uTurn;
+uniform vec4 uClay; // its color, a = given
+uniform vec3 uKey;
+uniform vec3 uKeyAt;
+uniform float uCracks;
+uniform float uCrackWidth;
+uniform vec3 uCrackColor;
+uniform vec3 uInner; // color times amount
+uniform vec3 uInnerTint;
+uniform vec3 uInnerAt;
 uniform int uMaterial; // 0 original, 1 chrome, 2 xray, 3 clay
 uniform sampler2D uTex;
 uniform bool uHasTex;
@@ -126,10 +152,10 @@ uniform vec2 uEnvTexel;
 float glow(vec3 d, vec3 c, float a, float b) { return smoothstep(a, b, dot(d, normalize(c))); }
 // A dark studio: warm softbox right, blue one left, white light above, a bright line around, warm glow behind.
 vec3 studio(vec3 d) {
-  const float s = 0.75;
-  vec3 c = vec3(0.03, 0.034, 0.045) + vec3(0.17, 0.19, 0.23) * smoothstep(-0.35, 1.0, d.y);
+  float s = 0.75 + uTurn;
+  vec3 c = uDark ? vec3(0.015, 0.018, 0.025) + 0.06 * max(d.y, 0.0) : vec3(0.03, 0.034, 0.045) + vec3(0.17, 0.19, 0.23) * smoothstep(-0.35, 1.0, d.y);
   c += vec3(1.0, 0.45, 0.14) * 1.9 * glow(d, vec3(cos(s) * 1.2, 0.35, sin(s) * 0.8 + 0.2), 0.62, 0.97);
-  c += vec3(0.25, 0.6, 1.0) * 1.1 * glow(d, vec3(-1.2, 0.5, 0.5), 0.66, 0.98);
+  c += vec3(0.25, 0.6, 1.0) * (uDark ? 1.0 : 1.1) * glow(d, vec3(-1.2, 0.5, 0.5), 0.66, 0.98);
   c += vec3(1.7) * glow(d, vec3(0.1, 1.3, 0.55), 0.80, 0.97);
   c += vec3(1.0, 0.8, 0.6) * 2.0 * smoothstep(0.06, 0.0, abs(d.y - 0.05 - 0.25 * sin(d.x * 3.0 + s))) * smoothstep(-0.2, 0.6, d.z);
   c += vec3(1.0, 0.4, 0.1) * 0.9 * pow(max(-d.z, 0.0), 2.0);
@@ -137,6 +163,7 @@ vec3 studio(vec3 d) {
 }
 // The picture wrapped around the model like a mirror ball sees it, a little soft.
 vec3 pictured(vec3 r) {
+  if (uTurn != 0.0) { float s = sin(uTurn), k = cos(uTurn); r.xz = vec2(k * r.x - s * r.z, s * r.x + k * r.z); }
   vec2 q = r.xy / (2.0 * sqrt(max(r.x * r.x + r.y * r.y + (r.z + 1.0) * (r.z + 1.0), 1e-4)));
   vec2 uv = q + 0.5;
   vec3 c = texture(uEnv, uv).rgb * 2.0;
@@ -146,8 +173,25 @@ vec3 pictured(vec3 r) {
   return c * (0.75 + 1.1 * smoothstep(0.55, 1.0, l));
 }
 float spark(vec3 n, vec3 v, vec3 l, float p) { return pow(max(dot(n, normalize(normalize(l) + v)), 0.0), p); }
+vec3 keyed(vec3 n) { return uKey * 2.2 * pow(max(dot(n, uKeyAt), 0.0), 1.2); }
 vec3 linear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
 vec3 encoded(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, 0.0), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
+// Light inside the model: seen on what lies behind its middle, on the inside of the shell, and on the pieces as they part.
+vec3 shone(vec3 c, vec3 n, bool back) {
+  if (uInner == vec3(0.0)) return c;
+  float in_ = smoothstep(0.332, 0.0395, vW.z - uInnerAt.z) * (1.0 - smoothstep(0.0, 0.25, uFly)) + (back ? 0.55 * exp(-uFly * 1.6) : 0.0);
+  return c + uInner * in_ * 2.9;
+}
+vec3 cracked(vec3 c, vec3 n) {
+  if (uCracks > 0.0) {
+    float e = abs(vEdge), w = (0.00316 + 0.01738 * uCracks) * uCrackWidth;
+    float g = smoothstep(w, 0.0, e) * step(0.001, uCracks) * smoothstep(vWhen, vWhen + 0.15, uCracks * 1.2);
+    c = mix(c, uCrackColor * 3.6, g * exp(-uFly * 1.2));
+    c += pow(uCrackColor, vec3(2.5)) * exp(-e * 43.0 / max(uCrackWidth, 0.01)) * uCracks * 0.32 * exp(-uFly);
+  }
+  if (uFly > 0.0) c += uInner * uInnerTint * pow(max(dot(n, normalize(uInnerAt - vW + vec3(0.0, 0.0, 0.474))), 0.0), 3.0) * smoothstep(0.0, 0.3, uFly) * 0.75;
+  return c;
+}
 /** Without hdr, light above 1 bends into the top of the range instead of being cut. */
 vec3 finish(vec3 c) {
   if (uHdr) return min(c, 20.0);
@@ -163,42 +207,52 @@ void main() {
   if (uAlpha == 1 && paint.a < uCutoff) discard;
   float alpha = uAlpha == 2 && uMaterial == 0 ? paint.a : 1.0;
 
-  vec3 v = normalize(vec3(0.0, 0.0, uDist) - vW);
+  vec3 v = uDark ? vec3(0.0, 0.0, 1.0) : normalize(vec3(0.0, 0.0, uDist) - vW);
   vec3 n = dot(vN, vN) > 1e-8 ? normalize(vN) : normalize(cross(dFdx(vW), dFdy(vW)));
   float nv = dot(n, v);
   float back = smoothstep(0.02, -0.25, nv); // the inside of a shell
-  if (nv < 0.0) { n = -n; nv = -nv; }
+  bool inside = nv < 0.0;
+  if (inside) { n = -n; nv = -nv; }
   float edge = pow(1.0 - nv, 4.0);
   float deep = mix(smoothstep(-1.0, 0.45, vW.z), 1.0, min(uFly * 2.0, 1.0)); // the far side falls into shadow
+  float open = min(uFly * 2.0, 1.0);
   vec3 c;
   if (uMaterial == 1) {
     vec3 r = reflect(-v, n);
     if (uHasEnv) c = mix(pictured(r), studio(r), 0.12) * mix(vec3(0.86, 0.88, 0.92), vec3(1.15), edge);
     else {
       c = studio(r) * mix(vec3(0.82, 0.85, 0.9), vec3(1.0), edge);
-      c *= mix(vec3(1.0), 0.6 + 0.6 * cos(6.283 * (nv * 2.2 + 0.23 + vec3(0.0, 0.33, 0.67))), 0.16);
+      c *= mix(vec3(1.0), 0.6 + 0.6 * cos(6.283 * (nv * 2.2 + 0.23 + uTurn * 0.3 + vec3(0.0, 0.33, 0.67))), 0.16);
     }
+    if (uDark) c *= mix(smoothstep(-0.711, 0.395, vW.z), 1.0, open);
+    else {
     c *= mix(0.25, 1.0, deep);
     // Points of light: well above white, hdr keeps them for glows.
     c += vec3(1.0, 0.97, 0.92) * 3.2 * spark(n, v, vec3(0.15, 1.0, 0.75), 420.0) + vec3(1.0, 0.72, 0.42) * 2.2 * spark(n, v, vec3(1.0, 0.35, 0.6), 260.0);
     c *= 1.0 - 0.55 * back;
+    }
     c *= uLight;
   } else if (uMaterial == 2) {
     float f = pow(1.0 - nv, 1.8);
-    c = mix(vec3(0.10, 0.36, 0.85), vec3(0.72, 0.92, 1.0), f) * (f * 0.50 + 0.012) * uLight;
+    c = uDark ? vec3(pow(1.0 - nv, 1.6) * 0.22 + 0.012) * uLight : mix(vec3(0.10, 0.36, 0.85), vec3(0.72, 0.92, 1.0), f) * (f * 0.50 + 0.012) * uLight;
     if (!uHdr) c = min(c, 1.0);
     outColor = vec4(c, clamp(max(c.r, max(c.g, c.b)), 0.0, 1.0));
     return;
+  } else if (uDark) {
+    // One lamp, no light from around.
+    vec3 base = uMaterial == 3 ? (uClay.a > 0.0 ? uClay.rgb : vec3(0.80, 0.74, 0.64)) : encoded(paint.rgb);
+    c = base * (max(dot(n, normalize(vec3(-0.5, 0.7, 0.6))), 0.0) * 1.05 + 0.03) + keyed(n);
+    c *= (mix(smoothstep(-0.632, 0.356, vW.z), 1.0, open) * 0.9 + 0.1) * uLight;
   } else {
-    vec3 base = uMaterial == 3 ? vec3(0.56, 0.47, 0.40) : paint.rgb;
+    vec3 base = uMaterial == 3 ? (uClay.a > 0.0 ? linear(uClay.rgb) : vec3(0.56, 0.47, 0.40)) : paint.rgb;
     float key = max(dot(n, normalize(vec3(-0.5, 0.7, 0.65))), 0.0), fill = max(dot(n, normalize(vec3(0.9, 0.05, 0.5))), 0.0);
     vec3 light = vec3(1.0, 0.97, 0.92) * key * 1.15 + vec3(0.62, 0.74, 1.0) * fill * 0.22 + mix(vec3(0.05, 0.045, 0.045), vec3(0.16, 0.18, 0.22), n.y * 0.5 + 0.5);
     c = base * light * mix(0.45, 1.0, deep) * (1.0 - 0.45 * back);
     c += vec3(0.75, 0.85, 1.0) * pow(1.0 - nv, 3.0) * max(dot(n, normalize(vec3(0.6, 0.5, -0.6))), 0.0) * 0.55;
     if (uMaterial == 0) c += vec3(1.0, 0.97, 0.92) * (0.04 + 0.3 * edge) * (spark(n, v, vec3(-0.5, 0.7, 0.65), 48.0) * 2.2);
-    c = encoded(c * uLight);
+    c = encoded(c * uLight) + keyed(n) * uLight * mix(0.45, 1.0, deep);
   }
-  c = finish(c);
+  c = finish(cracked(shone(c, n, inside), n));
   outColor = vec4(c * alpha, alpha);
 }
 #endif`;
@@ -285,6 +339,7 @@ export class ModelPainter {
       attribute(2, model.uvs, 2, gl.FLOAT, false, true);
       attribute(3, model.colors, 4, gl.UNSIGNED_BYTE, true, true);
       attribute(4, cut?.piece ?? new Uint16Array(own), 1, gl.UNSIGNED_SHORT, false, false);
+      if (cut) attribute(5, cut.edge, 1, gl.FLOAT, false, false);
       const ib = gl.createBuffer()!;
       buffers.push(ib);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
@@ -305,7 +360,7 @@ export class ModelPainter {
       gl.bindBuffer(gl.ARRAY_BUFFER, null);
       const pieces = this.texture(gl.NEAREST);
       this.unpack();
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 2, cut?.pieces ?? 1, 0, gl.RGBA, gl.FLOAT, cut?.data ?? new Float32Array(8));
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 3, cut?.pieces ?? 1, 0, gl.RGBA, gl.FLOAT, cut?.data ?? new Float32Array(12));
       s = { model, cut, vao, wire, buffers, pieces, used: 0 };
       this.shapes.push(s);
     }
@@ -454,6 +509,25 @@ export class ModelPainter {
     gl.disable(gl.BLEND);
   }
 
+  /** The optional light: studio, key, cracks and the light inside. */
+  private lights(u: Prog['u'], look: ModelLook, shape: Shape) {
+    const gl = this.r.gl, l = { ...MODEL_MORE, ...look }, key = { ...MODEL_MORE.keyAt, ...look.keyAt }, at = { ...MODEL_MORE.innerAt, ...look.innerAt };
+    const color = (to: WebGLUniformLocation | null, hex: string, by = 1) => gl.uniform3fv(to, rgb(hex).map((v) => v * by));
+    gl.uniform1i(u.uDark, l.studio === 'dark' ? 1 : 0);
+    gl.uniform1f(u.uTurn, (l.envTurn * Math.PI) / 180);
+    gl.uniform4fv(u.uClay, l.clayColor ? [...rgb(l.clayColor), 1] : [0, 0, 0, 0]);
+    color(u.uKey, l.keyColor, Math.max(0, l.key));
+    const kl = Math.hypot(key.x, key.y, key.z) || 1;
+    gl.uniform3f(u.uKeyAt, key.x / kl, key.y / kl, key.z / kl);
+    gl.uniform1f(u.uCracks, shape.cut ? Math.max(0, l.cracks) : 0);
+    gl.uniform1f(u.uCrackWidth, Math.max(0, l.crackWidth));
+    color(u.uCrackColor, l.crackColor);
+    color(u.uInner, l.innerColor, Math.max(0, l.inner));
+    gl.uniform3fv(u.uInnerTint, rgb(l.innerColor).map((v) => v ** 0.8));
+    const Q = rotation(look); // the light turns with the model
+    gl.uniform3f(u.uInnerAt, Q[0] * at.x + Q[3] * at.y + Q[6] * at.z, Q[1] * at.x + Q[4] * at.y + Q[7] * at.z, Q[2] * at.x + Q[5] * at.y + Q[8] * at.z);
+  }
+
   /** One pose onto the bound surface. */
   private paint(shape: Shape, look: ModelLook, shot: Shot, hdr: boolean) {
     const gl = this.r.gl, { w, h } = shot, { model } = shape;
@@ -468,10 +542,15 @@ export class ModelPainter {
     gl.useProgram(P.p);
     const f = 1 / Math.tan((Math.min(170, Math.max(1, look.fov)) * Math.PI) / 360), s = Math.min(w, h);
     gl.uniform2f(u.uLens, (f * s) / w, (f * s) / h);
+    gl.uniform2f(u.uShift, (look.shiftX ?? 0) * 2, (look.shiftY ?? 0) * -2);
     gl.uniformMatrix3fv(u.uRot, false, rotation(look));
     gl.uniform1f(u.uDist, Math.max(0.1, look.dist));
     gl.uniform1f(u.uFly, shape.cut ? Math.max(0, look.break) : 0);
     gl.uniform1f(u.uSpin, look.spin);
+    gl.uniform1f(u.uUnit, shape.cut?.unit ?? 1);
+    gl.uniformMatrix3fv(u.uBend, false, around({ ...MODEL_MORE.bendAxis, ...look.bendAxis }, look.bend ?? 0));
+    const hinge = { ...MODEL_MORE.bendAt, ...look.bendAt };
+    gl.uniform3f(u.uHinge, hinge.x, hinge.y, hinge.z);
     gl.uniform1f(u.uLight, Math.max(0, look.light) / 100);
     gl.uniform1i(u.uHdr, hdr ? 1 : 0);
     gl.activeTexture(gl.TEXTURE2);
@@ -486,6 +565,7 @@ export class ModelPainter {
     } else {
       const m = MATERIAL[look.material] ?? 0, xray = m === 2, env = m === 1 && shot.env ? this.r.textureOf(shot.env) : null;
       gl.uniform1i(u.uMaterial, m);
+      this.lights(u, look, shape);
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, env?.tex ?? null);
       gl.uniform1i(u.uEnv, 1);
@@ -517,6 +597,16 @@ export class ModelPainter {
     gl.disable(gl.BLEND);
     gl.activeTexture(gl.TEXTURE0);
   }
+}
+
+const rgb = (hex: string): number[] => { const n = parseInt(hex.slice(1, 7), 16) || 0; return [n >> 16, (n >> 8) & 255, n & 255].map((v) => v / 255); };
+
+/** Turning by `deg` around an axis, column by column. */
+export function around(a: Place3, deg: number): Float32Array {
+  const l = Math.hypot(a.x, a.y, a.z), t = (deg * Math.PI) / 180;
+  if (!l || !t) return new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+  const [x, y, z] = [a.x / l, a.y / l, a.z / l], s = Math.sin(t), k = Math.cos(t), q = 1 - k;
+  return new Float32Array([q * x * x + k, q * x * y + z * s, q * x * z - y * s, q * x * y - z * s, q * y * y + k, q * y * z + x * s, q * x * z + y * s, q * y * z - x * s, q * z * z + k]);
 }
 
 /** Yaw first, then pitch, then roll (clockwise), column by column. y up, the camera looks from +z. */

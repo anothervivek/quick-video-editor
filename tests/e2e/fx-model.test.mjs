@@ -121,6 +121,55 @@ test('breaking apart, seeds and materials', async () => {
   await set({ light: 100 });
 });
 
+test('bending a part, cracks, inner light, studio and a list of pieces', async () => {
+  const reset = () => a.page.evaluate((id) => window.__qveDebug.actions.updateClip(id, { kf: {}, model: { ...window.__qveDebug.project.DEFAULT_MODEL, yaw: 30, pitch: 20 } }), id);
+  const near = (x, y) => Math.max(...x.map((v, i) => Math.abs(v - y[i])));
+  await reset();
+  const whole = await shot();
+  await set({ studio: 'soft', envTurn: 0, bend: 0, cracks: 0, inner: 0, key: 0, shiftX: 0 });
+  assert.equal(diff(whole, await shot()), 0, 'the defaults change nothing');
+  // The top half folds back; the bottom stays.
+  await set({ part: { boxes: [{ y0: 0 }] }, bend: 60 });
+  const bent = await shot();
+  assert.ok(diff(whole, bent) > 4, `${diff(whole, bent)}`);
+  const low = (px) => px.slice(Math.round(H * 0.68) * W * 4);
+  assert.deepEqual(low(bent), low(whole));
+  await set({ bend: 0 }); assert.ok(diff(whole, await shot()) < 1);
+  await set({ part: {} }); assert.equal((await model()).part, undefined);
+  // Cracks are lines of their color, more of them later.
+  await set({ cracks: 0.4, crackColor: '#ff00ff' }); const some = diff(whole, await shot());
+  await set({ cracks: 1 }); const all = diff(whole, await shot());
+  assert.ok(some > 0.3 && all > 2 * some, `${some} ${all}`);
+  await set({ cracks: 0, break: 0.15, inner: 0 }); const cold = await shot();
+  await set({ inner: 1.5 }); assert.ok(diff(cold, await shot()) > 5, 'light between the pieces');
+  await reset(); await set({ material: 'chrome' });
+  const soft = await shot(); await set({ envTurn: 90 }); assert.ok(diff(soft, await shot()) > 10, 'reflections turn');
+  await set({ envTurn: 0, studio: 'dark' }); assert.ok(diff(soft, await shot()) > 10);
+  await set({ material: 'clay' }); const clay = await shot();
+  await set({ key: 1, keyColor: '#00ff00', keyAt: { x: 1 } }); const lit = await shot();
+  assert.ok(diff(clay, lit) > 3); assert.deepEqual((await model()).keyAt, { x: 1, y: 0, z: 0 });
+  // Moving the picture inside the frame.
+  await reset(); await set({ shiftX: 0.25 });
+  assert.ok(near(mid(whole), at(await shot(), W * 0.75, H / 2)) < 3);
+  // Two halves, one flies up.
+  await reset(); await set({ yaw: 0, pitch: 0, break: 0.3, pieces: { seeds: [[-0.5, 0, 0], [0.5, 0, 0]], pieces: [{ seed: 1, rand: [0, 0.5, 0], dir: [0, 1, 0] }] } });
+  const half = await shot();
+  await a.page.evaluate((id) => { const q = window.__qveDebug, c = q.editor.get().project.clips.find((c) => c.id === id); if (c.model.pieces.seeds.length !== 2) throw new Error('no list'); }, id);
+  assert.ok(diff(whole, half) > 5);
+  assert.match((await a.call('get_clip', { clip_id: id })).text, /2 seeds/);
+  await assert.rejects(set({ pieces: { seeds: [[1, 2]] } }));
+  await assert.rejects(set({ light: 5000 }));
+  await reset();
+  // A field that isn't stored yet can be keyframed; changing it takes the keyframes away.
+  await set({ part: { boxes: [{ y0: 0 }] } });
+  await a.tool('set_keyframes', { clip_id: id, property: 'model.bend', keyframes: [{ time: 0, value: 0 }, { time: 2, value: 90 }] });
+  await a.tool('set_keyframes', { clip_id: id, property: 'model.bendAt.y', keyframes: [{ time: 0, value: 0 }, { time: 2, value: 0.4 }] });
+  assert.ok(diff(await shot(0.1), await shot(1.9)) > 4);
+  await set({ bendAt: { y: 0.1 } });
+  assert.deepEqual(Object.keys((await a.project()).clips.find((c) => c.id === id).kf).filter((k) => k.startsWith('model.')), ['model.bend']);
+  await reset(); await set({ yaw: 0, pitch: 0 });
+});
+
 test('keyframes, motion blur, trim and undo', async () => {
   await a.tool('set_keyframes', { clip_id: id, property: 'model.yaw', keyframes: [{ time: 0, value: 0, ease: 'linear' }, { time: 2, value: 1440, ease: 'linear' }] });
   await set({ pitch: 0 });
@@ -158,6 +207,15 @@ test('the 3D tab and turning by dragging in the player', async () => {
   await page.getByRole('tab', { name: '3D', exact: true }).waitFor();
   await page.getByRole('button', { name: 'Clay' }).click();
   assert.equal((await model()).material, 'clay');
+  await page.getByRole('button', { name: 'Dark', exact: true }).click();
+  assert.equal((await model()).studio, 'dark');
+  const bend = page.locator('.section').filter({ hasText: 'Bend a part' });
+  await bend.locator('button').first().click();
+  await bend.getByRole('button', { name: 'Pick with a box' }).click();
+  assert.deepEqual((await model()).part, { boxes: [{ y1: 0 }] });
+  await bend.getByRole('button', { name: 'Up', exact: true }).click();
+  assert.deepEqual((await model()).bendAxis, { x: 0, y: 1, z: 0 });
+  await page.evaluate((id) => { const q = window.__qveDebug; q.actions.updateClip(id, { model: { ...q.project.DEFAULT_MODEL } }); }, id);
   await page.getByRole('button', { name: 'Original', exact: true }).click();
   const b = await page.locator('.viewer canvas').first().boundingBox(), cx = b.x + b.width / 2, cy = b.y + b.height / 2;
   const past = await page.evaluate(() => window.__qveDebug.editor.get().past.length);
