@@ -216,9 +216,12 @@ export async function startRenderExport(body) {
     } finally {
       stopTimer();
       job._stdin = null;
-      if (job.status !== 'done') fs.rmSync(outPath, { force: true, recursive: !!spec.sequence }); // a PNG sequence is a folder we made
       audio.cleanup?.();
       if (job._tmp) fs.rmSync(job._tmp, { recursive: true, force: true });
+      if (job.status !== 'done') {
+        // A PNG sequence is a folder we made. A folder that became read-only keeps the half file.
+        try { fs.rmSync(outPath, { force: true, recursive: !!spec.sequence }); } catch (err) { console.error(`Could not remove ${job.fileName}: ${err.message}`); }
+      }
       if (job.status === 'error') console.error(`Render export ${job.fileName}: ${job.error}`);
     }
   })();
