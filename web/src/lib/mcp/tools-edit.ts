@@ -367,7 +367,7 @@ defineTools([
     input: obj({
       clip_id: str('Clip id'),
       property: str('Numeric property path: x, y, scale, rotation, opacity, volume, audio.pan, adjust.brightness (any adjust field), mask.feather, mask.cx, crop.l, effects.0.params.<key>, effect.params.<key>, transition.params.<key>, model.yaw, audio.fx.<index>.params.<key> (audio effect params, see list_audio_effects: `moves`; index = place in the rack, from 0) ... or "time" (video clips): time remap, the value is the second of the SOURCE file shown at that moment'),
-      keyframes: arr(KEY_ITEM, 'Keyframes, times in seconds from the clip start', { max: MAX_KEYS }),
+      keyframes: arr(KEY_ITEM, 'Keyframes, times in seconds from the clip start (below 0 or past the end: for its transitions)', { max: MAX_KEYS }),
       mode: str('replace (default) the property\'s keyframes, merge with existing ones, or clear them', ['replace', 'merge', 'clear']),
     }, ['clip_id', 'property']),
     description: 'Animate a clip property over time with keyframes (times are relative to the clip start). E.g. a slow zoom: property "scale", keyframes [{time:0,value:100},{time:5,value:115}]. mode "clear" removes the animation. Property "time" plays a video clip at any speed, held or backwards, e.g. [{time:0,value:2},{time:1,value:4},{time:3,value:3}] = 2x forwards, then 0.5x backwards; it replaces speed, curve, reverse and freeze, the clip keeps its length and its own sound is silent. Slow parts: set_clip_properties smooth "flow" draws in-between frames. Many at once, beat times or sampled curves: set_keyframes_batch.',

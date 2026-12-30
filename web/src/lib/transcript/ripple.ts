@@ -4,7 +4,7 @@
 // MCP tools, tests).
 
 import { splitClip } from '../anim';
-import { Clip, Project, clipDur, clipEnd, fpsOf, toFrame, uid, soundless } from '../project';
+import { Clip, Project, clipDur, clipEnd, fpsOf, toFrame, uid, soundless, withClock } from '../project';
 import { trimClip } from '../timeline-actions';
 
 const EPS = 1e-4;
@@ -98,7 +98,7 @@ function joinable(a: Clip, b: Clip): boolean {
   if (a.track !== b.track || a.media !== b.media || a.reverse || b.reverse || !plainSpeed(a) || !plainSpeed(b)) return false;
   if (Math.abs(a.speed - b.speed) > 1e-6 || Math.abs(a.out - b.in) > 2e-3 || Math.abs(clipEnd(a) - b.start) > 2e-3) return false;
   if (Object.keys(a.kf ?? {}).length || Object.keys(b.kf ?? {}).length || b.transition) return false;
-  const strip = (c: Clip) => JSON.stringify({ ...c, id: 0, start: 0, in: 0, out: 0, fadeIn: 0, fadeOut: 0, anim: 0, transition: 0 });
+  const strip = (c: Clip) => JSON.stringify({ ...c, id: 0, start: 0, in: 0, out: 0, fadeIn: 0, fadeOut: 0, anim: 0, transition: 0, clock: 0 });
   return strip(a) === strip(b);
 }
 
@@ -109,10 +109,10 @@ function rejoin(p: Project, ids: Set<string>): Project {
     const a = clips.find((c) => c.id === id);
     if (!a) continue;
     const b = clips.find((c) => c !== a && joinable(a, c));
-    if (b) clips = clips.filter((c) => c !== b).map((c) => (c === a ? { ...a, out: b.out, fadeOut: b.fadeOut, anim: { ...a.anim, out: b.anim.out } } : c));
+    if (b) clips = clips.filter((c) => c !== b).map((c) => (c === a ? withClock({ ...a, out: b.out, fadeOut: b.fadeOut, anim: { ...a.anim, out: b.anim.out } }, a.clock?.at ?? 0, b.clock?.after ?? 0) : c));
     const z = clips.find((c) => c.id === id)!;
     const before = clips.find((c) => c !== z && joinable(c, z));
-    if (before) clips = clips.filter((c) => c !== z).map((c) => (c === before ? { ...before, out: z.out, fadeOut: z.fadeOut, anim: { ...before.anim, out: z.anim.out } } : c));
+    if (before) clips = clips.filter((c) => c !== z).map((c) => (c === before ? withClock({ ...before, out: z.out, fadeOut: z.fadeOut, anim: { ...before.anim, out: z.anim.out } }, before.clock?.at ?? 0, z.clock?.after ?? 0) : c));
   }
   return clips === p.clips ? p : { ...p, clips };
 }

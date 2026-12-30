@@ -18,7 +18,7 @@ import { editor, labelNext, setProject, toast } from '../editor';
 import { select } from '../actions';
 import { splitClip } from '../anim';
 import { createStore } from '../store';
-import { Clip, MulticamGroup, MulticamSource, Project, TrackType, clipDur, clipEnd, collides, insertTrack, newClip, newTrack, uid, soundless } from '../project';
+import { Clip, MulticamGroup, MulticamSource, Project, TrackType, clipDur, clipEnd, collides, insertTrack, newClip, newTrack, uid, soundless, withClock } from '../project';
 
 export interface SyncResult { clip: string; media: string; offset: number; confidence: number; ref: boolean; error?: string }
 export interface MulticamState { lastSync: SyncResult[] | null; busy: boolean }
@@ -243,7 +243,7 @@ function joinPieces(p: Project, group: string): Project {
   for (const c of pieces) {
     const prev: Clip | null = cur;
     if (prev && prev.track === c.track && prev.mc!.source === c.mc!.source && Math.abs(clipEnd(prev) - c.start) < EPS && Math.abs(prev.out - c.in) < 2e-3 && !c.transition && !Object.keys(prev.kf).length && !Object.keys(c.kf).length) {
-      cur = { ...prev, out: c.out, fadeOut: c.fadeOut };
+      cur = withClock({ ...prev, out: c.out, fadeOut: c.fadeOut }, prev.clock?.at ?? 0, c.clock?.after ?? 0);
       grow.set(cur.id, cur);
       drop.add(c.id);
     } else cur = c;

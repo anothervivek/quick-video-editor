@@ -41,7 +41,18 @@ All targets of custom shaders are RGBA16F when the project is `canvas.hdr`, buff
   read in blocks of at most 80 MB. The preview uses the `<video>` for the paused frame and forward play, and decoded frames (`FramePool`,
   longest side 960) while playing backwards, held or under 0.06x. All pick file frame `round(src * fps + TIE)`.
 - In-between frames come from the same smooth copy in preview, still and export. The export waits for it and fails with a message
-  when it can't be made; the preview shows the plain frames until it is there.
+  when it can't be made; the preview shows the plain frames until it is there. A matte video gets the same frames as its picture.
+- `clip.clock = { at, after, id }`: this clip is a piece of a longer one, `at` seconds of it before the piece and `after` behind it; `id` is
+  what its noise (uSeed) is made from. uTime, uProgress and loop animations count over the whole (`clockAt(c, local)`), so a cut or a trimmed
+  head changes nothing. Absent on whole clips and where nothing runs by itself. The end of a whole clip still ends its uProgress: trimming
+  it makes the look finish earlier. Make pieces with `splitClip` / `trimClip`; joining goes through `withClock`.
+  An echo (`previous`) remembers over a cut too (`firstPiece` in lib/timing.ts).
+- Compound clips: the clips inside are drawn whole (`compoundView`), so a window that starts in the middle of one doesn't restart it. In the
+  compound's transitions its timeline plays on; where it has nothing more, the clips that were there last go on, and only sources stop at
+  their first or last frame. `pictures(p)` (lib/inputs.ts) lists every shown clip with its times; `flattenProject` stays cut to the window
+  (sound, breaking a compound apart).
+- Keyframes before 0 and after the end (every property but `time` through the tools) are kept by all edits, count in transitions, and are
+  dimmed in the curve editor.
 
 ## Other pieces
 - `matteMedia`: gray video/image as the clip's cutout, sampled at the same source time as the clip. Used like removeBg when

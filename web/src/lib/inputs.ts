@@ -7,7 +7,7 @@ import type { MediaItem } from './api';
 import { compoundView, flattenProject, playable, seqOf } from './compound';
 import { Clip, Project, clipDur, clipEnd, newClip, transitionSpan } from './project';
 import type { InputRef } from './shaders';
-import { Timed, timing } from './compose';
+import { Timed, timing } from './timing';
 
 /** One input a clip asks for. `slot` tells the uses of one clip apart. */
 export interface UsedInput { slot: string; ref: InputRef; transition?: boolean }
@@ -110,7 +110,7 @@ export function inputUse(p0: Project, media: MediaItem[]): InputUse {
   const inside = (x: Clip, from: number, to: number, p: Project, hold: readonly [number, number], depth: number) => {
     const view = compoundView(p, x);
     for (const y of timing(view).shown) {
-      const parts = [[Math.max(from, y.from), Math.min(to, y.to)]];
+      const parts = [[Math.max(from, y.from, hold[0]), Math.min(to, y.to, hold[1])]];
       if (y.from <= hold[0] && hold[0] < y.to) parts.push([from, Math.min(to, hold[0])]);
       if (y.from <= hold[1] && hold[1] < y.to) parts.push([Math.max(from, hold[1]), to]);
       for (const [a, b] of parts) {
@@ -135,6 +135,37 @@ export function inputUse(p0: Project, media: MediaItem[]): InputUse {
   return use;
 }
 
+const pictureLists = new WeakMap<Project, Timed[]>();
+/** Every clip that shows, the ones inside compound clips too, and when: the transitions of all of them included. */
+export function pictures(p0: Project): Timed[] {
+  let out = pictureLists.get(p0);
+  if (out) return out;
+  const list: Timed[] = [];
+  const walk = (p: Project, lo: number, hi: number, depth: number) => {
+    for (const x of timing(p).shown) {
+      const from = Math.max(lo, x.from), to = Math.min(hi, x.to);
+      if (to <= from) continue;
+      if (x.clip.kind !== 'compound') list.push(depth ? { ...x, from, to } : x);
+      else if (seqOf(p, x.clip) && depth < 8) walk(compoundView(p, x.clip), from, to, depth + 1);
+    }
+  };
+  const p = playable(p0);
+  if (p.clips.some((c) => c.kind === 'compound')) walk(p, -Infinity, Infinity, 0); else out = timing(p).shown;
+  pictureLists.set(p0, (out ??= list));
+  return out;
+}
+
+const byClip = new WeakMap<Project, Map<Clip, Timed>>();
+/** When clip c (or the clip c is the matte of) shows, or undefined when nothing shows it. */
+export function shownAs(p: Project, c: Clip): Timed | undefined {
+  let m = byClip.get(p);
+  if (!m) {
+    byClip.set(p, (m = new Map()));
+    for (const x of pictures(p)) { m.set(x.clip, x); if (x.clip.matteMedia) m.set(matteClip(x.clip), x); }
+  }
+  return m.get(c);
+}
+
 const lists = new WeakMap<Project, Map<string, { media: MediaItem[]; list: Timed[] }>>();
 /**
  * Every clip with the times its source has to be decoded: the ones that play
@@ -148,7 +179,8 @@ export function decodeList(p0: Project, media: MediaItem[], hidden = false): Tim
   if (!per) lists.set(p0, (per = new Map()));
   const hit = per.get(key);
   if (hit && hit.media === media) return hit.list;
-  const base = timing(flattenProject(p0))[key];
+  const shows = pictures(p0), seen = new Set(shows.map((x) => x.clip.id));
+  const base = hidden ? [...shows, ...timing(flattenProject(p0)).all.filter((x) => !seen.has(x.clip.id))] : shows;
   const { videos } = inputUse(p0, media);
   let list = base;
   if (videos.length) {
@@ -171,4 +203,4 @@ export function decodeList(p0: Project, media: MediaItem[], hidden = false): Tim
 }
 
 /** Every clip that is drawn somewhere: what an export loads before it starts. */
-export const drawnClips = (p0: Project, media: MediaItem[]): Clip[] => [...flattenProject(p0).clips, ...inputUse(p0, media).clips];
+export const drawnClips = (p0: Project, media: MediaItem[]): Clip[] => [...pictures(p0).map((x) => x.clip), ...inputUse(p0, media).clips];

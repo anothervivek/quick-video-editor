@@ -58,16 +58,16 @@ export function clock(p: Project, c: Clip, unit: string = 'clip'): (t: number) =
   return round;
 }
 
-/** Key list from arguments: sorted, one per moment (the later one counts). A transition's keys may lie before the clip. */
+/** Key list from arguments: sorted, one per moment (the later one counts). Keys may lie before the clip and after its end: they count in its transitions. Not for source time, which starts with the clip. */
 export function readKeys(c: Clip, path: string, list: Args[], at: (t: number) => number, limit = true): Keyframe[] {
-  const dur = clipDur(c), lo = path.startsWith('transition.') ? -dur : 0;
+  const dur = clipDur(c), own = path === 'time';
   const keys = list.map((k) => {
     const t = at(k.time);
-    if (t < lo - 1e-3) fail(`${path}: the key at ${k.time} lies before the clip starts`);
+    if (own && t < -1e-3) fail(`${path}: the key at ${k.time} lies before the clip starts`);
     if ((k.ease === 'custom') !== !!k.bezier && k.bezier) k = { ...k, ease: 'custom' };
     if (k.ease === 'custom' && !k.bezier) fail(`${path}: ease "custom" needs bezier [x1, y1, x2, y2]`);
     if (k.bezier && (k.bezier[0] < 0 || k.bezier[0] > 1 || k.bezier[2] < 0 || k.bezier[2] > 1)) fail(`${path}: bezier x1 and x2 must be 0..1`);
-    return { t: limit ? Math.min(dur, t) : t, v: k.value, ease: (k.ease ?? (path === 'time' ? 'linear' : 'inout')) as Ease, ...(k.bezier ? { bez: k.bezier } : {}) } as Keyframe;
+    return { t: limit && own ? Math.min(dur, t) : t, v: k.value, ease: (k.ease ?? (path === 'time' ? 'linear' : 'inout')) as Ease, ...(k.bezier ? { bez: k.bezier } : {}) } as Keyframe;
   });
   return [...new Map(keys.map((k) => [Math.round(k.t * 1e4), k])).values()].sort((a, b) => a.t - b.t);
 }

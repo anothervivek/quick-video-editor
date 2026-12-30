@@ -285,7 +285,10 @@ test('cards of my shaders: dropped on the timeline, the Lab from the palette, an
   await a.tool('apply_transition', { transition_id: 'sh:mix', clip_id: I, duration: 1 });
   await a.tool('set_keyframes', { clip_id: I, property: 'transition.params.k', keyframes: [{ time: -0.5, value: 0 }, { time: 0.5, value: 1, ease: 'custom', bezier: [0.2, 0, 0.1, 1] }] });
   assert.deepEqual((await clip(I)).kf['transition.params.k'].map((k) => k.t), [-0.5, 0.5]);
-  assert.ok((await a.call('set_keyframes', { clip_id: V, property: 'x', keyframes: [{ time: -0.5, value: 0 }] })).err);
+  // Before the clip: seen in its transition. Not for source time, which starts with the clip.
+  await a.tool('set_keyframes', { clip_id: V, property: 'x', keyframes: [{ time: -0.5, value: 0 }, { time: 1, value: 0.5 }] });
+  assert.deepEqual((await clip(V)).kf.x.map((k) => k.t), [-0.5, 1]);
+  assert.ok((await a.call('set_keyframes', { clip_id: V, property: 'time', keyframes: [{ time: -0.5, value: 0 }] })).err);
 });
 
 test('a 3D model over MCP: placed, animated on the beat, and checked', async () => {

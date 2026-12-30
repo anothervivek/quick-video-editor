@@ -27,6 +27,7 @@
 .curve-graph svg { position: absolute; inset: 0; display: block; cursor: grab; touch-action: none; user-select: none; }
 .curve-graph svg:active { cursor: grabbing; }
 .curve-span { fill: rgba(255, 255, 255, 0.025); }
+.curve-outside { fill: var(--panel, #141417); opacity: 0.55; pointer-events: none; }
 .curve-grid { stroke: rgba(255, 255, 255, 0.06); stroke-width: 1; }
 .curve-grid.zero { stroke: rgba(255, 255, 255, 0.16); }
 .curve-label { fill: var(--dim); font-size: 10px; font-family: var(--mono); pointer-events: none; }

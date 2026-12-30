@@ -9,7 +9,7 @@ import { applyKeyframes, dropKeyframes, localTimeOf, shiftKeyframes, sourceTimeA
 import {
   Clip, Keyframe, Marker, Project, Track, TrackType,
   avgSpeed, clipDur, clipEnd, clipsOn, collides, filterName, fpsOf, frameCeil, frameFloor, freeStart, hasSource, insertTrack, isFilter, maxTransitionDur, newClip, newTrack,
-  fitFades, srcSpan, tidyProject, toFrame, trackFor, uid, atSpeed, remapped, soundless
+  fitFades, srcSpan, tidyProject, toFrame, trackFor, uid, atSpeed, remapped, soundless, trimClock, scaleClock
 } from './project';
 import { stickerById } from './stickers';
 import { DEFAULT_TRANSITION_DUR } from './transitions';
@@ -247,7 +247,8 @@ export function trimRange(p: Project, c: Clip, side: 'l' | 'r', ripple = false):
  * clips trim from the other end of the source, and keyframes stay on the
  * same picture.
  */
-export function trimClip(c: Clip, side: 'l' | 'r', edge: number): Clip {
+export function trimClip(c0: Clip, side: 'l' | 'r', edge: number): Clip {
+  const c = trimClock(c0, side === 'l' ? edge - c0.start : 0, side === 'r' ? clipEnd(c0) - edge : 0);
   const timed = trimsSource(c);
   if (side === 'l') {
     const d = edge - c.start;
@@ -418,12 +419,12 @@ export function setSpeed(speed: number, ids = editor.get().selection) {
       const c = p.clips.find((x) => x.id === id);
       if (!c || !timedSource(c)) continue;
       const oldDur = clipDur(c);
-      const next = wholeFrames(p, { ...c, speed: v, curve: null });
+      let next = wholeFrames(p, { ...c, speed: v, curve: null });
       const newDur = clipDur(next);
       const k = oldDur > 0 ? newDur / oldDur : 1;
       const kf: Record<string, Keyframe[]> = {};
       for (const [path, keys] of Object.entries(c.kf ?? {})) kf[path] = keys.map((key) => ({ ...key, t: key.t * k }));
-      next.kf = kf;
+      next = scaleClock({ ...next, kf }, k);
       p = { ...p, clips: p.clips.map((x) => (x.id === id ? next : x)) };
       p = shiftAfter(p, c.track, clipEnd(c), newDur - oldDur, ripple, new Set([id]));
     }

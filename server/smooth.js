@@ -101,8 +101,9 @@ async function render(r, job) {
   const { matrix, range } = inputColor(info);
   const color = `scale=${W}:${H}:in_color_matrix=${matrix}:in_range=${range}:flags=accurate_rnd+full_chroma_int,format=gbrp16le,` +
     'scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv420p';
+  // The flow filter keeps its last frames to itself: at the end of the file they are given again.
   const interp = mode === 'flow'
-    ? `minterpolate=fps=${outFps}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1:scd=fdiff`
+    ? `tpad=stop=3:stop_mode=clone,minterpolate=fps=${outFps}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1:scd=fdiff`
     : `framerate=fps=${outFps}:interp_start=0:interp_end=255:scene=10`;
   const rate = Math.round(Math.min(80e6, Math.max(8e6, W * H * outFps * 0.12)));
   // Graphics cards allow only a few encodes at once, and here the interpolation is the slow part.
