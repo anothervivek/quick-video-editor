@@ -119,6 +119,25 @@ test('keys outside the clip move it during a transition', async () => {
   assert.ok(sum[0] < sum[1] * 0.4 && sum[1] < sum[2] * 0.7, `${sum}`);
 });
 
+test('the curve editor shows keys outside the clip dimmed, and moves them there', async () => {
+  const K = (t, v) => ({ t, v, ease: 'linear' }), { page } = a;
+  await run((c) => { C.set(c); __qveDebug.editor.set({ selection: ['c0'] }); }, [['video', 1, 2, { media: 'move.mp4', in: 0, out: 2, kf: { scale: [K(-0.5, 80), K(1, 100), K(2.5, 120)] } }]]);
+  await page.locator('.kf-curve-btn').first().click();
+  await page.locator('.curve-modal').waitFor();
+  assert.deepEqual(await page.locator('.curve-key').evaluateAll((l) => l.map((e) => e.classList.contains('outside'))), [true, false, true]);
+  assert.equal(await page.locator('.curve-outside').count(), 2);
+  if (process.env.QVE_SHOTS) await page.screenshot({ path: path.join(process.env.QVE_SHOTS, 'curve-outside.png') });
+  const drag = async (i, dx) => { const b = await page.locator('.curve-key').nth(i).boundingBox(), x = b.x + b.width / 2, y = b.y + b.height / 2; await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + dx, y, { steps: 5 }); await page.mouse.up(); };
+  const times = () => run(() => __qveDebug.editor.get().project.clips[0].kf.scale.map((k) => k.t));
+  await drag(0, 40);
+  const t = await times();
+  assert.ok(t[0] > -0.5 && t[0] < 0, `${t}`);
+  await drag(2, -600);
+  const u = await times();
+  assert.ok(u[2] > 1 && u[2] < 1.1 && u[0] === t[0], `${u}`);
+  await page.keyboard.press('Escape');
+});
+
 test('a matte follows smooth in-between frames the way the picture does', async () => {
   // The video is its own matte: with both in step only the white block shows, full, over the gray canvas.
   const v = (matte) => [['video', 0, 4, { media: 'move.mp4', in: 1, out: 2, speed: 0.25, smooth: 'flow', ...(matte ? { matteMedia: 'move.mp4', removeBg: true } : {}) }]];

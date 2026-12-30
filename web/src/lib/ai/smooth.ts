@@ -183,9 +183,11 @@ editor.subscribe(() => {
   lastClips = s.project.clips;
   lastStab = s.stab;
   lastMedia = s.media;
+  clearTimeout(calm);
+  const slow = (list: Clip[]) => list.some((c) => c.smooth && c.smooth !== 'off');
+  if (!slow(s.project.clips) && !Object.values(s.project.compounds ?? {}).some((q) => slow(q.clips))) return;
   const clips = pictures(s.project).map((x) => x.clip);
   for (const c of clips) if (c.smooth && c.smooth !== 'off' && !remapped(c)) ensureSmooth(c);
   // Time keys are dragged about: start when they have been left alone for a moment.
-  clearTimeout(calm);
   if (clips.some((c) => c.smooth && c.smooth !== 'off' && remapped(c))) calm = setTimeout(() => { for (const { clip: c } of pictures(editor.get().project)) if (remapped(c)) ensureSmooth(c); }, 700);
 });
