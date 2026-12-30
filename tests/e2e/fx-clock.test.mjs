@@ -41,6 +41,12 @@ before(async () => {
         g.drawImage(b, 0, 0, W, H);
         return [...g.getImageData(0, 0, W, H).data].filter((_, i) => i % 4 !== 3 && Math.floor(i / 4) % 7 === 0);
       },
+      /** The number the bars of a picture say. */
+      bars(img) {
+        const g = new OffscreenCanvas(W, H).getContext('2d'); g.drawImage(img, 0, 0, W, H);
+        let v = 0; for (let b = 0; b < 8; b++) if (g.getImageData(b * 40 + 20, 90, 1, 1).data[0] > 128) v += 2 ** b;
+        return v;
+      },
       cut: (id, t) => q.setProject((p) => q.timeline.splitClipsAt(p, new Set([id]), t).p),
       async export(name) { return (await (await q.exporter.runExport({ name, format: 'h264', resolution: 'source', quality: 'high', mute: true }, () => {})).done).fileName; },
     };
@@ -84,12 +90,12 @@ test('a compound clip keeps playing in both its transitions', async () => {
   const black = { effect: { id: 'sh:gen', params: {} } };
   const bars = (px) => { const out = []; for (let o = 0; o < px.length; o += 64) { let v = 0; for (let b = 0; b < 8; b++) if (px[o + b * 8 + 4] > 128) v += 2 ** b; out.push(v); } return out; };
   // Window 2..4 of a 6 s video at timeline 2..4: material on both sides. Then the same without any left.
-  for (const [what, nest, off] of [['handles', [['video', 0, 6, { media: 'bars.mp4', in: 0, out: 6 }]], 0], ['two clips', [['video', 0, 3, { media: 'bars.mp4', in: 0, out: 3 }], ['video', 3, 3, { media: 'bars.mp4', in: 3, out: 6 }]], 0]]) {
+  for (const [what, nest] of [['handles', [['video', 0, 6, { media: 'bars.mp4', in: 0, out: 6 }]]], ['two clips', [['video', 0, 3, { media: 'bars.mp4', in: 0, out: 3 }], ['video', 3, 3, { media: 'bars.mp4', in: 3, out: 6 }]]]]) {
     await run(([c, n]) => C.set(c, n), [[['shader', 0, 2, black], ['compound', 2, 2, { nest: 'n1', in: 2, out: 4, ...tr('to') }], ['shader', 4, 2, { ...black, ...tr('from') }]], nest]);
-    const got = bars(await exported('scale=64:1:flags=area')), want = Array.from({ length: 90 }, (_, i) => 45 + i + off);
+    const got = bars(await exported('scale=64:1:flags=area')), want = Array.from({ length: 90 }, (_, i) => 45 + i);
     assert.deepEqual(got.slice(45, 135), want, what + ', export');
-    const still = await run(async () => { const o = []; for (const f of [46, 58, 90, 121, 133]) { const d = await C.shot(f / 30); o.push(d); } return o; }).catch(() => null);
-    if (still) assert.deepEqual(still, [46, 58, 90, 121, 133], what + ', still');
+    const still = await run(async () => { const o = []; for (const f of [46, 58, 90, 121, 133]) o.push(C.bars(await createImageBitmap(await __qveDebug.renderFrame({ t: f / 30 })))); return o; });
+    assert.deepEqual(still, [46, 58, 90, 121, 133], what + ', still');
     // Preview, paused.
     const seen = await run(async () => {
       const q = __qveDebug, wait = (ms) => new Promise((r) => setTimeout(r, ms)), out = [];
@@ -97,9 +103,7 @@ test('a compound clip keeps playing in both its transitions', async () => {
       for (const f of [46, 58, 90, 121, 133]) {
         q.actions.seek(f / 30);
         await wait(700);
-        const g = new OffscreenCanvas(320, 180).getContext('2d'); g.drawImage(document.querySelector('.viewer canvas'), 0, 0, 320, 180);
-        let v = 0; for (let b = 0; b < 8; b++) if (g.getImageData(b * 40 + 20, 90, 1, 1).data[0] > 128) v += 2 ** b;
-        out.push(v);
+        out.push(C.bars(document.querySelector('.viewer canvas')));
       }
       return out;
     });
@@ -116,18 +120,25 @@ test('keys outside the clip move it during a transition', async () => {
 });
 
 test('a matte follows smooth in-between frames the way the picture does', async () => {
-  // The video is its own matte: with both in step only the white block shows, full, over the clear canvas.
-  const v = (matte) => [['video', 0, 4, { media: 'move.mp4', in: 1, out: 2, speed: 0.25, smooth: 'flow', ...(matte ? { matteMedia: 'move.mp4' } : {}) }]];
+  // The video is its own matte: with both in step only the white block shows, full, over the gray canvas.
+  const v = (matte) => [['video', 0, 4, { media: 'move.mp4', in: 1, out: 2, speed: 0.25, smooth: 'flow', ...(matte ? { matteMedia: 'move.mp4', removeBg: true } : {}) }]];
   await run((c) => C.set(c), v(false));
   const plain = await exported();
-  await run((c) => C.set(c), v(true));
+  await run((c) => { C.set(c); const q = __qveDebug; q.setProject((p) => ({ ...p, canvas: { ...p.canvas, background: '#404040' } })); }, v(true));
   const cut = await exported(), size = W * H;
   let steps = 0, worst = 0;
+  for (const f of [0, 41, 119]) { const y = f * size + 90 * W; assert.ok(cut[y + 5] > 45 && plain[y + 5] < 25, `the black around the block is cut away: ${cut[y + 5]}, ${plain[y + 5]}`); }
   const edge = (px, f) => { let s = 0; for (let x = 0; x < W; x++) s += px[f * size + 90 * W + x] > 128 ? x : 0; return s; };
   for (let f = 0; f < 120; f++) { worst = Math.max(worst, Math.abs(edge(plain, f) - edge(cut, f)) / 60); if (f && edge(cut, f) !== edge(cut, f - 1)) steps++; }
   console.log(`  ${steps} of 119 frames move; block at most ${worst.toFixed(2)} px apart`);
   assert.ok(steps > 50, `${steps} steps`); // 30 without in-between frames
   assert.ok(worst < 1, `${worst} px`);
+  // A matte a step behind would eat into the block: every row of it is white from edge to edge, in a still too.
+  for (const f of [1, 41, 42, 43, 118]) {
+    const px = await run(async (t) => { const g = new OffscreenCanvas(320, 180).getContext('2d'); g.drawImage(await createImageBitmap(await __qveDebug.renderFrame({ t })), 0, 0, 320, 180); return [...g.getImageData(0, 90, 320, 1).data].filter((_, i) => i % 4 === 0); }, f / 30);
+    const row = [...cut.subarray(f * size + 90 * W, f * size + 91 * W)], white = (r) => r.filter((v) => v > 128).length;
+    assert.ok(Math.abs(white(px) - white(row)) <= 1 && white(row) >= 58, `frame ${f}: ${white(px)} in the still, ${white(row)} in the export`);
+  }
 });
 
 test('no page errors', () => assert.deepEqual(a.errors, []));
