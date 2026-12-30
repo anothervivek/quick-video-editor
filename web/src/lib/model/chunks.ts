@@ -11,7 +11,7 @@ export interface ModelCut {
   extra: Uint32Array;
   /** Piece of every vertex, the added ones after the mesh's own. */
   piece: Uint16Array;
-  /** How far every vertex is from the border of its piece: nearest other seed - own seed, below 0 past the border. */
+  /** How far every vertex is from the border of its piece: nearest other seed - own seed, below 0 past the border (not for a list on a dense mesh). */
   edge: Float32Array;
   indices: Uint32Array; // the mesh's triangles in the same order
   /** 1, or the size of a file unit in radii when the pieces came from a list: how far they fly at break 1. */
@@ -160,13 +160,15 @@ export function cutMesh(m: Cuttable, seed: number, { part, pieces: list }: CutHo
   const piece = new Uint16Array(nv + extra.length);
   for (let v = 0; v < nv; v++) piece[v] = Math.max(0, owner[v]);
   piece.set(extraPiece, nv);
-  const edge = new Float32Array(piece.length);
+  // Past the border it counts down below 0, so the crack is an even line on big triangles. A dense model with its own
+  // list keeps plain distances: a little broken up, like glowing cracks in a scan.
+  const edge = new Float32Array(piece.length), fine = !!list && tris > 6000;
   for (let i = 0; i < edge.length; i++) {
     const v = (i < nv ? i : extra[i - nv]) * 3, own = from[piece[i]] >> 1, [x, y, z] = wavy(p[v], p[v + 1], p[v + 2]);
     const far = (s: number) => Math.hypot(sites[s * 3] - x, sites[s * 3 + 1] - y, sites[s * 3 + 2] - z);
     let next = 9; // one piece: no border
     for (const s of nearOf(cell(x), cell(y), cell(z))) if (s !== own) next = Math.min(next, far(s));
-    edge[i] = next - far(own);
+    edge[i] = fine ? Math.abs(next - far(own)) : next - far(own);
   }
   return { seed, pieces, extra: Uint32Array.from(extra), piece, edge, unit, indices, data, wire: wireOf(m, of, pieces) };
 }

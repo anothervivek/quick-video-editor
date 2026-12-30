@@ -200,7 +200,7 @@ vec3 finish(vec3 c) {
 }
 
 void main() {
-  if (uDist - vW.z < uDist * 0.16) discard; // right in front of the lens
+  if (uDist - vW.z < uDist * (uDark ? 0.173 : 0.16)) discard; // right in front of the lens
   vec4 paint = vColor * vec4(1.0);
   paint.rgb = linear(paint.rgb);
   if (uHasTex) paint *= texture(uTex, vUv);
@@ -226,10 +226,10 @@ void main() {
     }
     if (uDark) c *= mix(smoothstep(-0.711, 0.395, vW.z), 1.0, open);
     else {
-    c *= mix(0.25, 1.0, deep);
-    // Points of light: well above white, hdr keeps them for glows.
-    c += vec3(1.0, 0.97, 0.92) * 3.2 * spark(n, v, vec3(0.15, 1.0, 0.75), 420.0) + vec3(1.0, 0.72, 0.42) * 2.2 * spark(n, v, vec3(1.0, 0.35, 0.6), 260.0);
-    c *= 1.0 - 0.55 * back;
+      c *= mix(0.25, 1.0, deep);
+      // Points of light: well above white, hdr keeps them for glows.
+      c += vec3(1.0, 0.97, 0.92) * 3.2 * spark(n, v, vec3(0.15, 1.0, 0.75), 420.0) + vec3(1.0, 0.72, 0.42) * 2.2 * spark(n, v, vec3(1.0, 0.35, 0.6), 260.0);
+      c *= 1.0 - 0.55 * back;
     }
     c *= uLight;
   } else if (uMaterial == 2) {
