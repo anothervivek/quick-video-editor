@@ -14,6 +14,7 @@
     "app:dev": "electron . --dev",
     "build": "vite build",
     "dist": "vite build && electron-builder --publish never",
+    "dist:fx": "vite build && electron-builder --mac dir --arm64 --publish never -c.appId=co.quickvideoeditor.fx \"-c.productName=Quick Video Editor FX\" -c.extraMetadata.name=quick-video-editor-fx \"-c.extraMetadata.productName=Quick Video Editor FX\" -c.directories.output=release/fx",
     "check": "tsc --noEmit -p .",
     "test": "node --test --test-timeout=600000 \"tests/unit/*.test.mjs\"",
     "test:e2e": "vite build && npm run test:e2e:only",

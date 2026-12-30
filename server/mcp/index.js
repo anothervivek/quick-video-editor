@@ -20,7 +20,8 @@ import { promptList, getPrompt } from './prompts.js';
 import { appDataDir, discoveryFile, writeDiscovery, clearDiscovery } from './discovery.mjs';
 import { readSettings, settingsEvents } from '../settings.js';
 
-export const SERVER_NAME = 'quick-video-editor';
+// A build that sits beside the real app (electron/main.mjs) is set up under its own name.
+export const SERVER_NAME = process.env.QVE_BESIDE ? 'quick-video-editor-fx' : 'quick-video-editor';
 
 /** The MCP library takes a fifth of a second to load, so it waits until an assistant connects. */
 let sdk = null;
