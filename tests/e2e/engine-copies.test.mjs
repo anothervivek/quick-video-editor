@@ -105,17 +105,19 @@ test('twelve slowed clips: few processes at once, the playhead first, an export 
   try {
     await slowed(12);
     await a.page.evaluate(() => window.__qveDebug.actions.seek(10.5));
-    // Sound only: nothing to wait for.
+    // A video: queued at once, says what it does, and finishes by itself.
+    const t0 = Date.now(), { data } = await a.tool('export', { name: 'slow' });
+    assert.ok(Date.now() - t0 < 3000, 'the tool answers at once');
+    let early = '';
+    await until('its first message', async () => /\d/.test(early = await a.page.evaluate((id) => window.__qveDebug.exportQueue.queue.get().items.find((x) => x.id === id).label, data.job_id)));
+    // Sound only, meanwhile: nothing to wait for.
     const wav = await a.page.evaluate(async () => {
       const q = window.__qveDebug, said = [], open = () => q.editor.get().project.clips.filter((c) => q.smooth.smoothOf(c).state !== 'done').length, before = open();
       const run = await q.exporter.runExport({ name: 'sound', format: 'wav', resolution: 'source', quality: 'high' }, (_, l) => said.push(l));
       return { before, said, file: (await run.done).fileName };
     });
     assert.ok(wav.before && /\.wav$/.test(wav.file) && !wav.said.some((l) => /Preparing \d/.test(l)), JSON.stringify(wav));
-    // A video: queued at once, says what it does, and finishes by itself.
-    const t0 = Date.now(), { data } = await a.tool('export', { name: 'slow' });
-    assert.ok(Date.now() - t0 < 3000, 'the tool answers at once');
-    const labels = new Set();
+    const labels = new Set([early]);
     await until('the export', async () => {
       const it = await a.page.evaluate((id) => window.__qveDebug.exportQueue.queue.get().items.find((x) => x.id === id), data.job_id);
       labels.add(it.label);
