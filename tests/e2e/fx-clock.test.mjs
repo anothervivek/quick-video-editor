@@ -48,7 +48,7 @@ before(async () => {
         return v;
       },
       cut: (id, t) => q.setProject((p) => q.timeline.splitClipsAt(p, new Set([id]), t).p),
-      async export(name) { return (await (await q.exporter.runExport({ name, format: 'h264', resolution: 'source', quality: 'high', mute: true }, () => {})).done).fileName; },
+      async export(name, format = 'h264') { return (await (await q.exporter.runExport({ name, format, resolution: 'source', quality: 'high', mute: true }, () => {})).done).fileName; },
     };
   }, { W, H });
 });
@@ -63,6 +63,13 @@ async function exported(vf = 'null', fmt = 'gray') {
   fs.rmSync(file);
   return px;
 }
+/** Every frame of the export as it was drawn: a PNG sequence, with no video compression in between. */
+async function drawn() {
+  const dir = path.join(a.data, 'exports', await run((x) => C.export(x, 'png'), 'clock' + n++));
+  const px = execFileSync(FFMPEG, ['-v', 'error', '-start_number', '0', '-i', path.join(dir, 'frame_%05d.png'), '-vf', 'format=rgb24', '-fps_mode', 'passthrough', '-f', 'rawvideo', 'pipe:1'], { maxBuffer: 1 << 29 });
+  fs.rmSync(dir, { recursive: true });
+  return px;
+}
 const most = (p, q) => { assert.equal(p.length, q.length); let m = 0; for (let i = 0; i < p.length; i++) { const d = Math.abs(p[i] - q[i]); if (d > m) m = d; } return m; };
 const G = { effect: { id: 'sh:gen', params: {} } };
 
@@ -75,17 +82,20 @@ for (const [what, clips, cuts, nest] of [
 ]) test(`split ${what}: the same pictures as before`, async () => {
   await run(([c, n]) => C.set(c, n), [clips, nest]);
   const frames = [0, 20, 29, 30, 31, 36, 39, 40, 45, 46, 60, 89];
-  const was = await stills(frames), out = await exported('null', 'rgb24');
+  const was = await stills(frames), out = await drawn();
   await run((cs) => { for (const [id, t] of cs) C.cut(id, t); }, cuts);
   assert.equal(await run(() => __qveDebug.editor.get().project.clips.length), clips.length + 1);
-  const now = await stills(frames), out2 = await exported('null', 'rgb24');
+  const now = await stills(frames), out2 = await drawn();
   frames.forEach((f, i) => assert.ok(most(was[i], now[i]) <= 1, `frame ${f}: off by ${most(was[i], now[i])}`));
   assert.ok(most(was[0], was[4]) > 40, 'the picture moves');
-  // One step in a picture can become a few in the compressed video, here and there. A frame drawn for another moment is off everywhere (by 2 on average).
-  const m = most(out, out2), size = W * H * 3;
-  let worst = 0;
-  for (let f = 0; f * size < out.length; f++) { let sum = 0; for (let i = f * size; i < (f + 1) * size; i++) sum += Math.abs(out[i] - out2[i]); worst = Math.max(worst, sum / size); }
-  assert.ok(m <= 8 && worst < 0.5, `export off by ${m}, the worst frame by ${worst.toFixed(3)} on average`);
+  // Rounding may move a color by one, and the one column where the ramp starts over by more. A frame drawn for another moment is off nearly everywhere.
+  const size = W * H * 3;
+  assert.equal(out.length, 90 * size); assert.equal(out2.length, out.length);
+  for (let f = 0; f < 90; f++) {
+    let off = 0;
+    for (let i = f * size; i < (f + 1) * size; i++) if (Math.abs(out[i] - out2[i]) > 1) off++;
+    assert.ok(off < size * 0.005, `exported frame ${f}: ${((100 * off) / size).toFixed(2)}% is different`);
+  }
 });
 
 test('a compound clip keeps playing in both its transitions', async () => {
