@@ -447,6 +447,30 @@ test('in-between frames: the matte file gets them too', async () => {
   fs.rmSync(file, { force: true });
 });
 
+test('in-between frames of the matte in the preview, paused and playing', async () => {
+  await run(() => F.set([['video', 0, 2, { media: 'blink.mp4', in: 0, out: 1, speed: 0.5, matteMedia: 'blink.mp4', removeBg: true, smooth: 'blend' }]]));
+  const file = await a.exportFile({ name: 'fxsp', quality: 'high' }); // waits for the copies
+  const mid = [[0.5, 0.5]];
+  const seen = [];
+  for (let f = 12; f < 24; f++) {
+    const want = pixel(pixels(file, f / 30), 3, mid[0]);
+    const [shown] = await shownAt(f / 30, mid, [want]);
+    near(shown, want, 7, `frame ${f}:`);
+    seen.push(shown[0]);
+  }
+  assert.ok(seen.filter((v) => v > 50 && v < 80).length >= 3, `quarter light where both are half way: ${seen}`);
+  // Playing: only the whole pictures and the half way ones show, never a new picture through an old matte.
+  const live = await run(() => new Promise((done) => {
+    const q = window.__qveDebug, c = new OffscreenCanvas(8, 8), g = c.getContext('2d', { willReadFrequently: true }), cv = document.querySelector('.viewer canvas'), out = [];
+    q.actions.seek(0); q.engine.play();
+    const look = () => { const t = q.editor.get().time; if (t > 1.7) { q.engine.pause(); return done(out); } if (t > 0.4) { g.drawImage(cv, 0, 0, 8, 8); out.push(g.getImageData(4, 4, 1, 1).data[0]); } requestAnimationFrame(look); };
+    requestAnimationFrame(look);
+  }));
+  const share = (lo, hi) => live.filter((v) => v >= lo && v <= hi).length / live.length;
+  assert.ok(share(50, 80) > 0.2 && share(235, 255) > 0.05, `playing: ${live.filter((_, i) => i % 4 === 0)}`);
+  fs.rmSync(file, { force: true });
+});
+
 test('preview, still and export agree: a video only a shader reads, an echo, a transition', async () => {
   await run(() => {
     const read = { id: 'read', kind: 'effect', inputs: [{ key: 'pic', label: 'Picture', from: 'clip' }, { key: 'file', label: 'File', from: 'clip' }], glsl: 'vec4 effect(vec2 uv) { return uv.x < 0.5 ? tex(pic, uv) : tex(file, uv); }' };

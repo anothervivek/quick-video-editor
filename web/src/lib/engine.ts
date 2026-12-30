@@ -547,6 +547,7 @@ function sync(t: number) {
   const voiced = syncVoices(p, t, sounding ? clock.base + (performance.now() - clock.t0) / 1000 : t, sounding, jumped, s.loop ? projectDuration(p) : Infinity,
     audioCtx ? { ctx: audioCtx, bus: (track) => busFor(track)?.input ?? null } : null);
 
+  const backwards: Parameters<typeof readAhead>[0] = [];
   for (const x of decodeList(s.project, s.media, true)) {
     const c = x.clip;
     const heard = heardAs(p, c); // its sound: inside a compound clip cut to what that shows, at its volume
@@ -611,7 +612,9 @@ function sync(t: number) {
       else o.el.volume = Math.min(1, g * Math.max(l, r));
     };
     if (active && remapped(c)) {
-      driveRemap(c, sl, local, at === t ? speedAt(c, local) : 0, target, still(target), item);
+      const speed = at === t ? speedAt(c, local) : 0;
+      driveRemap(c, sl, local, speed, target, still(target), item);
+      if (!clock.playing && speed < 0) backwards.push({ c, item, local });
       setGain(sl.o, 0, 1, 1); // time keyframes play without sound
     } else if (active) {
       const rate = Math.min(16, Math.max(0.0625, Math.abs(speedAt(c, local)) || 1));
@@ -631,6 +634,7 @@ function sync(t: number) {
       if (snd) park(snd.o, Math.max(0, sndTarget));
     }
   }
+  readAhead(backwards);
   // Elements the playhead left: quiet, and only the latest few stay (each holds a decoder and its frames).
   const idle = [...slots.values()].filter((sl) => sl.used !== used);
   for (const sl of idle) {
@@ -650,7 +654,18 @@ function sync(t: number) {
 // clock. It can't run backwards or crawl: there (and at a turn) the frames come decoded from the server
 // (FramePool). Paused, the element shows the exact frame, as for every clip.
 
-const pool = new FramePool(() => { fresh = true; if (!clock.playing) invalidate(); });
+const pool = new FramePool(() => { fresh = true; if (!clock.playing && !readingAhead) invalidate(); });
+// Paused where a clip runs backwards: once the playhead rests there its frames are read, so playing starts at once.
+const REST_MS = 250;
+let resting = '', restTimer = 0, readingAhead = false;
+function readAhead(clips: { c: Clip; item: MediaItem | undefined; local: number }[]) {
+  const key = clips.map((x) => `${x.c.id}@${x.local}`).join();
+  if (key === resting) return;
+  resting = key;
+  clearTimeout(restTimer);
+  readingAhead = false;
+  if (key) restTimer = window.setTimeout(() => { readingAhead = true; for (const x of clips) poolFrame(x.c, x.item, x.local, true); }, REST_MS);
+}
 /** What was last uploaded for a clip from the pool, and where its element should be now. */
 const pooled = new Map<string, PoolFrame>();
 const aims = new Map<string, { at: number; tol: number; local: number; speed: number }>();

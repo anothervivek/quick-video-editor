@@ -253,6 +253,47 @@ test('preview, still and export show the same picture, also inside a compound cl
   await a.tool('undo');
 });
 
+test('inside a compound clip the model keeps turning through both transitions', async () => {
+  const { page } = a;
+  // The same turning model: on its own, and inside a compound clip cut to 2..4 s with a transition on both sides.
+  const put = (nested) => page.evaluate(([id, nested]) => {
+    const q = window.__qveDebug, P = q.project, K = (t, v) => ({ t, v, ease: 'linear' });
+    const sh = (which) => ({ id: 'sh:' + which, name: which, kind: 'transition', params: [], glsl: `vec4 transition(vec2 uv) { return ${which}(uv); }` });
+    const tr = (which) => ({ transition: { id: 'sh:' + which, dur: 1, params: {} } });
+    window.__before ??= q.editor.get().project;
+    const p = window.__before, one = p.clips.find((c) => c.id === id), track = one.track;
+    const model = { ...one, start: 0, in: 0, out: 6, kf: { 'model.yaw': [K(0, 0), K(6, 540)] }, model: { ...P.DEFAULT_MODEL, pitch: 20 } };
+    const black = (start) => P.newClip('text', track, start, 2, { text: '' });
+    q.engine.pause();
+    q.editor.set({ time: 0, selection: [], project: P.normalizeProject({ ...p, shaders: { 'sh:to': sh('to'), 'sh:from': sh('from') }, compounds: nested ? { n1: { id: 'n1', name: 'N', tracks: p.tracks, clips: [model] } } : {},
+      clips: nested ? [black(0), P.newClip('compound', track, 2, 2, { nest: 'n1', in: 2, out: 4, ...tr('to') }), { ...black(4), ...tr('from') }] : [model] }) });
+  }, [id, nested]);
+  const small = 'scale=64:36:flags=area';
+  const times = [1.6, 1.9, 2.3, 3, 3.8, 4.2, 4.4];
+  const look = async () => {
+    const out = [];
+    const file = await a.exportFile({ name: 'turn', quality: 'high' });
+    for (const t of times) {
+      const exported = execFileSync(FFMPEG, ['-v', 'error', '-ss', String(t - 0.01), '-i', file, '-frames:v', '1', '-vf', small, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']);
+      await page.evaluate((t) => window.__qveDebug.actions.seek(t), t); await settled(page, 300);
+      const seen = await page.evaluate(async (t) => {
+        const px = (img) => { const c = new OffscreenCanvas(1280, 720), g = c.getContext('2d'); g.drawImage(img, 0, 0, 1280, 720); const s = new OffscreenCanvas(64, 36), h = s.getContext('2d'); h.imageSmoothingQuality = 'high'; h.drawImage(c, 0, 0, 64, 36); return [...h.getImageData(0, 0, 64, 36).data].filter((_, i) => i % 4 < 3); };
+        return { still: px(await createImageBitmap(await window.__qveDebug.renderFrame({ t }))), shown: px(document.querySelector('.viewer canvas')) };
+      }, t);
+      out.push({ exported, ...seen });
+    }
+    fs.rmSync(file);
+    return out;
+  };
+  const off = (x, y) => { let s = 0; for (let i = 0; i < x.length; i++) s += Math.abs(x[i] - y[i]); return s / x.length; };
+  try {
+    await put(false); const want = await look();
+    await put(true); const got = await look();
+    assert.ok(off(want[0].exported, want[2].exported) > 8, 'the model turns');
+    times.forEach((t, i) => { for (const how of ['exported', 'still', 'shown']) assert.ok(off(got[i][how], want[i][how]) < 2, `${how} at ${t} s is ${off(got[i][how], want[i][how]).toFixed(1)} off the model on its own`); });
+  } finally { await page.evaluate(() => window.__qveDebug.editor.set({ project: window.__before })); }
+});
+
 test('after a graphics reset the model is there again', async () => {
   const { page } = a;
   const seen = () => page.evaluate(() => new Promise((done) => { const cv = document.querySelector('.viewer canvas'), o = document.createElement('canvas'); o.width = 32; o.height = 18; window.__qveDebug.engine.invalidate(); let n = 0; const f = () => { if (++n < 3) return requestAnimationFrame(f); o.getContext('2d').drawImage(cv, 0, 0, 32, 18); done([...o.getContext('2d').getImageData(16, 9, 1, 1).data]); }; requestAnimationFrame(f); }));

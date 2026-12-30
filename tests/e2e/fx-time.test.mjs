@@ -193,6 +193,28 @@ for (const [what, keys, dur, lag] of [
   if (SLOW === 1) assert.ok(at(0.9) <= lag, `90% within ${at(0.9)} frames: ${seen.filter((x) => Math.abs(x.n - x.want) > lag).filter((_, i) => i % 5 === 0).slice(0, 12).map((x) => `${x.t.toFixed(2)} s ${x.n} for ${x.want.toFixed(1)}, video ${x.el}`).join('; ')}`);
 });
 
+test('paused where it runs backwards: the frames before are read once the playhead rests', async () => {
+  const r = await page.evaluate(async (s) => {
+    const q = __qveDebug, wait = (ms) => new Promise((x) => setTimeout(x, ms));
+    const real = window.fetch; let n = 0;
+    window.fetch = (u, o) => { if (String(u).includes('/api/frames')) n++; return real(u, o); };
+    __put(s);
+    // Moving: nothing is read ahead.
+    for (let i = 0; i < 10; i++) { q.actions.seek(1.5 + i / 30); await wait(60); }
+    const moving = n;
+    await wait(2500);
+    const rested = n;
+    await wait(1000);
+    const later = n;
+    q.actions.seek(0.5); await wait(2500); // forwards there
+    window.fetch = real;
+    return { moving, rested, later, forwards: n };
+  }, { media: 'n30.mp4', keys: [L(0, 5), L(1, 7), L(4, 1)], dur: 4 });
+  assert.equal(r.moving, 0);
+  assert.ok(r.rested > 0 && r.rested <= 4, `${r.rested} reads`);
+  assert.deepEqual([r.later, r.forwards], [r.rested, r.rested], 'read once, and only where it runs backwards');
+});
+
 for (const mode of ['blend', 'flow']) test(`in-between frames (${mode}): the export waits for them; paused, rendered and exported pictures match`, async () => {
   // 0.25x forwards, then 0.25x backwards.
   await page.evaluate((s) => { __put(s); }, { media: 'n30.mp4', keys: [L(0, 1), L(1, 1.25), L(2, 1)], dur: 2, extra: { smooth: mode } });

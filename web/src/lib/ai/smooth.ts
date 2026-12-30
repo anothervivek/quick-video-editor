@@ -69,8 +69,20 @@ function shownSpan(c: Clip): { from: number; to: number } {
   return { from, to };
 }
 
+/** The last answer for each clip: asked for several times a frame, and with time keyframes it walks the whole clip. */
+const needs = new WeakMap<Clip, { project: unknown; media: unknown; need: SmoothNeed | null }>();
+
 /** The copy a clip needs, or null if it needs none (off, not slowed, reversed...). */
 export function smoothNeed(c: Clip): SmoothNeed | null {
+  if (!c.smooth || c.smooth === 'off') return null;
+  const { project, media } = editor.get(), had = needs.get(c);
+  if (had && had.project === project && had.media === media) return had.need;
+  const need = findNeed(c);
+  needs.set(c, { project, media, need });
+  return need;
+}
+
+function findNeed(c: Clip): SmoothNeed | null {
   if (!c.smooth || c.smooth === 'off' || !canSmooth(c)) return null;
   const s = editor.get();
   const item = s.media.find((m) => m.name === c.media);
