@@ -133,7 +133,8 @@ test('bending a part, cracks, inner light, studio and a list of pieces', async (
   const bent = await shot();
   assert.ok(diff(whole, bent) > 4, `${diff(whole, bent)}`);
   const low = (px) => px.slice(Math.round(H * 0.68) * W * 4);
-  assert.deepEqual(low(bent), low(whole));
+  // The folded half meets the other in the same plane: which of the two shows on that line is up to the graphics driver.
+  assert.ok(diff(low(bent), low(whole)) < 0.05, `the bottom changed: ${diff(low(bent), low(whole))}%`);
   await set({ bend: 0 }); assert.ok(diff(whole, await shot()) < 1);
   await set({ part: {} }); assert.equal((await model()).part, undefined);
   // Cracks are lines of their color, more of them later.

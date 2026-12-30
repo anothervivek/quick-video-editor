@@ -285,6 +285,8 @@ test('Speed tab: on, drag a key, add, freeze, backwards, off; each one undo step
   await page.getByRole('button', { name: 'Add key' }).click();
   assert.deepEqual((await clip()).kf.time.map((k) => k.t), [0, 1, 4]);
   // Drag the new key up: later in the source at the same moment.
+  // In a small window the button has scrolled the graph under the tabs.
+  await page.locator('.speed-pt').nth(1).evaluate((e) => e.scrollIntoView({ block: 'center' }));
   const pt = await page.locator('.speed-pt').nth(1).boundingBox();
   await page.mouse.move(pt.x + 6, pt.y + 6);
   await page.mouse.down();
@@ -307,7 +309,7 @@ test('Speed tab: on, drag a key, add, freeze, backwards, off; each one undo step
   await shot?.('graph');
   await page.locator('.curve-modal button[title^="Close"]').click();
   // on, add, drag, ease, freeze, backwards
-  for (let i = 0; i < 6; i++) await page.evaluate(() => __qveDebug.editing ? document.activeElement?.blur() : 0).then(() => page.keyboard.press('Meta+z'));
+  for (let i = 0; i < 6; i++) await page.evaluate(() => __qveDebug.editing ? document.activeElement?.blur() : 0).then(() => page.keyboard.press('ControlOrMeta+z'));
   assert.deepEqual(await clip(), plain);
   await page.getByText('Time remap', { exact: true }).first().click();
   await page.getByText('Constant', { exact: true }).first().click();

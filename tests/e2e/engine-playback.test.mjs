@@ -206,10 +206,11 @@ test('without a sound device the videos and the meters go on', async () => {
   assert.ok(r.loud > 0.03 && r.runs, note);
 });
 
-test('speakers that do not respond: the sound goes nowhere instead of holding the videos up', async () => {
+test('speakers that do not respond: the sound goes nowhere instead of holding the videos up', async (t) => {
   const r = await page.evaluate(async () => {
     const q = __qveDebug, wait = (ms) => new Promise((x) => setTimeout(x, ms));
     const { ctx } = q.engine.audioOut();
+    if (!(await navigator.mediaDevices.enumerateDevices()).some((d) => d.kind === 'audiooutput')) return null;
     if (typeof ctx.sinkId === 'object') { ctx.setSinkId(''); await wait(300); } // may hang where the speakers really don't respond
     const real = Object.getOwnPropertyDescriptor(BaseAudioContext.prototype, 'currentTime').get;
     Object.defineProperty(ctx, 'currentTime', { configurable: true, get() { return typeof this.sinkId === 'object' ? real.call(this) : 0.006; } });
@@ -222,6 +223,7 @@ test('speakers that do not respond: the sound goes nowhere instead of holding th
     delete ctx.currentTime;
     return { before, after };
   });
+  if (!r) return t.skip('this computer has no sound device to stand still');
   assert.deepEqual(r, { before: 'string', after: 'object' });
 });
 

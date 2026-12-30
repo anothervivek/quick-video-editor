@@ -81,9 +81,6 @@ jobs:
         run: node --test --test-timeout=600000 tests/unit/platform-server.test.mjs
         env:
           QVE_SOFTWARE_ENCODER: '1'
-      - name: Tests in the real app
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.name == 'Mac' }} # Windows: the job below. Intel: the packaged app is tested
-        run: npm run test:e2e:only
 
       - name: Package
         id: package
@@ -135,16 +132,23 @@ jobs:
           retention-days: 5
           if-no-files-found: ignore
 
-  # Without a graphics card these take long, so several machines share them.
-  windows-tests:
+  # The tests in the real app take long, so several machines share them. (Intel Macs: only the packaged app, above.)
+  app-tests:
     if: ${{ !inputs.only }}
-    name: Windows tests ${{ matrix.part }}
-    runs-on: windows-latest
+    name: ${{ matrix.name }} tests ${{ matrix.part }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        include:
+          - { name: Windows, os: windows-latest, part: 1, of: 4 }
+          - { name: Windows, os: windows-latest, part: 2, of: 4 }
+          - { name: Windows, os: windows-latest, part: 3, of: 4 }
+          - { name: Windows, os: windows-latest, part: 4, of: 4 }
+          - { name: Mac, os: macos-15, part: 1, of: 3 }
+          - { name: Mac, os: macos-15, part: 2, of: 3 }
+          - { name: Mac, os: macos-15, part: 3, of: 3 }
     defaults:
       run:
         shell: bash
@@ -162,11 +166,11 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: node node_modules/electron/install.js
       - run: npm run build
-      - run: node --test --test-concurrency=1 --test-timeout=1200000 --test-shard=${{ matrix.part }}/4 "tests/e2e/*.test.mjs"
+      - run: node --test --test-concurrency=1 --test-timeout=1200000 --test-shard=${{ matrix.part }}/${{ matrix.of }} "tests/e2e/*.test.mjs"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: Screenshots (Windows ${{ matrix.part }})
+          name: Screenshots (${{ matrix.name }} ${{ matrix.part }})
           path: .test-shots
           include-hidden-files: true
           retention-days: 5

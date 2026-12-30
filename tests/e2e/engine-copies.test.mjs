@@ -15,29 +15,30 @@ import { ROOT, SLOW } from './app.mjs';
 import { start } from './features-app.mjs';
 
 const N = 10; // videos on screen at once
+const SECS = SLOW > 1 ? 1 : 3; // without a graphics card a frame of them takes seconds
 /** One file per place: video i is a gray that says which one it is, too long to be read ahead whole. */
 const gray = (i) => 40 + i * 20;
 const make = {
   ...Object.fromEntries(Array.from({ length: N }, (_, i) => [`v${i}.mp4`, ['-f', 'lavfi', '-i', `color=0x${gray(i).toString(16).repeat(3)}:s=1280x720:r=30:d=12`, '-vf', 'noise=alls=12:allf=t', '-c:v', 'libx264', '-preset', 'ultrafast', '-b:v', '12M', '-pix_fmt', 'yuv420p', '-colorspace', 'bt709', '-color_range', 'tv']])),
   'tone.wav': ['-f', 'lavfi', '-i', 'sine=frequency=300:duration=2'],
-  'slow.mp4': ['-f', 'lavfi', '-i', 'testsrc2=s=1920x1080:r=60:d=12', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=12', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest'],
+  'slow.mp4': ['-f', 'lavfi', '-i', 'testsrc2=s=640x360:r=30:d=12', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=12', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest'],
 };
 
 let a;
 before(async () => { a = await start({ make }); });
 after(() => a?.close());
 
-/** N videos side by side on N tracks for 3 seconds. Runs in the page. */
-const wall = (page) => page.evaluate((N) => {
+/** N videos side by side on N tracks. Runs in the page. */
+const wall = (page) => page.evaluate(([N, SECS]) => {
   const q = window.__qveDebug, P = q.project;
   const tracks = Array.from({ length: N }, (_, i) => ({ ...P.newTrack('media', P.EMPTY_PROJECT), id: 'T' + i }));
-  const clips = tracks.map((t, i) => P.newClip('video', t.id, 0, 3, { id: 'c' + i, media: `v${i}.mp4`, graded: false, scale: 100 / N, x: (i + 0.5) / N }));
-  q.editor.set({ project: P.normalizeProject({ ...P.EMPTY_PROJECT, canvas: { ...P.DEFAULT_CANVAS, auto: false, w: 1280, h: 720, fps: 30 }, tracks, clips }), time: 1, selection: [], past: [], future: [] });
-}, N);
+  const clips = tracks.map((t, i) => P.newClip('video', t.id, 0, SECS, { id: 'c' + i, media: `v${i}.mp4`, graded: false, scale: 100 / N, x: (i + 0.5) / N }));
+  q.editor.set({ project: P.normalizeProject({ ...P.EMPTY_PROJECT, canvas: { ...P.DEFAULT_CANVAS, auto: false, w: 1280, h: 720, fps: 30 }, tracks, clips }), time: SECS / 3, selection: [], past: [], future: [] });
+}, [N, SECS]);
 const checkWall = (file) => {
   const px = execFileSync(FFMPEG, ['-v', 'error', '-i', file, '-vf', `crop=iw:4,scale=${N}:1:flags=area,format=gray`, '-fps_mode', 'passthrough', '-f', 'rawvideo', 'pipe:1']);
-  assert.equal(px.length, N * 90, 'all frames');
-  for (const f of [0, 45, 89]) for (let i = 0; i < N; i++) assert.ok(Math.abs(px[f * N + i] - gray(i)) < 8, `frame ${f}, video ${i}: ${px[f * N + i]}, not ${gray(i)}`);
+  assert.equal(px.length, N * SECS * 30, 'all frames');
+  for (const f of [0, SECS * 15, SECS * 30 - 1]) for (let i = 0; i < N; i++) assert.ok(Math.abs(px[f * N + i] - gray(i)) < 8, `frame ${f}, video ${i}: ${px[f * N + i]}, not ${gray(i)}`);
 };
 const run = (page, name, ms) => page.evaluate(([name, ms]) => Promise.race([
   window.__qveDebug.exporter.runExport({ name, format: 'h264', resolution: 'source', quality: 'high', mute: true }, (_, l) => { window.__said = l; }).then((r) => r.done).then((j) => j.fileName ?? j.error),
@@ -107,7 +108,8 @@ test('twelve slowed clips: few processes at once, the playhead first, an export 
     await a.page.evaluate(() => window.__qveDebug.actions.seek(10.5));
     // A video: queued at once, says what it does, and finishes by itself.
     const t0 = Date.now(), { data } = await a.tool('export', { name: 'slow' });
-    assert.ok(Date.now() - t0 < 3000, 'the tool answers at once');
+    const took = Date.now() - t0;
+    assert.ok(took < 3000 * SLOW, `the tool answers at once, not after ${took} ms`);
     let early = '';
     await until('its first message', async () => /\d/.test(early = await a.page.evaluate((id) => window.__qveDebug.exportQueue.queue.get().items.find((x) => x.id === id).label, data.job_id)));
     // Sound only, meanwhile: nothing to wait for.

@@ -81,8 +81,11 @@ for (const [what, clips, cuts, nest] of [
   const now = await stills(frames), out2 = await exported('null', 'rgb24');
   frames.forEach((f, i) => assert.ok(most(was[i], now[i]) <= 1, `frame ${f}: off by ${most(was[i], now[i])}`));
   assert.ok(most(was[0], was[4]) > 40, 'the picture moves');
-  const m = most(out, out2);
-  assert.ok(m <= 2, `export off by ${m}`);
+  // One step in a picture can become a few in the compressed video, here and there. A frame drawn for another moment is off everywhere (by 2 on average).
+  const m = most(out, out2), size = W * H * 3;
+  let worst = 0;
+  for (let f = 0; f * size < out.length; f++) { let sum = 0; for (let i = f * size; i < (f + 1) * size; i++) sum += Math.abs(out[i] - out2[i]); worst = Math.max(worst, sum / size); }
+  assert.ok(m <= 8 && worst < 0.5, `export off by ${m}, the worst frame by ${worst.toFixed(3)} on average`);
 });
 
 test('a compound clip keeps playing in both its transitions', async () => {
