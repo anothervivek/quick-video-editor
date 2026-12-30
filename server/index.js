@@ -55,6 +55,15 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1',
   app.disable('x-powered-by');
   // Sound settings with many keyframes travel in the address (audiofx.js).
   const server = http.createServer({ maxHeaderSize: 1 << 20 }, app);
+  // More ports for a page in a browser (security.js): { ports } with at least `n` of them.
+  const lanes = [];
+  app.get('/api/lanes', (req, res, next) => Promise.all(Array.from({ length: Math.max(1, Math.min(40, Number(req.query.n) || 1)) }, (_, i) => (lanes[i] ??= new Promise((resolve, reject) => {
+    const extra = http.createServer({ maxHeaderSize: 1 << 20 }, app);
+    Object.assign(extra, { requestTimeout: 0, pagePort: server.address().port });
+    extra.once('error', (err) => { lanes[i] = undefined; reject(err); });
+    extra.listen(0, host, () => resolve(extra));
+  })))).then((all) => res.json({ ports: all.map((s) => s.address().port) }), next));
+  server.on('close', () => { for (const l of lanes) l?.then((s) => { s.closeAllConnections(); s.close(); }, () => {}); });
   server.requestTimeout = 0; // importing a huge file from a slow disk may take longer than Node's 5 minutes
   app.use(guard);
 

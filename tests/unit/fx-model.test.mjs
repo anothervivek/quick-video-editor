@@ -9,7 +9,8 @@ import { load } from './features-load.mjs';
 import { cubeGlb, packGlb } from './fx-model-glb.mjs';
 import { checkGlb } from '../../server/glb.js';
 
-const { parseGlb, refine, cutMesh, readPieces, around, rotation, posesOf } = await load(`
+const { parseGlb, refine, cutMesh, readPieces, around, rotation, posesOf, project } = await load(`
+  export * as project from './lib/project';
   export { parseGlb, refine } from './lib/model/glb'; export { cutMesh, readPieces } from './lib/model/chunks';
   export { around, rotation } from './lib/model/draw'; export { posesOf } from './lib/model3d';`);
 const ab = (b) => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
@@ -193,4 +194,17 @@ test('motion blur: more moments for more movement, none when still', () => {
   const bent = { ...look, bend: 0 }, b = posesOf(bent, clip({ 'model.bend': k(900), 'model.innerAt.y': k(1) }), 0.5, 30);
   assert.ok(b.length > 1 && b[0].bend < b.at(-1).bend && b[0].innerAt.y < b.at(-1).innerAt.y);
   assert.equal(bent.bend, 0);
+});
+
+test('a project file with other names for the pieces (centre, jaw) opens as the tools would read it', (t) => {
+  const { normalizeProject, newClip, newTrack, EMPTY_PROJECT, DEFAULT_MODEL } = project, tr = newTrack('media', EMPTY_PROJECT);
+  const open = (pieces) => normalizeProject(JSON.parse(JSON.stringify({ ...EMPTY_PROJECT, tracks: [tr], clips: [newClip('model', tr.id, 0, 1, { id: 'm', media: 'x.glb', model: { ...DEFAULT_MODEL, break: 0.5, pieces } })] }))).clips[0].model;
+  const seeds = [[1, 2, 3], [4, 5, 6]];
+  const m = open({ about: 'x', seeds, pieces: [{ seed: 1, centre: [6, 0, 0], jaw: true }] });
+  assert.deepEqual(m.pieces, readPieces({ seeds, pieces: [{ seed: 1, center: [6, 0, 0], part: true }] }));
+  assert.deepEqual(open(m.pieces).pieces, m.pieces, 'saved and opened again: the same');
+  const said = t.mock.method(console, 'warn', () => {});
+  const bad = open({ seeds, pieces: [{ seed: 9 }] });
+  assert.ok(!bad.pieces && bad.break === 0.5, 'only the list is left out');
+  assert.equal(said.mock.callCount(), 1);
 });

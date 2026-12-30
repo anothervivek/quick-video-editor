@@ -18,10 +18,18 @@ export function hostOk(req) {
   return LOCAL.some((h) => `${h}:${p}` === String(req.headers.host || '').toLowerCase());
 }
 
+/**
+ * A browser opens at most six connections to one address, and an export reads more videos than that at once: then
+ * the page uses more ports of this server (index.js). On those only the editor's page is let in, and only for this:
+ */
+const LANE = /^\/api\/(frames|render-export|export\/|lanes$)/;
+/** The port of the editor's page when this is one of the extra ports. */
+const pagePort = (req) => req.socket.server?.pagePort;
+
 export function originOk(req) {
   const o = req.headers.origin;
   if (o === undefined) return true;
-  const p = req.socket.localPort;
+  const p = pagePort(req) ?? req.socket.localPort;
   return LOCAL.some((h) => `http://${h}:${p}` === String(o).toLowerCase());
 }
 
@@ -37,6 +45,14 @@ export function guard(req, res, next) {
   // Other sites can't show the editor in a frame or load its files.
   res.setHeader('Content-Security-Policy', "frame-ancestors 'self'");
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  if (pagePort(req)) {
+    if (!hostOk(req) || !req.headers.origin || !originOk(req) || !LANE.test(req.path)) return res.status(403).json({ error: 'Forbidden' });
+    res.setHeader('Access-Control-Allow-Origin', req.headers.origin);
+    res.setHeader('Access-Control-Expose-Headers', 'X-Frame-Bytes, X-Frame-Count, X-Pixel-Format, X-Color');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('Access-Control-Max-Age', '7200');
+    return req.method === 'OPTIONS' ? res.status(204).end() : next();
+  }
   if (hostOk(req) && originOk(req) && siteOk(req)) return next();
   res.status(403).json({ error: 'Forbidden' });
 }

@@ -1,3 +1,4 @@
+import { openLanes } from './lib/lanes';
 import { useEffect, useRef, useState } from 'react';
 import { editor, useEditor, undo, redo, refreshMedia, refreshLuts, refreshPresets, restoreSession, saveSession } from './lib/editor';
 import {
@@ -41,6 +42,7 @@ const DESKTOP = new URLSearchParams(location.search).has('desktop');
 /** Automated snapshot run: no first-run tour or home screen unless asked for. */
 const SNAPSHOT = new URLSearchParams(location.search).has('snapshot');
 if (DESKTOP) document.documentElement.classList.add('desktop');
+openLanes();
 
 export function App() {
   const exportOpen = useEditor((s) => s.exportOpen);

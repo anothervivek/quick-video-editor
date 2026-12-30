@@ -258,10 +258,10 @@ for (const mode of ['blend', 'flow']) test(`in-between frames (${mode}): the exp
 test('in-between frames that cannot be made stop the export with a reason', async () => {
   const r = await page.evaluate(async (s) => {
     const q = __qveDebug;
+    const real = window.fetch;
+    window.fetch = (u, o) => (/\/smooth\?/.test(u) ? Promise.resolve(Response.json({ state: 'error', progress: 0, error: 'test' })) : real(u, o));
     __put(s);
-    const c = q.editor.get().project.clips[0], key = q.smooth.smoothNeed(c).key;
-    q.smooth.smoothStore.set((x) => ({ map: { ...x.map, [key]: { state: 'error', progress: 0, error: 'test' } } }));
-    try { const run = await q.exporter.runExport({ name: 'no', format: 'h264', resolution: 'source', quality: 'high', mute: true }, () => {}); await run.done; return 'exported'; } catch (e) { return e.message; }
+    try { const run = await q.exporter.runExport({ name: 'no', format: 'h264', resolution: 'source', quality: 'high', mute: true }, () => {}); await run.done; return 'exported'; } catch (e) { return e.message; } finally { window.fetch = real; }
   }, { media: 'n30.mp4', keys: [L(0, 6), L(2, 6.4)], dur: 2, extra: { smooth: 'blend' } });
   assert.match(r, /could not be made/);
 });

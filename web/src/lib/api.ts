@@ -1,3 +1,5 @@
+import { shortLane } from './lanes';
+
 export type MediaKind = 'video' | 'image' | 'audio' | 'model';
 
 export interface MediaItem {
@@ -75,11 +77,11 @@ export const api = {
   afxStart: (name: string, q: string) => post(`/api/media/${encodeURIComponent(name)}/afx?${q}`).then((r) => json<StabStatus>(r)),
 
   /** Frame-input export (the client renders every frame). */
-  renderExport: (body: unknown) => post('/api/render-export', body).then((r) => json<ExportJob>(r)),
+  renderExport: async (body: unknown) => post(await shortLane() + '/api/render-export', body).then((r) => json<ExportJob>(r)),
   // As a Blob: Chromium sends one 5 to 10 times as fast as the same bytes in an array. It is a copy, so `data` can be used again.
-  exportFrames: (id: string, data: Uint8Array) =>
-    fetch(`/api/render-export/${id}/frames`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: new Blob([data as unknown as BlobPart]) }).then((r) => json<{ ok: boolean }>(r)),
-  finishExport: (id: string) => post(`/api/render-export/${id}/finish`).then((r) => json<ExportJob>(r)),
+  exportFrames: async (id: string, data: Uint8Array) =>
+    fetch(`${await shortLane()}/api/render-export/${id}/frames`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: new Blob([data as unknown as BlobPart]) }).then((r) => json<{ ok: boolean }>(r)),
+  finishExport: async (id: string) => post(`${await shortLane()}/api/render-export/${id}/finish`).then((r) => json<ExportJob>(r)),
   framesUrl: (q: Record<string, string | number>) => '/api/frames?' + new URLSearchParams(Object.entries(q).map(([k, v]) => [k, String(v)])).toString(),
 
   session: () => fetch('/api/session').then((r) => json<unknown>(r)),
@@ -94,8 +96,8 @@ export const api = {
   deletePreset: (name: string) => fetch(`/api/presets/${encodeURIComponent(name)}`, { method: 'DELETE' }).then((r) => json(r)),
 
   startExport: (body: unknown) => post('/api/export', body).then((r) => json<ExportJob>(r)),
-  job: (id: string) => fetch(`/api/export/${id}`).then((r) => json<ExportJob>(r)),
-  cancel: (id: string) => post(`/api/export/${id}/cancel`).then((r) => json<ExportJob>(r)),
+  job: async (id: string) => fetch(`${await shortLane()}/api/export/${id}`).then((r) => json<ExportJob>(r)),
+  cancel: async (id: string) => post(`${await shortLane()}/api/export/${id}/cancel`).then((r) => json<ExportJob>(r)),
   saveLut: (name: string, ext: 'cube' | 'png', body: Blob | string) =>
     fetch(`/api/export-lut?name=${encodeURIComponent(name)}&ext=${ext}`, { method: 'POST', body }).then((r) => json<{ fileName: string }>(r)),
 

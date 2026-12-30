@@ -15,7 +15,7 @@ import { DIRS } from './paths.js';
 import { MODELS_DIR, ensureModelsDir } from './models.js';
 import { download } from './files.js';
 import { touchServed } from './cache.js';
-import { smoothStatus, startSmooth } from './smooth.js';
+import { cancelSmooth, smoothStatus, startSmooth } from './smooth.js';
 
 const BASE = 'https://storage.googleapis.com/mediapipe-models/';
 
@@ -43,5 +43,6 @@ export function registerVision(app, h) {
   app.get('/api/ai/model/:id', h(async (req, res) => res.sendFile(await ensureVisionModel(req.params.id), { maxAge: '1y' })));
   app.get('/api/media/:name/smooth', h(async (req, res) => res.json(await smoothStatus(req.params.name, req.query))));
   app.post('/api/media/:name/smooth', h(async (req, res) => res.json(await startSmooth(req.params.name, req.query))));
+  app.delete('/api/media/:name/smooth', h(async (req, res) => res.json(await cancelSmooth(req.params.name, req.query))));
   app.use('/cache/smooth', touchServed(path.join(DIRS.cache, 'smooth')), express.static(path.join(DIRS.cache, 'smooth')));
 }

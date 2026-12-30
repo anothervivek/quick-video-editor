@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { DATA, DIRS } from './paths.js';
 import { FFMPEG, FFPROBE, spawnTool, run } from './bin.js';
+import { FIRST, work } from './work.js';
 import { copyArgs } from './encoders.js';
 import { rename, writeAtomic } from './files.js';
 import { trashFile } from './native.js';
@@ -50,6 +51,7 @@ function limiter(n) {
   };
 }
 const probeSlot = limiter(6); // a folder with hundreds of new files must not start hundreds of ffprobes
+const quick = limiter(4); // pictures and waves for the library and the timeline: short, so they don't wait behind the copies (work.js)
 
 // What ffprobe said is kept between runs, so opening a big library costs nothing.
 const PROBE_FILE = path.join(DIRS.cache, 'probe.json');
@@ -256,7 +258,7 @@ export async function thumbnail(name) {
   if (info.kind === 'audio') throw Object.assign(new Error('Audio has no thumbnail'), { status: 404 });
   const out = path.join(DIRS.cache, 'thumbs', info.key + '.jpg');
   if (info.kind === 'model') return fs.existsSync(out) ? (touch(out), out) : null; // drawn by the page (saveThumbnail)
-  const still = (tmp, input, vf) => run(FFMPEG, ['-v', 'error', '-y', ...input, '-i', file, '-frames:v', '1', '-vf', vf, '-q:v', '4', tmp]);
+  const still = (tmp, input, vf) => quick(() => run(FFMPEG, ['-v', 'error', '-y', ...input, '-i', file, '-frames:v', '1', '-vf', vf, '-q:v', '4', tmp]));
   if (info.kind === 'image') {
     // No -ss here: seeking in a JPEG skips its only frame. Long, thin pictures stay a sane size.
     const k = Math.min(320 / info.width, 640 / info.height);
@@ -293,11 +295,11 @@ export async function filmstrip(name) {
   const out = path.join(DIRS.cache, 'strips', info.key + '.jpg');
   const fps = (STRIP_FRAMES / Math.max(info.duration, 0.1)).toFixed(6);
   const fast = info.duration > 60 ? ['-skip_frame', 'nokey'] : [];
-  return once(out, (tmp) => run(FFMPEG, [
+  return once(out, (tmp) => quick(() => run(FFMPEG, [
     '-v', 'error', '-y', ...fast, '-i', file,
     '-vf', `fps=${fps},scale=-2:90,tile=${STRIP_FRAMES}x1`,
     '-frames:v', '1', '-q:v', '5', tmp,
-  ]));
+  ])));
 }
 
 /**
@@ -311,19 +313,22 @@ export async function ensurePreview(name) {
   if (!info.needsProxy) return `/media/${encodeURIComponent(name)}`;
   if (info.kind === 'audio') {
     const out = path.join(DIRS.cache, 'proxy', info.key + '.m4a');
-    await once(out, (tmp) => run(FFMPEG, ['-v', 'error', '-y', '-i', file, '-vn', '-c:a', 'aac', '-b:a', '192k', '-f', 'mp4', tmp]));
+    await once(out, (tmp) => work(() => run(FFMPEG, ['-v', 'error', '-y', '-i', file, '-vn', '-c:a', 'aac', '-b:a', '192k', '-f', 'mp4', tmp]), FIRST));
     return `/cache/proxy/${info.key}.m4a`;
   }
   const out = path.join(DIRS.cache, 'proxy', info.key + '.mp4');
   const { matrix, range } = inputColor(info);
-  await once(out, async (tmp) => run(FFMPEG, [
+  await once(out, async (tmp) => {
+    const enc = await copyArgs({ w: info.width, h: info.height, rate: 20e6 });
+    return work(() => run(FFMPEG, [
     '-v', 'error', '-y', '-i', file,
     '-vf', `scale=in_color_matrix=${matrix}:in_range=${range}:flags=accurate_rnd+full_chroma_int,format=gbrp16le,` +
       'scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv420p' + evenCrop(info),
-    ...await copyArgs({ w: info.width, h: info.height, rate: 20e6 }),
+    ...enc,
     '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv',
     '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', tmp,
-  ]));
+    ]), FIRST);
+  });
   return `/cache/proxy/${info.key}.mp4`;
 }
 
@@ -362,7 +367,7 @@ export async function waveform(name) {
   if (!info.hasAudio) return { rate: WAVE_RATE, peaks: [] };
   const out = path.join(DIRS.cache, 'waves', info.key + '.json');
   await once(out, async (tmp) => {
-    const peaks = (await readPeaks(file, WAVE_RATE)).map((p) => Math.round((p / 32768) * 1000) / 1000);
+    const peaks = (await quick(() => readPeaks(file, WAVE_RATE))).map((p) => Math.round((p / 32768) * 1000) / 1000);
     fs.writeFileSync(tmp, JSON.stringify({ rate: WAVE_RATE, peaks }));
   });
   return JSON.parse(fs.readFileSync(out, 'utf8'));
@@ -426,7 +431,7 @@ export async function startProxy(name, sizeParam) {
     '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv',
     '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', tmp,
   ];
-  new Promise((resolve, reject) => {
+  work(() => new Promise((resolve, reject) => {
     const proc = spawnTool(FFMPEG, args);
     let stderr = '';
     proc.stderr.on('data', (d) => { stderr = (stderr + d).slice(-4000); });
@@ -436,7 +441,7 @@ export async function startProxy(name, sizeParam) {
     });
     proc.on('error', reject);
     proc.on('close', (code) => (code === 0 ? resolve() : reject(new Error(stderr.trim().split('\n').slice(-3).join(' | ') || `ffmpeg exited ${code}`))));
-  })
+  }))
     .then(() => rename(tmp, out))
     .then(() => { proxyJobs.delete(id); })
     .catch((err) => {

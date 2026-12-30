@@ -138,7 +138,7 @@ Select a video and turn on **Stabilize** (right panel, or the timeline toolbar).
 | Recommended | Balanced |
 | Most stable | Strongest smoothing, zooms in the most |
 
-It runs vid.stab in two passes: the camera shake is analyzed once per file (about 2× the clip's length at 1080p), then a steadied copy is rendered per strength (cached in `.cache/stab`). The player shows the original until the copy is ready, then switches. Export waits for any clip that is still stabilizing.
+It runs vid.stab in two passes: the camera shake is analyzed once per file (about 2× the clip's length at 1080p), then a steadied copy is rendered per strength (cached in `.cache/stab`). The player shows the original until the copy is ready, then switches. An export waits by itself for clips that are still being prepared (steadied, reversed, smooth slow motion).
 
 ## Folders
 | Folder | What goes there |

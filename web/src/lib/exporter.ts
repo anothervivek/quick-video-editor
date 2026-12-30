@@ -19,7 +19,8 @@ import { prepareSources } from './sources';
 import { ReadLayout, Renderer } from './renderer';
 import { loadSticker } from './stickers';
 import { exportSegmenter, needsMatte } from './matte';
-import { smoothReady, smoothSource } from './ai/smooth';
+import { smoothSource } from './ai/smooth';
+import { copiesReady } from './copies';
 import { FrameStream, RemapReader, lastFrame, readRate } from './frame-stream';
 import { flattenProject } from './compound';
 
@@ -205,8 +206,9 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
   // Clips inside compound clips at timeline time; disabled clips left out.
   const flat = flattenProject(p);
   checkMedia(s, flat, from, to, opts);
-  // In-between frames still being made: wait for them, never write the plain ones instead.
-  if (!audioOnly) await smoothReady(decodeList(p, s.media).filter((x) => x.to > from && x.from < to).map((x) => x.clip), (q) => onProgress(0, `Drawing in-between frames ${Math.round(q * 100)}%`), signal);
+  // Reversed, steadied and in-between frames still being made: wait for them, never write the plain ones instead.
+  const during = (hidden: boolean) => decodeList(p, s.media, hidden).filter((x) => x.to > from && x.from < to).map((x) => x.clip);
+  await copiesReady(audioOnly ? [] : during(false), opts.mute ? [] : during(true), (_, label) => onProgress(0, label), signal);
 
   // Chosen now: the edit may change while this runs.
   const copies = new Map(decodeList(p, s.media).map((x) => [x.clip, smoothSource(x.clip)]));

@@ -23,6 +23,9 @@ if (isWin) app.setAppUserModelId('co.quickvideoeditor.app');
 // PCs without a usable graphics card (virtual machines) can still draw the preview, slowly. Chromium calls
 // this unsafe because of unknown websites; this window only ever shows our own page.
 if (!isMac) app.commandLine.appendSwitch('enable-unsafe-swiftshader');
+// Chromium opens six connections to one address. With that many videos on screen an export's own frames could never
+// be sent. For every port of this computer; in a browser the page uses more ports instead (web/src/lib/lanes.ts).
+app.commandLine.appendSwitch('ignore-connections-limit', 'localhost,127.0.0.1');
 
 // A build under another name (npm run dist:fx) sits beside the real app: its own files, port and MCP address.
 const NAME = app.getName();

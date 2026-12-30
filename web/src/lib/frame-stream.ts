@@ -6,6 +6,7 @@
 
 import { api, MediaItem } from './api';
 import { TIE } from './anim';
+import { longLane } from './lanes';
 import type { YuvFrame } from './renderer';
 import type { smoothSource } from './ai/smooth';
 
@@ -49,7 +50,12 @@ export class FrameStream {
   }
 
   private async run() {
-    const res = await fetch(this.url, { signal: this.abort.signal });
+    const lane = await longLane();
+    try { await this.read(lane.base + this.url); } finally { lane.free(); }
+  }
+
+  private async read(url: string) {
+    const res = await fetch(url, { signal: this.abort.signal });
     if (!res.ok || !res.body) {
       const body = await res.json().catch(() => ({}));
       throw new Error(body.error || `Couldn't read video frames (${res.status})`);

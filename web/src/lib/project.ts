@@ -4,6 +4,7 @@
 // Everything here is pure so the timeline, preview and exporter agree.
 
 import { DEFAULT_PARAMS, type GradeParams } from './grade';
+import { readPieces } from './model/chunks';
 import { normalizeShaders, type InputRef, type ShaderDef } from './shaders';
 
 export type TrackType = 'media' | 'text' | 'audio' | 'effect';
@@ -811,6 +812,13 @@ export function normalizeProject(raw: Partial<Project> | undefined): Project {
 const TRACK_TYPES: TrackType[] = ['media', 'text', 'audio', 'effect'];
 const CLIP_KINDS: ClipKind[] = ['video', 'image', 'text', 'audio', 'sticker', 'effect', 'compound', 'shader', 'model'];
 
+/** Pieces of a file made elsewhere may use other names (centre, jaw): the same reading as for the assistant's tools. A list that can't be read is left out. */
+function normalizeModel(raw: Partial<ModelLook> | undefined): ModelLook {
+  const m: ModelLook = { ...DEFAULT_MODEL, ...raw };
+  if (m.pieces) try { m.pieces = readPieces(m.pieces); } catch (e) { console.warn(`3D pieces left out: ${(e as Error).message}`); delete m.pieces; }
+  return m;
+}
+
 function normalizeKeyframes(raw: unknown): Record<string, Keyframe[]> {
   if (!isObj(raw)) return {};
   const out: Record<string, Keyframe[]> = {};
@@ -850,7 +858,7 @@ function normalizeTracks(rawTracks: Track[] | undefined, rawClips: Clip[] | unde
       x: num(c.x, 0.5), y: num(c.y, 0.5), scale: num(c.scale, 100), rotation: num(c.rotation, 0), opacity: num(c.opacity, 100, 0, 100), volume: num(c.volume, 100, 0),
       speed: finite(c.speed) && c.speed > 0 ? c.speed : 1, curve, fadeIn: num(c.fadeIn, 0, 0), fadeOut: num(c.fadeOut, 0, 0),
       transition: isObj(tr) && tr.id && finite(tr.dur) && tr.dur > 0 ? tr : null,
-      ...(c.kind === 'model' ? { model: { ...DEFAULT_MODEL, ...c.model } } : {}),
+      ...(c.kind === 'model' ? { model: normalizeModel(c.model) } : {}),
       text: c.kind === 'text' ? { ...DEFAULT_TEXT, ...c.text } : undefined,
       crop: { ...DEFAULT_CROP, ...c.crop }, mask: { ...DEFAULT_MASK, ...c.mask }, chroma: { ...DEFAULT_CHROMA, ...c.chroma },
       adjust: {

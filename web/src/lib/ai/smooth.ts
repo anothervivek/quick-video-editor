@@ -7,15 +7,16 @@
 // engine (preview) and the exporter which file to read.
 
 import { createStore, useStore } from '../store';
-import { editor, toast } from '../editor';
+import { editor, rootProject, toast } from '../editor';
 import { Clip, clipDur, remapped } from '../project';
-import { ensureStab, stabKey, stabUrl } from '../stabilize';
-import { pictures, shownAs } from '../inputs';
+import { stabUrl } from '../stabilize';
+import { decodeList, shownAs } from '../inputs';
 import { sourceSpan, speedAt, sourceTimeAt } from '../anim';
 
 export interface SmoothStatus {
   state: 'none' | 'waiting' | 'running' | 'done' | 'error';
   progress: number;
+  queued?: boolean; // running, but other copies are made first
   url?: string;
   offset?: number; // source time of the copy's time 0
   fps?: number; // copy frame rate
@@ -104,23 +105,34 @@ function findNeed(c: Clip): SmoothNeed | null {
 const setStatus = (key: string, st: SmoothStatus) => store.set((s) => ({ map: { ...s.map, [key]: st } }));
 const polling = new Set<string>();
 const enc = encodeURIComponent;
+const urlOf = (media: string, need: SmoothNeed) => `/api/media/${enc(media)}/smooth?${need.query}`;
+/** Copies being made, to stop them once no clip needs them. */
+const making = new Map<string, { media: string; need: SmoothNeed }>();
+const dropped = new Set<string>();
+/** Copies an export waits for, whatever happens to the edit. */
+const held = new Map<string, number>();
 
-async function poll(media: string, need: SmoothNeed) {
+/** Who needs a copy before the others: the playhead or an export (server/smooth.js). */
+type Now = '' | '1' | 'export';
+
+async function poll(media: string, need: SmoothNeed, now: Now) {
   if (polling.has(need.key)) return;
   polling.add(need.key);
-  const url = `/api/media/${enc(media)}/smooth?${need.query}`;
-  const call = async (method: string) => {
-    const res = await fetch(url, { method });
+  making.set(need.key, { media, need });
+  const url = urlOf(media, need);
+  const call = async (method: string, more = '') => {
+    const res = await fetch(url + more, { method });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(body.error || `Request failed (${res.status})`);
     return body as SmoothStatus;
   };
   try {
-    let st = await call('POST');
+    let st = await call('POST', now && `&now=${now}`);
     setStatus(need.key, st);
     while (st.state === 'running') {
       await new Promise((r) => setTimeout(r, 600));
       st = await call('GET');
+      if (st.state === 'none' && !dropped.has(need.key)) st = await call('POST'); // stopped, and wanted again
       setStatus(need.key, st);
     }
     if (st.state === 'error') toast(`Couldn't make smooth slow motion for ${media}`);
@@ -128,17 +140,53 @@ async function poll(media: string, need: SmoothNeed) {
     setStatus(need.key, { state: 'error', progress: 0, error: (err as Error).message });
   } finally {
     polling.delete(need.key);
+    making.delete(need.key);
   }
 }
 
 /** Start (or keep watching) the copy a clip needs. A stabilized clip waits for its steady copy first. */
-export function ensureSmooth(c: Clip) {
+export function ensureSmooth(c: Clip, now: Now = '') {
   const need = smoothNeed(c);
   if (!need || !c.media) return;
+  dropped.delete(need.key);
   const st = store.get().map[need.key];
   if (st?.state === 'done' || st?.state === 'error' || st?.state === 'running') return;
   if (need.stab && !stabUrl(c)) { if (st?.state !== 'waiting') setStatus(need.key, { state: 'waiting', progress: 0 }); return; }
-  poll(c.media, need);
+  poll(c.media, need, now);
+}
+
+/** Try a copy that failed again. */
+export function retrySmooth(c: Clip) {
+  const need = smoothNeed(c);
+  if (!need) return;
+  store.set((s) => { const map = { ...s.map }; delete map[need.key]; return { map }; });
+  ensureSmooth(c);
+}
+
+let wanted = '';
+/** The clips at the playhead: their copies are made before the others. */
+export function wantNow(clips: Clip[]) {
+  const open = clips.flatMap((c) => { const need = smoothNeed(c); return need && !['done', 'error'].includes(store.get().map[need.key]?.state ?? '') ? [{ c, need }] : []; });
+  const key = open.map((x) => x.need.key).join();
+  if (key === wanted) return;
+  wanted = key;
+  for (const { c, need } of open) first(c, need, '1');
+}
+function first(c: Clip, need: SmoothNeed, now: Now) {
+  if (polling.has(need.key)) { dropped.delete(need.key); fetch(`${urlOf(c.media!, need)}&now=${now}`, { method: 'POST' }).catch(() => {}); } else ensureSmooth(c, now);
+}
+
+/** Stop making copies that no clip of the edit needs any more. */
+function dropUnneeded() {
+  const s = editor.get();
+  if (!making.size || rootProject(s.project) !== s.project) return; // inside a compound clip the rest of the edit isn't seen
+  const needed = new Set(held.keys());
+  for (const { clip } of decodeList(s.project, s.media, true)) { const n = smoothNeed(clip); if (n) needed.add(n.key); }
+  for (const [key, { media, need }] of making) {
+    if (needed.has(key) || dropped.has(key)) continue;
+    dropped.add(key);
+    fetch(urlOf(media, need), { method: 'DELETE' }).catch(() => {});
+  }
 }
 
 /** Status of a clip's smooth copy, or null if it needs none. */
@@ -157,28 +205,17 @@ export function smoothSource(c: Clip): { url: string; offset: number; fps: numbe
   return { url: st.url, offset: st.offset ?? need.from, fps: st.fps ?? 30, frames: need.frames, stab: need.stab };
 }
 
-/** Clips whose smooth copy isn't ready (the export waits for them). */
-export function pendingSmooth(clips: Clip[]): Clip[] {
-  return clips.filter((c) => { const st = smoothOf(c); return st !== null && st.state !== 'done' && st.state !== 'error'; });
-}
-
-/**
- * Resolves when every clip that wants in-between frames has them (making them if needed), and fails
- * when they can't be made: an export must not quietly show the plain frames.
- */
-export async function smoothReady(clips: Clip[], report: (p: number) => void = () => {}, signal?: AbortSignal) {
-  const want = clips.filter((c) => smoothNeed(c));
-  for (;;) {
-    if (signal?.aborted) throw new Error('canceled');
-    for (const c of want) { ensureStab(c); ensureSmooth(c); }
-    const all = want.map((c) => smoothOf(c)!);
-    const i = all.findIndex((st) => st.state === 'error');
-    const unsteady = want.find((c) => c.stabilize !== 'off' && editor.get().stab[stabKey(c.media!, c.stabilize)]?.state === 'error');
-    if (i >= 0 || unsteady) throw new Error(`The in-between frames of “${(unsteady ?? want[i]).media}” could not be made. Try again, or turn smooth slow motion off, in the clip's Speed tab.`);
-    if (all.every((st) => st.state === 'done')) return;
-    report(all.reduce((n, st) => n + (st.state === 'done' ? 1 : st.progress), 0) / all.length);
-    await new Promise((r) => setTimeout(r, 200));
+/** An export needs these copies: they go first and are not stopped when the edit changes. Returns how to let go. */
+export function holdSmooth(clips: Clip[]): () => void {
+  const needs = new Map<string, SmoothNeed>();
+  for (const c of clips) {
+    const need = smoothNeed(c);
+    if (!need || needs.has(need.key)) continue;
+    needs.set(need.key, need);
+    held.set(need.key, (held.get(need.key) ?? 0) + 1);
+    if (store.get().map[need.key]?.state !== 'done') first(c, need, 'export');
   }
+  return () => { for (const k of needs.keys()) { const n = held.get(k)! - 1; if (n) held.set(k, n); else held.delete(k); } };
 }
 
 export const useSmoothMap = () => useStore(store, (s) => s.map);
@@ -188,7 +225,7 @@ export const smoothStore = store;
 let lastClips: Clip[] | null = null;
 let lastStab: unknown = null;
 let lastMedia: unknown = null;
-let calm: ReturnType<typeof setTimeout> | undefined;
+let calm: ReturnType<typeof setTimeout> | undefined, tidy: ReturnType<typeof setTimeout> | undefined;
 editor.subscribe(() => {
   const s = editor.get();
   if (s.project.clips === lastClips && s.stab === lastStab && s.media === lastMedia) return;
@@ -196,10 +233,14 @@ editor.subscribe(() => {
   lastStab = s.stab;
   lastMedia = s.media;
   clearTimeout(calm);
+  clearTimeout(tidy);
+  tidy = setTimeout(dropUnneeded, 1500);
   const slow = (list: Clip[]) => list.some((c) => c.smooth && c.smooth !== 'off');
   if (!slow(s.project.clips) && !Object.values(s.project.compounds ?? {}).some((q) => slow(q.clips))) return;
-  const clips = pictures(s.project).map((x) => x.clip);
-  for (const c of clips) if (c.smooth && c.smooth !== 'off' && !remapped(c)) ensureSmooth(c);
+  // The clips that show and what shaders read: mattes and hidden sources too.
+  const wants = () => { const e = editor.get(); return decodeList(e.project, e.media).map((x) => x.clip).filter((c) => c.smooth && c.smooth !== 'off'); };
+  const clips = wants();
+  for (const c of clips) if (!remapped(c)) ensureSmooth(c);
   // Time keys are dragged about: start when they have been left alone for a moment.
-  if (clips.some((c) => c.smooth && c.smooth !== 'off' && remapped(c))) calm = setTimeout(() => { for (const { clip: c } of pictures(editor.get().project)) if (remapped(c)) ensureSmooth(c); }, 700);
+  if (clips.some(remapped)) calm = setTimeout(() => { for (const c of wants()) if (remapped(c)) ensureSmooth(c); }, 700);
 });

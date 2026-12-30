@@ -18,7 +18,7 @@ import { masterGain, previewLevels, trackGain } from './audio/mix';
 import { forgetSound, lag, onLoaded, stopVoices, syncVoices } from './audio/voices';
 import { masterClip } from './audio/master';
 import './audio';
-import { ensureSmooth, smoothSource, smoothStore } from './ai/smooth';
+import { ensureSmooth, smoothSource, smoothStore, wantNow } from './ai/smooth';
 import { FramePool, FrameSource, PoolFrame, lastFrame as endFrame, readRate } from './frame-stream';
 import { proxyUrlFor } from './proxy';
 import { TIE, sourceTimeAt, speedAt } from './anim';
@@ -547,14 +547,15 @@ function sync(t: number) {
   const voiced = syncVoices(p, t, sounding ? clock.base + (performance.now() - clock.t0) / 1000 : t, sounding, jumped, s.loop ? projectDuration(p) : Infinity,
     audioCtx ? { ctx: audioCtx, bus: (track) => busFor(track)?.input ?? null } : null);
 
-  const backwards: Parameters<typeof readAhead>[0] = [];
+  const backwards: Parameters<typeof readAhead>[0] = [], here: Clip[] = [];
   for (const x of decodeList(s.project, s.media, true)) {
     const c = x.clip;
     const heard = heardAs(p, c); // its sound: inside a compound clip cut to what that shows, at its volume
     const active = t >= x.from && t < x.to;
     const upcoming = !active && clock.playing && ((x.from > t && x.from - t < PREROLL) || wrap + x.from < PREROLL);
     if ((!active && !upcoming) || !hasSource(c) || voiced(c)) continue;
-    ensureSmooth(c); // in-between frames of mattes and of clips inside compound clips: nothing else asks for them
+    if (active && c.smooth && c.smooth !== 'off') here.push(c);
+    ensureSmooth(c); // in-between frames, should nothing have asked for them yet
     const sl = slotFor(c);
     if (!sl) continue;
     sl.used = used;
@@ -635,6 +636,7 @@ function sync(t: number) {
     }
   }
   readAhead(backwards);
+  wantNow(here);
   // Elements the playhead left: quiet, and only the latest few stay (each holds a decoder and its frames).
   const idle = [...slots.values()].filter((sl) => sl.used !== used);
   for (const sl of idle) {
@@ -677,7 +679,6 @@ const forward = (speed: number) => speed >= 0.06 && speed <= 16;
 
 function driveRemap(c: Clip, sl: Slot, local: number, speed: number, target: number, still: number, item: MediaItem | undefined) {
   const { o } = sl, m = o.el;
-  ensureSmooth(c); // also inside compound clips
   if (!m.muted) m.muted = true; // silent: its clock needn't wait for the sound card
   const one = 1 / (sl.fps || item?.fps || 30);
   if (!clock.playing) {
