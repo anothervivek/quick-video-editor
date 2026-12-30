@@ -270,7 +270,9 @@ export function parseGlb(buf: ArrayBuffer): ModelMesh {
     const last = out.groups[out.groups.length - 1];
     if (last && last.image === p.image && last.alpha === p.alpha && last.cutoff === p.cutoff) last.count += p.idx.length;
     else out.groups.push({ start: at, count: p.idx.length, image: p.image, alpha: p.alpha, cutoff: p.cutoff });
-    if (p.names.length) out.parts.push({ names: p.names, start: at, count: p.idx.length });
+    const run = out.parts[out.parts.length - 1];
+    if (run && run.names === p.names && run.start + run.count === at) run.count += p.idx.length;
+    else if (p.names.length) out.parts.push({ names: p.names, start: at, count: p.idx.length });
     v += p.pos.length / 3;
     at += p.idx.length;
   }
