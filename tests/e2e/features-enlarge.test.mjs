@@ -5,7 +5,7 @@ import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { SLOW, build, launch, settled } from './app.mjs';
+import { NO_GRAPHICS, SLOW, build, launch, settled } from './app.mjs';
 import { FFMPEG, FFPROBE } from '../../server/bin.js';
 import { MEDIA } from './media.mjs';
 
@@ -45,7 +45,7 @@ test('a clip enlarged in place, and undone in one step', async (t) => {
   assert.deepEqual(a.errors, []);
 });
 
-test('AV1: an MP4 this app can read again', async () => {
+test('AV1: an MP4 this app can read again', { skip: NO_GRAPHICS }, async () => {
   const { page } = a;
   await settled(page);
   const r = await page.evaluate(() => window.__qveDebug.mcp.runTool('export', { format: 'av1', name: 'av1 test', wait_seconds: 200 }));

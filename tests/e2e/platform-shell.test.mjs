@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
-import { launch, build, settled, ROOT, SLOW } from './app.mjs';
+import { launch, build, settled, ROOT, NO_GRAPHICS, SLOW } from './app.mjs';
 
 /** With QVE_TEST_SHOTS=/folder, save what is on the screen: the window with the buttons Windows draws in it. */
 function shot(name) {
@@ -37,7 +37,7 @@ test('the page knows the computer it runs on', async () => {
     const edge = process.platform === 'win32' ? 12 : 0;
     assert.ok(at.x >= area.x - edge && at.y >= area.y - edge && at.x + at.width <= area.x + area.width + edge && at.y + at.height <= area.y + area.height + edge, `window ${JSON.stringify(at)} on ${JSON.stringify(area)}`);
     // The parts of the page that need WebGL2 have it (software drawing on machines without a graphics card).
-    assert.ok(await a.page.evaluate(() => !!document.createElement('canvas').getContext('webgl2')));
+    if (!NO_GRAPHICS) assert.ok(await a.page.evaluate(() => !!document.createElement('canvas').getContext('webgl2')));
     await wait(1000);
     shot('home');
     await a.page.evaluate(() => __qveDebug.appState.app.set({ homeOpen: false, tourOpen: false }));

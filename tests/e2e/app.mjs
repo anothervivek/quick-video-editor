@@ -13,6 +13,8 @@ export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 
 /** CI machines have no graphics card and slow disks: everything takes much longer there. */
 export const SLOW = process.env.CI ? 4 : 1;
+/** `skip` for tests that draw, on a machine that can't (see build.yml). */
+export const NO_GRAPHICS = process.env.QVE_NO_GRAPHICS ? 'no graphics on this machine' : false;
 
 const freePort = () => new Promise((resolve, reject) => {
   const s = net.createServer();

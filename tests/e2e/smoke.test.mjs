@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { launch, build, settled, SLOW } from './app.mjs';
+import { launch, build, settled, NO_GRAPHICS, SLOW } from './app.mjs';
 
 test('starts clean with no errors', async () => {
   const a = await launch();
@@ -33,7 +33,7 @@ test('import, edit, undo and redo', async () => {
   } finally { await a.close(); }
 });
 
-test('exports a short range', async () => {
+test('exports a short range', { skip: NO_GRAPHICS }, async () => {
   const a = await launch({ media: ['landscape.mp4'] });
   try {
     await build(a.page, ['landscape.mp4']);

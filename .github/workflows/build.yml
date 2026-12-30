@@ -64,6 +64,9 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - name: Get Electron
         run: node node_modules/electron/install.js
+      - name: The AI runtime for Intel Macs
+        if: ${{ matrix.name == 'Mac Intel' }}
+        run: node scripts/intel-mac.mjs
 
       - run: npm run check
       - run: npm run build
@@ -87,7 +90,6 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           if [ "${{ matrix.name }}" = "Mac Intel" ]; then
-            node scripts/intel-mac.mjs
             npx electron-builder --mac dmg --x64 --publish never
           else
             npx electron-builder --publish never
@@ -108,6 +110,9 @@ jobs:
       - name: Tests in the packaged app
         if: ${{ !cancelled() && steps.package.outcome == 'success' && env.QVE_TEST_APP != '' }}
         run: node --test --test-concurrency=1 --test-timeout=600000 tests/e2e/smoke.test.mjs tests/e2e/platform-shell.test.mjs tests/e2e/features-enlarge.test.mjs
+        env:
+          # GitHub's Intel Macs are virtual and have no WebGL2: what draws is skipped there. Run it on a Mac: QVE_TEST_APP=<the app's program>.
+          QVE_NO_GRAPHICS: ${{ matrix.name == 'Mac Intel' && '1' || '' }}
       - name: The packaged app updates itself
         if: ${{ !cancelled() && steps.package.outcome == 'success' && env.QVE_TEST_APP != '' }}
         run: |
