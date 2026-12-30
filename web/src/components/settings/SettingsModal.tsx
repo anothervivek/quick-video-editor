@@ -98,10 +98,10 @@ function Preview() {
   return (
     <>
       <h3>Preview</h3>
-      <Row label="Preview quality" hint="Lower quality plays heavy edits more smoothly. Export is always full quality.">
+      <Row label="Preview quality" hint="Auto draws what your screen can show, and less for a moment when a heavy part plays. Export is always full quality.">
         <Segmented value={quality} onChange={setQuality} options={QUALITY.map((q) => ({ value: q.value, label: q.label }))} />
       </Row>
-      <Row label="Proxy files" hint={`Light copies of big videos for smooth playback (${PROXY_SIZE[quality]} px at ${quality} quality). Only the preview uses them; exports use your original files.`}>
+      <Row label="Proxy files" hint={`Light copies of big videos for smooth playback (${PROXY_SIZE[quality === 'auto' ? 'full' : quality]} px at ${quality} quality). Only the preview uses them; exports use your original files.`}>
         <Segmented value={policy} onChange={(v) => updateSettings({ proxies: v })} options={[{ value: 'auto', label: 'For 4K and up' }, { value: 'always', label: 'For all videos' }, { value: 'off', label: 'Off' }]} />
       </Row>
       {(running.length > 0 || ready.length > 0) && (

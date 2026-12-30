@@ -47,6 +47,10 @@ export function clipSummary(c: Clip): Record<string, unknown> {
   else if (c.effect) { o.effect = c.effect.id; if (isShaderId(c.effect.id)) o.shader = c.effect; }
   if (c.model) o.model = c.model.pieces ? { ...c.model, pieces: `${c.model.pieces.seeds.length} seeds` } : c.model;
   if (c.shutter) o.shutter = c.shutter;
+  if (c.echo) o.echo = c.echo;
+  if (c.shake) o.shake = c.shake;
+  if (c.mirrorEdges) o.mirrorEdges = true;
+  if (c.matte) { const { strokes, ...m } = c.matte; o.matte = strokes?.length ? { ...m, strokes: strokes.map((s) => ({ add: s.add, t: s.t, r: s.r })) } : m; }
   if (c.matteMedia) o.matteMedia = c.matteMedia;
   if (c.x !== 0.5 || c.y !== 0.5) { o.x = r3(c.x); o.y = r3(c.y); }
   if (c.scale !== 100) o.scale = r3(c.scale);

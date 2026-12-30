@@ -33,9 +33,14 @@ function parseRate(rate) {
   return d ? n / d : n;
 }
 
+const sha = (s) => crypto.createHash('sha1').update(s).digest('hex').slice(0, 16);
+/** What a file is found by: its place in the data folder, not where that folder is, so a moved or copied folder keeps its copies. */
 function cacheKey(file, stat) {
-  return crypto.createHash('sha1').update(`${file}|${stat.size}|${stat.mtimeMs}`).digest('hex').slice(0, 16);
+  const inside = path.relative(DATA, file);
+  return sha(`${inside.startsWith('..') || path.isAbsolute(inside) ? file : inside.split(path.sep).join('/')}|${stat.size}|${Math.floor(stat.mtimeMs / 1000)}`);
 }
+/** The key up to 0.9.0. Copies made under it are still good: `info.key` names them, `info.id` finds the info. */
+const oldKey = (file, stat) => sha(`${file}|${stat.size}|${stat.mtimeMs}`);
 
 /** Run at most `n` of the given jobs at once. */
 function limiter(n) {
@@ -64,7 +69,7 @@ function loadProbes() {
   probeCache = new Map();
   try {
     const saved = JSON.parse(fs.readFileSync(PROBE_FILE, 'utf8'));
-    if (saved.version === PROBE_VERSION) for (const info of saved.items) probeCache.set(info.key, info);
+    if (saved.version === PROBE_VERSION) for (const info of saved.items) probeCache.set(info.id ?? info.key, info);
   } catch { /* first run, or unreadable: probe again */ }
   return probeCache;
 }
@@ -77,15 +82,22 @@ function saveProbes() {
   }, 1500).unref();
 }
 
-/** ffprobe a file and return the facts the editor needs. Cached by path, size and mtime. */
+/** ffprobe a file and return the facts the editor needs. Cached by name, size and date. */
 export async function probe(file) {
   const stat = fs.statSync(file);
   const key = cacheKey(file, stat);
   const cache = loadProbes();
   if (!cache.has(key)) {
+    const known = cache.get(oldKey(file, stat));
+    if (known && !known.id) {
+      cache.delete(known.key);
+      cache.set(key, { ...known, id: key });
+      saveProbes();
+      return cache.get(key);
+    }
     const job = probeSlot(() => probeFile(file, stat, key));
     cache.set(key, job);
-    job.then((info) => { cache.set(key, info); saveProbes(); }, () => cache.delete(key));
+    job.then((info) => { info.id = key; cache.set(key, info); saveProbes(); }, () => cache.delete(key));
   }
   return cache.get(key);
 }

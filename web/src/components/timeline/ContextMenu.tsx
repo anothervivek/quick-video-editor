@@ -9,9 +9,11 @@ import {
   toggleMirror, toggleReverse,
 } from '../../lib/timeline-actions';
 import { Popover } from './Popover';
+import { askRender } from '../../lib/prerender';
+import { useRendering } from './Rendered';
 import { AudioSubmenu, GainPopover } from './AudioMenu';
 import { hasSound } from '../../lib/audio/mix';
-import { Eye, EyeOff, FolderOpen, Group, Layers, Link2Off, Ungroup } from 'lucide-react';
+import { Eye, EyeOff, Gauge, FolderOpen, Group, Layers, Link2Off, Ungroup } from 'lucide-react';
 import { groupClips, ungroupClips } from '../../lib/groups';
 import { breakCompound, makeCompound, openCompound } from '../../lib/compound';
 import { CLIP_COLORS, setClipColor, setClipsEnabled } from '../../lib/track-tools';
@@ -42,6 +44,7 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
   const run = (fn: () => void) => () => { fn(); onClose(); };
   const anchor = { x: menu.x, y: menu.y };
   const [gain, setGain] = useState(false);
+  const rendering = useRendering();
   if (gain) return <GainPopover anchor={anchor} clips={sel.filter(hasSound)} onClose={onClose} />;
 
   if (!menu.clip || !sel.length) {
@@ -49,6 +52,7 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
       <Popover anchor={anchor} onClose={onClose} className="tlx-menu" placement="point">
         <Item icon={<ClipboardPaste size={14} />} label="Paste here" keys={shortcutLabel('paste')} onClick={run(() => pasteClips(menu.t))} disabled={!canPaste()} />
         <Item icon={<Flag size={14} />} label="Add a marker here" onClick={run(() => addMarker(menu.t))} />
+        <Item icon={<Gauge size={14} />} label={rendering ? 'Stop rendering the preview' : 'Render preview of everything'} onClick={run(askRender)} disabled={!clips.length} />
       </Popover>
     );
   }
@@ -76,6 +80,7 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
         keys={shortcutLabel('toggleEnabled')}
         onClick={run(() => setClipsEnabled())}
       />
+      {visual.length + sel.filter((c) => c.kind === 'effect').length > 0 && <Item icon={<Gauge size={14} />} label={rendering ? 'Stop rendering the preview' : 'Render preview (plays smoothly)'} onClick={run(askRender)} />}
       <div className="tlx-menu-speed ed-colors">
         <span>Label</span>
         <button className={'ed-swatch none' + (sel.every((c) => !c.color) ? ' on' : '')} title="No label" onClick={run(() => setClipColor(selection, null))} />

@@ -8,7 +8,7 @@ import { dnd } from '../Timeline';
 import { fmtTime } from '../Controls';
 import { PanelHead } from './PanelHead';
 import { PreviewCard } from './PreviewCard';
-import { LabButton, MineCards, useMine } from '../fx/MineCards';
+import { LabButton, MineCards, useLooks, useMine } from '../fx/MineCards';
 import './Library.css';
 
 /** Transitions library: looping previews; click applies at the cut you mean. */
@@ -27,9 +27,10 @@ export function TransitionsPanel() {
   const used = target?.to.transition?.id ?? null;
   const withTransition = cuts.filter((k) => k.to.transition).length;
 
-  const mine = useMine(['transition']);
+  const mine = useMine(['transition']), looks = useLooks(['transition']);
   const q = query.trim().toLowerCase();
   const myShown = mine.filter((d) => (!category || category === 'Mine') && (!q || d.name.toLowerCase().includes(q)));
+  const film = looks.filter((d) => !category && (!q || d.name.toLowerCase().includes(q)));
   const shown = TRANSITIONS.filter((t) => (!category || t.category === category) && (!q || t.name.toLowerCase().includes(q) || t.category.toLowerCase().includes(q)));
 
   return (
@@ -59,6 +60,7 @@ export function TransitionsPanel() {
           {TRANSITION_CATEGORIES.map((c) => <button key={c} className={category === c ? 'on' : ''} onClick={() => setCategory(category === c ? null : c)}>{c}</button>)}
         </div>
         {myShown.length > 0 && <section className="lib-group">{!category && <h3>Mine</h3>}<MineCards list={myShown} on={used} /></section>}
+        {film.length > 0 && <section className="lib-group"><MineCards list={film} on={used} /></section>}
         <div className="lib-grid">
           {shown.map((t) => (
             <PreviewCard
@@ -73,7 +75,7 @@ export function TransitionsPanel() {
             />
           ))}
         </div>
-        {!shown.length && !myShown.length && <p className="hint inline">No transitions match “{query}”.</p>}
+        {!shown.length && !myShown.length && !film.length && <p className="hint inline">No transitions match “{query}”.</p>}
         {cuts.length > 0 && (
           <section className="lib-all">
             <div className="row">

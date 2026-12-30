@@ -53,6 +53,8 @@ import * as remap from './lib/time-remap';
 import * as copies from './lib/copies';
 import * as smooth from './lib/ai/smooth';
 import { renderFrame } from './components/viewer/snapshot';
+import * as playstats from './lib/playstats';
+import * as prerender from './lib/prerender';
 import * as viewState from './components/viewer/viewState';
 
 (window as unknown as { __qveDebug: unknown }).__qveDebug = {
@@ -60,5 +62,5 @@ import * as viewState from './components/viewer/viewState';
   appState, settings, keymap, exportQueue, proxy, compose, model3d, textStyles, stickers, animations,
   library, layouts, templates, audioFx, audioActions, color, looks, filters, busy, mcp, editing, transcript, multicam, capture, versions,
   review: { comments, check, script, safezones, duplicates, nle }, viewState,
-  remap, smooth, copies, renderFrame, shaderDefs, shaderCompile, shaderSource, sources, inputs, snapshot, anim, compound,
+  remap, smooth, copies, renderFrame, shaderDefs, shaderCompile, shaderSource, sources, inputs, snapshot, anim, compound, playstats, prerender,
 };

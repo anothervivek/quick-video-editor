@@ -9,6 +9,7 @@
 //     filter:     LUT over the composite (filter layers)
 //   -> vignette + grain -> screen (or a read-back buffer for export)
 
+import type { GpuMeter } from './gpu-meter';
 import { Lut3D } from './lut';
 import type { BlendMode, Box, Chroma, Crop, Mask } from './project';
 import { VIGNETTE_GLSL } from '../../../shared/vignette.js';
@@ -49,12 +50,16 @@ uniform float uLutSize;
 uniform float uClipLutSize;
 uniform bool uUseMatte;
 uniform bool uMatteRaw; // a ready-made matte: used as it is
+uniform bool uMatteOnly;
+uniform vec4 uTint;
+uniform vec2 uMatteEdge;
 uniform bool uHdr; // light above 1 passes the LUTs
 uniform bool uUseClipLut;
 uniform vec2 uTexel;
 uniform float uSharpen;
 uniform bool uGrade;
 uniform vec2 uFlip;
+uniform vec2 uRoom; // how much larger than its box the clip is drawn (mirrored past the edges)
 uniform vec4 uCrop; // l t r b
 uniform float uSplit; // grade only right of this x (device px)
 uniform bool uChroma;
@@ -111,6 +116,12 @@ float maskAlpha(vec2 q) {
 }
 // The person mask is small (the model sees 256 px): scale it up guided by the
 // full-size picture (joint bilateral), so its edge follows the person's outline.
+float edged(float m, vec2 e, float a, float b) { float mid = (a + b) * 0.5 + e.x * 0.42, half_ = (b - a) * 0.5 * (1.0 + e.y); return smoothstep(mid - half_, mid + half_, m); }
+float wideMatte(vec2 uv, float r) { // the average around: what an edge that moves or softens needs
+  float s = 0.0, ws = 0.0;
+  for (int j = -3; j <= 3; j++) for (int i = -3; i <= 3; i++) { float w = exp(-float(i * i + j * j) * 0.22); s += texture(uMatte, uv + vec2(float(i), float(j)) * r).r * w; ws += w; }
+  return s / ws;
+}
 float refinedMatte(vec2 uv, vec3 c0) {
   vec2 mt = 1.0 / vec2(textureSize(uMatte, 0));
   float sum = 0.0, wsum = 0.0;
@@ -122,11 +133,19 @@ float refinedMatte(vec2 uv, vec3 c0) {
       sum += texture(uMatte, uv + o).r * w;
       wsum += w;
     }
-  return smoothstep(0.25, 0.85, sum / wsum);
+  float m = sum / wsum;
+  if (uMatteEdge == vec2(0.0)) return smoothstep(0.25, 0.85, m);
+  return edged(mix(m, wideMatte(uv, mt.y * 1.2), max(abs(uMatteEdge.x), uMatteEdge.y)), uMatteEdge, 0.25, 0.85);
+}
+float rawMatte(vec2 uv) {
+  float m = texture(uMatte, uv).r;
+  if (uMatteEdge == vec2(0.0)) return m;
+  return edged(mix(m, wideMatte(uv, 0.004), max(abs(uMatteEdge.x), uMatteEdge.y)), uMatteEdge, 0.05, 0.95);
 }
 void main() {
-  vec2 q = vUv; // layer-local, v down
-  vec2 cu = vec2(uCrop.x + q.x * (1.0 - uCrop.x - uCrop.z), uCrop.y + q.y * (1.0 - uCrop.y - uCrop.w));
+  vec2 q = (vUv - 0.5) * uRoom + 0.5; // layer-local, v down; past 0..1 it goes on mirrored
+  vec2 iq = uRoom == vec2(1.0) ? q : 1.0 - abs(mod(q, 2.0) - 1.0);
+  vec2 cu = vec2(uCrop.x + iq.x * (1.0 - uCrop.x - uCrop.z), uCrop.y + iq.y * (1.0 - uCrop.y - uCrop.w));
   vec2 uv = vec2(uFlip.x > 0.5 ? 1.0 - cu.x : cu.x, uFlip.y > 0.5 ? cu.y : 1.0 - cu.y);
   vec4 s = texture(uTex, uv);
   vec3 c = uPremulIn ? (s.a > 1e-5 ? s.rgb / s.a : vec3(0.0)) : s.rgb;
@@ -138,7 +157,8 @@ void main() {
     float spill = 1.0 - smoothstep(uKeyAmt.x, uKeyAmt.x + uKeyAmt.y * 3.0 + 0.05, d);
     c = mix(c, vec3(dot(c, LW)), spill * 0.9);
   }
-  if (uUseMatte) alpha *= uMatteRaw ? texture(uMatte, uv).r : refinedMatte(uv, s.rgb);
+  if (uUseMatte) alpha *= uMatteRaw ? rawMatte(uv) : refinedMatte(uv, s.rgb);
+  if (uMatteOnly) c = vec3(1.0);
   vec3 over = uHdr ? max(c - 1.0, 0.0) : vec3(0.0);
   if (uGrade && vSplitX >= uSplit) {
     if (uSharpen > 0.0) {
@@ -156,6 +176,7 @@ void main() {
     c = texture(uClipLut, c * ((uClipLutSize - 1.0) / uClipLutSize) + 0.5 / uClipLutSize).rgb;
   }
   if (uHdr && vSplitX >= uSplit && (uGrade || uUseClipLut)) c += over;
+  if (uTint.a > 0.0) c = uTint.rgb * (0.12 + 1.1 * dot(c, LW));
   alpha *= maskAlpha(q);
   if (uWipe >= 0.0) alpha *= 1.0 - smoothstep(uWipe - 0.02, uWipe, q.x);
   outColor = vec4(c * alpha, alpha); // premultiplied
@@ -199,6 +220,23 @@ const SYS_GLSL: Record<string, string> = {
     return vec4(src(vec2(uP[4] > 0.5 ? 1.0 - q.x : q.x, uP[5] > 0.5 ? 1.0 - q.y : q.y)).r); }`,
   // A sub-rectangle (uP: x, y, w, h as fractions, top-down) of the input.
   sub: `vec4 effect(vec2 uv) { return src(vec2(uP[0], uP[1]) + uv * vec2(uP[2], uP[3])); }`,
+  // Enlarge: bicubic, kept inside what is around, so edges get sharp without a rim.
+  enlarge: `vec4 cr(vec4 a, vec4 b, vec4 c, vec4 d, float t) { return b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a))); }
+vec4 effect(vec2 uv) {
+  ivec2 n = textureSize(uTex, 0) - 1;
+  vec2 p = vUv * vec2(n + 1) - 0.5, f = fract(p);
+  ivec2 o = ivec2(floor(p));
+  vec4 r[4]; vec4 lo = vec4(1e9), hi = vec4(-1e9);
+  for (int j = 0; j < 4; j++) {
+    vec4 q[4];
+    for (int i = 0; i < 4; i++) {
+      q[i] = texelFetch(uTex, clamp(o + ivec2(i - 1, j - 1), ivec2(0), n), 0);
+      if ((i == 1 || i == 2) && (j == 1 || j == 2)) { lo = min(lo, q[i]); hi = max(hi, q[i]); }
+    }
+    r[j] = cr(q[0], q[1], q[2], q[3], f.x);
+  }
+  return clamp(cr(r[0], r[1], r[2], r[3], f.y), lo, hi);
+}`,
   down: `vec4 effect(vec2 uv) { vec2 t = 1.0 / vec2(textureSize(uTex, 0));
     return 0.25 * (src(uv + vec2(-t.x, -t.y)) + src(uv + vec2(t.x, -t.y)) + src(uv + vec2(-t.x, t.y)) + src(uv + vec2(t.x, t.y))); }`,
   gauss: `vec4 effect(vec2 uv) {
@@ -461,6 +499,7 @@ export interface ShaderPass {
   def: ShaderDef;
   values: Record<string, number>; // by paramKeys
   inputs: Record<string, string | null>; // 'clip' inputs: input key -> texture key
+  res?: number; // drawn at this part of the size, then enlarged
   frame: number; // timeline frame number
   fps: number;
   clipTime: number; // timeline s
@@ -482,6 +521,8 @@ export interface LayerDesc {
   graded: boolean;
   flipH: boolean;
   flipV: boolean;
+  /** Goes on mirrored past its edges, as far as the canvas does. */
+  mirror?: boolean;
   crop?: Crop | null;
   clipLut?: string | null; // key of a clip LUT set with setClipLut
   chroma?: Chroma | null;
@@ -497,16 +538,23 @@ export interface LayerDesc {
   time?: number;
   /** Matte the clip's shaders may read, whether it cuts the clip or not. */
   matteIn?: string | null;
+  /** The edge of the matte: tighter or wider (-1..1), softer (0..1). */
+  matteEdge?: number[];
+  /** All of it in this color (#rrggbb), light and dark kept. */
+  tint?: string;
+  /** Draw the matte itself, in white. */
+  matteOnly?: boolean;
   /** The matte is a finished one (matteMedia), not the small one of the segmenter. */
   matteRaw?: boolean;
   /** Motion blur: the boxes the clip goes through while the shutter is open. */
   trail?: Box[];
+  clip?: string; // whose layer it is, for the meter
 }
 
 export type FrameItem =
   | { type: 'layer'; layer: LayerDesc }
   | { type: 'transition'; id: string; progress: number; time?: number; params: number[]; shader?: ShaderPass; from: LayerDesc | null; to: LayerDesc | null; blend?: BlendMode; opacity?: number }
-  | { type: 'effect'; pass: EffectPass }
+  | { type: 'effect'; pass: EffectPass; clip?: string }
   | { type: 'filter'; lut: string; intensity: number }; // lut: key set with setClipLut
 
 export interface FrameBackground {
@@ -629,6 +677,8 @@ export class Renderer {
     this.pool = [];
     this.passes.clear();
     this.customs.clear();
+    this.begun.clear();
+    this.ahead = [];
     this.customOf = new WeakMap();
     this.memory.clear();
     this.clipLuts.clear();
@@ -642,23 +692,34 @@ export class Renderer {
 
   // ------------------------------------------------------------ GL plumbing
 
-  private program(vs: string, fs: string): Prog {
-    const gl = this.gl;
+  /** Programs the graphics driver is compiling in the background, by their text. */
+  private begun = new Map<string, { p: WebGLProgram; f: WebGLShader; v: WebGLShader }>();
+  /** Start compiling; asking for the result (program) waits until it is there. */
+  private begin(vs: string, fs: string) {
+    const gl = this.gl, had = this.begun.get(vs + fs);
+    if (had) return had;
     const compile = (type: number, src: string) => {
       const s = gl.createShader(type)!;
       gl.shaderSource(s, src);
       gl.compileShader(s);
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) { const log = gl.getShaderInfoLog(s); gl.deleteShader(s); throw new Error(log || 'shader error'); }
       return s;
     };
-    const p = gl.createProgram()!;
-    const f = compile(gl.FRAGMENT_SHADER, fs), v = compile(gl.VERTEX_SHADER, vs);
+    const p = gl.createProgram()!, f = compile(gl.FRAGMENT_SHADER, fs), v = compile(gl.VERTEX_SHADER, vs);
     gl.attachShader(p, v);
     gl.attachShader(p, f);
     gl.linkProgram(p);
+    const b = { p, f, v };
+    this.begun.set(vs + fs, b);
+    return b;
+  }
+
+  private program(vs: string, fs: string): Prog {
+    const gl = this.gl, { p, f, v } = this.begin(vs, fs);
+    this.begun.delete(vs + fs);
+    const ok = gl.getProgramParameter(p, gl.LINK_STATUS), log = ok ? '' : gl.getShaderInfoLog(f) || gl.getShaderInfoLog(v) || gl.getProgramInfoLog(p);
     gl.deleteShader(v); // they go away with the program
     gl.deleteShader(f);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { const log = gl.getProgramInfoLog(p); gl.deleteProgram(p); throw new Error(log || 'link error'); }
+    if (!ok) { gl.deleteProgram(p); throw new Error(log || 'shader error'); }
     const u: Record<string, WebGLUniformLocation | null> = {};
     const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS) as number;
     for (let i = 0; i < n; i++) {
@@ -673,23 +734,61 @@ export class Renderer {
   private pass(kind: 'fx' | 'tr' | 'sys' | 'prep', id: string): Prog | null {
     const key = kind + ':' + id;
     if (this.passes.has(key)) return this.passes.get(key)!;
-    let body: string | undefined;
-    if (kind === 'sys') body = SYS_GLSL[id];
-    else if (kind === 'fx') body = EFFECTS.find((e) => e.id === id)?.glsl;
-    else if (kind === 'prep') body = EFFECTS.find((e) => e.id === id)?.prep;
-    else body = TRANSITIONS.find((t) => t.id === id)?.glsl;
+    const source = this.passSource(kind, id);
     let prog: Prog | null = null;
-    if (body) {
-      const fn = kind === 'tr' ? 'transition' : kind === 'prep' ? 'prep' : 'effect';
-      const main = `void main() { outColor = ${fn}(vec2(vUv.x, 1.0 - vUv.y)); }`;
+    if (source) {
       try {
-        prog = this.program(FULL_VERT, PASS_HEAD + GLSL_HELPERS + body + '\n' + main);
+        prog = this.program(FULL_VERT, source);
       } catch (err) {
         console.error(`Shader ${key} failed to compile`, err);
       }
     }
     this.passes.set(key, prog);
     return prog;
+  }
+
+  private passSource(kind: 'fx' | 'tr' | 'sys' | 'prep', id: string): string | null {
+    const body = kind === 'sys' ? SYS_GLSL[id] : kind === 'fx' ? EFFECTS.find((e) => e.id === id)?.glsl : kind === 'prep' ? EFFECTS.find((e) => e.id === id)?.prep : TRANSITIONS.find((t) => t.id === id)?.glsl;
+    const fn = kind === 'tr' ? 'transition' : kind === 'prep' ? 'prep' : 'effect';
+    return body ? PASS_HEAD + GLSL_HELPERS + body + `\nvoid main() { outColor = ${fn}(vec2(vUv.x, 1.0 - vUv.y)); }` : null;
+  }
+
+  /** What is still to be made ready (see prepare). */
+  private ahead: { sources: string[]; make: () => (Prog | null)[] }[] = [];
+  /**
+   * Make the programs of these effects ready in the background, so the first frame they show in doesn't wait
+   * for the driver. Call ready() now and then until it says true.
+   */
+  prepare(custom: readonly ShaderDef[], builtIn: readonly { kind: 'fx' | 'tr' | 'sys'; id: string }[]) {
+    if (this.lost) return;
+    this.ahead = [];
+    for (const { kind, id } of builtIn) for (const k of kind === 'fx' ? ['fx', 'prep'] as const : [kind]) {
+      const src = this.passes.has(k + ':' + id) ? null : this.passSource(k, id);
+      if (src) this.ahead.push({ sources: [src], make: () => [this.pass(k, id)] });
+    }
+    for (const def of custom) {
+      const parts = shaderParts(def);
+      if (!this.customs.has(shaderText(def, parts))) this.ahead.push({ sources: parts.map((p) => p.source), make: () => this.custom(def)?.parts?.map((p) => p.prog) ?? [] });
+    }
+  }
+  /** One step of it; true when all is ready. */
+  ready(): boolean {
+    if (!this.ahead.length || this.lost) return true;
+    const gl = this.gl, ext = gl.getExtension('KHR_parallel_shader_compile');
+    if (!ext) { this.ahead = []; return true; } // it would wait here instead: then as before, when they are needed
+    for (const a of this.ahead.slice(0, 6)) for (const s of a.sources) this.begin(FULL_VERT, s);
+    const i = this.ahead.slice(0, 6).findIndex((a) => a.sources.every((s) => { const b = this.begun.get(FULL_VERT + s); return !b || gl.getProgramParameter(b.p, ext.COMPLETION_STATUS_KHR); }));
+    if (i < 0) return false;
+    // Drawn once, one pixel large: the driver finishes some of its work only then.
+    for (const prog of this.ahead.splice(i, 1)[0].make()) if (prog) for (const hf of this.hdr ? [true] : [false, true]) {
+      const t = this.acquire(1, 1, hf);
+      this.bindTarget(t);
+      gl.disable(gl.BLEND);
+      gl.useProgram(prog.p);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      this.release(t);
+    }
+    return !this.ahead.length;
   }
 
   /** Programs only the exporter needs, compiled on first use. */
@@ -806,10 +905,11 @@ export class Renderer {
   // ------------------------------------------------------------ public setup
 
   /** Project size + render size (device px, longest side at most maxSide). */
-  setCanvas(projW: number, projH: number, maxSide: number, background: string) {
+  setCanvas(projW: number, projH: number, maxSide: number, background: string, textSide = maxSide) {
     this.projW = projW;
     this.projH = projH;
-    const k = Math.min(1, maxSide / Math.max(projW, projH));
+    const long = Math.max(projW, projH), k = Math.min(1, maxSide / long);
+    this.textK = Math.min(1, textSide / long);
     const w = Math.max(2, Math.round(projW * k)), h = Math.max(2, Math.round(projH * k));
     if (this.canvas.width !== w || this.canvas.height !== h) this.resize(w, h);
     const hex = /^#?([0-9a-f]{6})$/i.exec(background)?.[1] ?? '000000';
@@ -818,6 +918,7 @@ export class Renderer {
 
   /** Render size exactly (export). */
   setOutput(projW: number, projH: number, outW: number, outH: number, background: string) {
+    this.textK = 0;
     this.projW = projW;
     this.projH = projH;
     if (this.canvas.width !== outW || this.canvas.height !== outH) this.resize(outW, outH);
@@ -838,6 +939,15 @@ export class Renderer {
   get scale() {
     return this.canvas.width / this.projW;
   }
+
+  private textK = 0;
+  /** Same, for the pictures text is drawn into: they stay while the preview is drawn smaller for a moment. */
+  get textScale() {
+    return this.textK || this.scale;
+  }
+
+  /** Counts what every clip and effect of this frame costs (set for a measured frame only). */
+  meter: GpuMeter | null = null;
 
   private upload3D(tex: WebGLTexture, lut: Lut3D) {
     const gl = this.gl;
@@ -918,6 +1028,25 @@ export class Renderer {
     if (t.w === w && t.h === h && t.raw) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
     else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
     Object.assign(t, { w, h, raw: true, used: this.drawn, rev: ++this.revs });
+  }
+
+  private copier: [WebGLFramebuffer, WebGLFramebuffer] | null = null;
+  /** Keep a copy of picture `from` as `to`, its longest side at most `side` px. */
+  copyTexture(from: string, to: string, side: number) {
+    const gl = this.gl, s = this.textures.get(from);
+    if (!s) return;
+    const k = Math.min(1, side / Math.max(s.w, s.h)), w = Math.max(1, Math.round(s.w * k)), h = Math.max(1, Math.round(s.h * k));
+    let t = this.textures.get(to);
+    if (!t) { t = { tex: this.newTexture(), w: 0, h: 0 }; this.textures.set(to, t); }
+    if (t.w !== w || t.h !== h) { gl.bindTexture(gl.TEXTURE_2D, t.tex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); }
+    const [a, b] = (this.copier ??= [gl.createFramebuffer()!, gl.createFramebuffer()!]);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, a);
+    gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, s.tex, 0);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, b);
+    gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.tex, 0);
+    gl.blitFramebuffer(0, 0, s.w, s.h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.LINEAR);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    Object.assign(t, { w, h, raw: false, used: this.drawn, rev: ++this.revs });
   }
 
   /** Scratch plane textures for uploadYuv, and the target it draws through. */
@@ -1170,7 +1299,7 @@ export class Renderer {
   }
 
   /** Run a custom shader from `a` (and `b`) into `out`: its buffers, then its picture. False when it doesn't compile. */
-  private runCustom(sp: ShaderPass, a: WebGLTexture | null, b: WebGLTexture | null, out: Target, fx: { time?: number; progress?: number; intensity?: number }, at: Place): boolean {
+  private runCustom(sp: ShaderPass, a: WebGLTexture | null, b: WebGLTexture | null, full: Target, fx: { time?: number; progress?: number; intensity?: number }, at: Place): boolean {
     const c = this.custom(sp.def);
     if (!c) return false;
     const gl = this.gl;
@@ -1185,6 +1314,7 @@ export class Renderer {
     }
     const given = new Set(pics.keys());
     const temps: Target[] = [];
+    const res = Math.min(1, Math.max(0.1, sp.res ?? 1)), out = res < 0.99 ? this.acquire(full.w * res, full.h * res, this.hdr) : full;
     for (const part of c.parts!) {
       const main = part.name === 'main';
       const to = main ? out : this.acquire(out.w * part.scale, out.h * part.scale, true);
@@ -1213,7 +1343,7 @@ export class Renderer {
         else gl.uniform1f(loc, q.type === 'angle' ? (v[0] * Math.PI) / 180 : v[0]);
       }
       gl.uniform2f(u.uRes, to.w, to.h);
-      gl.uniform1f(u.uUnit, at.unit * (to.w / out.w));
+      gl.uniform1f(u.uUnit, at.unit * (to.w / full.w));
       gl.uniform1f(u.uTime, fx.time ?? 0);
       gl.uniform1f(u.uProgress, fx.progress ?? 0);
       gl.uniform1f(u.uProgressStep, sp.step);
@@ -1228,7 +1358,8 @@ export class Renderer {
       if (!main) { pics.set(part.name, to.tex); temps.push(to); }
     }
     this.release(...temps);
-    if (sp.def.inputs?.some((i) => i.from === 'previous')) this.remember(sp, out);
+    if (out !== full) { this.runPass('sys', 'enlarge', out, null, full, {}); this.release(out); }
+    if (sp.def.inputs?.some((i) => i.from === 'previous')) this.remember(sp, full);
     return true;
   }
 
@@ -1274,6 +1405,7 @@ export class Renderer {
     if (!t) return null;
     t.used = this.drawn;
     const effects = (l.effects ?? []).filter((fx) => (fx.shader ? this.custom(fx.shader.def) : this.pass('fx', fx.id)));
+    const who = l.clip ?? '';
     const trail = this.halfFloat && l.trail?.length ? l.trail : null;
     const canvasM = this.boxMatrix(l.box);
     const k = target.w / this.projW;
@@ -1300,13 +1432,20 @@ export class Renderer {
       matteIn.used = this.drawn;
       matteT = this.acquire(cur.w, cur.h);
       const c = l.crop ?? { l: 0, t: 0, r: 0, b: 0 };
-      this.runPass('sys', 'matte', { fbo: matteT.fbo, tex: matteIn.tex, w: matteIn.w, h: matteIn.h }, null, matteT, { params: [c.l, c.t, c.r, c.b, l.flipH ? 1 : 0, l.flipV ? 1 : 0] });
+      if (!l.premul && (!l.matteRaw || l.matteEdge)) {
+        // The AI's small mask: with the same clean edge as when it cuts the clip out.
+        const only = { ...l, matte: l.matteIn, matteOnly: true, graded: false, clipLut: null, chroma: null };
+        this.clear(matteT);
+        this.placeLayer(only, t, matteT, [2, 0, 0, 0, -2, 0, -1, 1, 1], canvasM, k, splitPx, 'source');
+      } else this.runPass('sys', 'matte', { fbo: matteT.fbo, tex: matteIn.tex, w: matteIn.w, h: matteIn.h }, null, matteT, { params: [c.l, c.t, c.r, c.b, l.flipH ? 1 : 0, l.flipV ? 1 : 0] });
       at.matte = matteT.tex;
     }
     for (const fx of effects) {
       const next = this.acquire(cur.w, cur.h);
+      this.meter?.at(who + '|' + fx.id);
       if (this.runEffect(fx, cur, next, at)) { this.release(cur); cur = next; } else this.release(next);
     }
+    this.meter?.at(who);
     this.release(matteT);
     // Place the result on the canvas; the mask and the wipe cut it there, after the effects.
     if (trail) {
@@ -1331,6 +1470,17 @@ export class Renderer {
     return target;
   }
 
+  /** How many times its size a box has to be to cover the canvas, along its own sides. */
+  private roomOf(b: Box): [number, number] {
+    const a = (b.rot * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
+    let x = 0.5, y = 0.5;
+    for (const cx of [0, this.projW]) for (const cy of [0, this.projH]) {
+      const dx = cx - b.cx, dy = cy - b.cy;
+      x = Math.max(x, Math.abs(dx * cos + dy * sin) / Math.max(1, b.w)); y = Math.max(y, Math.abs(dy * cos - dx * sin) / Math.max(1, b.h));
+    }
+    return [Math.min(200, x * 2), Math.min(200, y * 2)];
+  }
+
   /**
    * The place pass into `out` (cleared by the caller). Stages: 'all' = source ->
    * crop, key, matte, grade, LUTs, mask, wipe; 'source' = all but the mask and the
@@ -1345,6 +1495,9 @@ export class Renderer {
     gl.useProgram(P.p);
     const { w, h } = l.box;
     const src = stage !== 'shape', shape = stage !== 'source';
+    const room = l.mirror && shape ? this.roomOf(l.box) : null;
+    if (room) quadM = canvasM = this.boxMatrix({ ...l.box, w: w * room[0], h: h * room[1] });
+    gl.uniform2f(u.uRoom, room?.[0] ?? 1, room?.[1] ?? 1);
     gl.uniform1i(u.uPremulIn, src && !l.premul ? 0 : 1);
     gl.uniformMatrix3fv(u.uM, false, quadM);
     gl.uniformMatrix3fv(u.uMC, false, canvasM);
@@ -1370,6 +1523,10 @@ export class Renderer {
     gl.uniform1i(u.uMatte, 3);
     gl.uniform1i(u.uUseMatte, matte ? 1 : 0);
     gl.uniform1i(u.uMatteRaw, l.matteRaw ? 1 : 0);
+    gl.uniform1i(u.uMatteOnly, matte && l.matteOnly ? 1 : 0);
+    const tint = l.tint && /^#[0-9a-f]{6}$/i.test(l.tint) ? parseInt(l.tint.slice(1), 16) : -1;
+    gl.uniform4f(u.uTint, ((tint >> 16) & 255) / 255, ((tint >> 8) & 255) / 255, (tint & 255) / 255, tint < 0 ? 0 : 1);
+    gl.uniform2f(u.uMatteEdge, l.matteEdge?.[0] ?? 0, l.matteEdge?.[1] ?? 0);
     gl.uniform1i(u.uHdr, this.hdr ? 1 : 0);
     gl.activeTexture(gl.TEXTURE0);
 
@@ -1604,7 +1761,7 @@ export class Renderer {
    * Composite a frame. `toScreen` draws to the canvas (preview); otherwise the
    * result stays in the read-back buffer for readPixels().
    */
-  draw(frame: FrameDesc, toScreen = true) {
+  draw(frame: FrameDesc, toScreen = true, finished = false) {
     const gl = this.gl;
     if (this.lost) return;
     const W = this.canvas.width;
@@ -1623,10 +1780,10 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, comp.tex);
     gl.uniform1i(F.u.uComp, 0);
-    gl.uniform1f(F.u.uVig, this.finish.vignette);
+    gl.uniform1f(F.u.uVig, finished ? 0 : this.finish.vignette);
     gl.uniform1f(F.u.uVigSize, this.finish.vignetteSize);
     // ffmpeg noise: uniform ±strength/2 on 8-bit limited-range luma.
-    gl.uniform1f(F.u.uGrain, this.finish.noise / 219);
+    gl.uniform1f(F.u.uGrain, finished ? 0 : this.finish.noise / 219);
     gl.uniform1f(F.u.uSeed, Math.random() * 1000);
     gl.uniform1f(F.u.uSplit, splitPx);
     gl.uniform1i(F.u.uFlipY, toScreen ? 0 : 1);
@@ -1717,15 +1874,19 @@ export class Renderer {
       if (item.type === 'layer') {
         const l = item.layer;
         if (l.opacity <= 0) continue;
+        this.meter?.at(l.clip ?? '');
         const res = this.drawLayer(l, T.layerA, T.tmp, splitPx, comp);
         if (!res) continue;
         this.blendOnto(comp, res, next, l.blend, l.opacity);
         [comp, next] = [next, comp];
       } else if (item.type === 'transition') {
+        const who = item.to?.clip ?? item.from?.clip ?? '';
+        this.meter?.at(who);
         let a = item.from ? this.drawLayer(item.from, T.layerA, T.tmp, splitPx, comp) : null;
         if (!a) { this.clear(T.layerA); a = T.layerA; }
         let b = item.to ? this.drawLayer(item.to, T.layerB, T.tmp2, splitPx, comp) : null;
         if (!b) { this.clear(T.layerB); b = T.layerB; }
+        this.meter?.at(who + '|' + item.id);
         const out = this.transition(item, a, b, splitPx, comp);
         // Opacity of the pair follows the incoming clip's opacity near the end and the outgoing's at the start.
         this.blendOnto(comp, out, next, item.blend ?? 'normal', item.opacity ?? 1);
@@ -1741,9 +1902,11 @@ export class Renderer {
         this.runPass('sys', 'filter', comp, null, next, { params: [splitPx, this.hdr ? 1 : 0], intensity: item.intensity });
         [comp, next] = [next, comp];
       } else {
+        this.meter?.at((item.clip ?? '') + '|' + item.pass.id);
         if (this.runEffect(item.pass, comp, next, { unit: comp.h, below: comp.tex })) [comp, next] = [next, comp];
       }
     }
+    this.meter?.at(null);
     return comp;
   }
 

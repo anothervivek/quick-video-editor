@@ -2,8 +2,10 @@ import { Maximize, Crop as CropIcon, FlipHorizontal2, FlipVertical2, RotateCcw, 
 import { editor, useEditor } from '../../lib/editor';
 import { updateClip } from '../../lib/actions';
 import { BLEND_MODES } from '../../lib/renderer';
-import { BlendMode, Clip, Crop, DEFAULT_CROP } from '../../lib/project';
-import { Section, Slider } from '../Controls';
+import { BlendMode, Clip, Crop, DEFAULT_CROP, EchoCopies } from '../../lib/project';
+import { dropKeyframes } from '../../lib/anim';
+import { needsMatte } from '../../lib/matte';
+import { ColorField, Section, Slider, Switch } from '../Controls';
 import { KfSlider, KeyframeStrip, setValuesNow, valueAt, localTime } from './keyframes';
 import { UpscaleSection } from './Upscale';
 import { StabilizeSection } from './Stabilize';
@@ -47,7 +49,50 @@ export function TransformSection({ clip }: { clip: Clip }) {
         <button className={'tool-btn' + (clip.flipV ? ' on' : '')} onClick={() => updateClip(clip.id, { flipV: !clip.flipV })} title="Turn upside down"><FlipVertical2 size={15} /><span>Flip V</span></button>
       </div>
       <Slider label="Motion blur" value={Math.round((clip.shutter ?? 0) * 100)} min={0} max={100} defaultValue={0} onChange={(v) => updateClip(clip.id, { shutter: v ? v / 100 : undefined }, `shutter:${clip.id}`)} format={(v) => (v ? `${Math.round(v)}%` : 'Off')} />
+      <div title="Goes on mirrored past its edges, so a pan, zoom, turn or shake never shows an empty border"><Switch label="Mirror past the edges" checked={!!clip.mirrorEdges} onChange={(on) => updateClip(clip.id, { mirrorEdges: on || undefined })} /></div>
       <button className="btn ghost sm" onClick={() => setValuesNow(clip.id, { x: 0.5, y: 0.5 })} title="Move the layer to the middle of the canvas"><LocateFixed size={13} /> Center on canvas</button>
+    </Section>
+  );
+}
+
+/** Ghosts that follow the clip. */
+export function EchoSection({ clip }: { clip: Clip }) {
+  const e = clip.echo;
+  const set = (patch: Partial<EchoCopies>, drag?: string) => updateClip(clip.id, { echo: { count: 5, delay: 0.08, ...e, ...patch } }, drag && `echo:${clip.id}:${drag}`);
+  const off = () => updateClip(clip.id, { echo: undefined });
+  return (
+    <Section id="clip-echo" title="Echo copies" dirty={!!e} onReset={off} defaultOpen={!!e}>
+      <Switch label="Copies that follow" checked={!!e} onChange={(on) => (on ? set({}) : off())} />
+      {e && <>
+        <Slider label="Copies" value={e.count} min={1} max={12} defaultValue={5} onChange={(count) => set({ count: Math.round(count) }, 'count')} format={(v) => `${Math.round(v)}`} />
+        <Slider label="Delay" value={e.delay} min={0.02} max={0.5} step={0.01} defaultValue={0.08} onChange={(delay) => set({ delay }, 'delay')} format={(v) => `${v.toFixed(2)} s`} />
+        <Slider label="Fade" value={e.fade ?? 80} min={0} max={100} defaultValue={80} onChange={(fade) => set({ fade }, 'fade')} format={(v) => `${Math.round(v)}%`} />
+        <Slider label="Size" value={e.size ?? 100} min={70} max={130} defaultValue={100} onChange={(size) => set({ size }, 'size')} format={(v) => `${Math.round(v)}%`} />
+        <Switch label="Glow (adds light)" checked={!!e.glow} onChange={(glow) => set({ glow })} />
+        <Switch label="One color" checked={!!e.color} onChange={(on) => set({ color: on ? '#ff7a1a' : undefined })} />
+        {e.color && <ColorField label="Color" value={e.color} onChange={(color) => set({ color }, 'color')} />}
+      </>}
+    </Section>
+  );
+}
+
+/** The clip moves as if a hand held the camera. */
+export function ShakeSection({ clip }: { clip: Clip }) {
+  const s = clip.shake;
+  const off = () => updateClip(clip.id, { shake: undefined, kf: dropKeyframes(clip.kf, 'shake') });
+  const start = () => updateClip(clip.id, { shake: { strength: 30, speed: 8, rotation: 20, fade: 0 }, mirrorEdges: clip.mirrorEdges ?? ((clip.kind === 'video' || clip.kind === 'image') && !needsMatte(clip) ? true : undefined) });
+  const slider = (key: 'strength' | 'rotation', label: string, def: number) => (
+    <KfSlider clip={clip} path={`shake.${key}`} label={label} min={0} max={100} defaultValue={def} format={(v) => `${Math.round(v)}%`} />
+  );
+  return (
+    <Section id="clip-shake" title="Camera shake" dirty={!!s} onReset={off} defaultOpen={!!s}>
+      <Switch label="Shake" checked={!!s} onChange={(on) => (on ? start() : off())} />
+      {s && <>
+        {slider('strength', 'Strength', 30)}
+        <Slider label="Speed" value={s.speed} min={0.5} max={30} step={0.5} defaultValue={8} onChange={(speed) => updateClip(clip.id, { shake: { ...s, speed } }, `shake:${clip.id}:speed`)} format={(v) => `${v.toFixed(1)} per s`} />
+        {slider('rotation', 'Rotation', 20)}
+        <div title="Calms down toward the end of the clip"><Slider label="Fade" value={s.fade ?? 0} min={0} max={100} defaultValue={0} onChange={(fade) => updateClip(clip.id, { shake: { ...s, fade } }, `shake:${clip.id}:fade`)} format={(v) => `${Math.round(v)}%`} /></div>
+      </>}
     </Section>
   );
 }
@@ -151,6 +196,8 @@ export function BasicTab({ clip }: { clip: Clip }) {
       <KeyframeStrip clip={clip} paths={TRANSFORM_PATHS} />
       <TransformSection clip={clip} />
       <BlendSection clip={clip} />
+      <ShakeSection clip={clip} />
+      <EchoSection clip={clip} />
       {media && <ReframeSection clip={clip} />}
       <TrackSection clip={clip} />
       {media && <CropSection clip={clip} />}

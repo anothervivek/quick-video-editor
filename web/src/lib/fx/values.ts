@@ -38,17 +38,18 @@ export function readParams(def: ShaderDef, raw: Record<string, unknown> = {}): {
   return { values, errors };
 }
 
-/** Inputs by key: { clip } or { media, time }. An empty object takes an input off again (`off`). */
+/** Inputs by key: { clip }, { clip, part: 'cutout' } or { media, time }. An empty object takes an input off again (`off`). */
 export function readInputs(p: Project, media: { name: string }[], def: ShaderDef, raw: Record<string, unknown> = {}): { inputs: Record<string, InputRef>; off: string[]; errors: string[] } {
   const inputs: Record<string, InputRef> = {}, off: string[] = [], errors: string[] = [];
   const own = (def.inputs ?? []).filter((x) => x.from === 'clip');
   for (const [k, v] of Object.entries(raw)) {
     if (!own.some((x) => x.key === k)) { errors.push(`${def.name} has no input "${k}" to connect (it has: ${own.map((x) => x.key).join(', ') || 'none'})`); continue; }
     if (!v || typeof v !== 'object' || Array.isArray(v)) { errors.push(`${k} must be { clip } or { media, time }`); continue; }
-    const r = v as InputRef, extra = Object.keys(r).filter((x) => !['clip', 'media', 'time'].includes(x));
-    if (extra.length) errors.push(`${k}: ${extra.join(', ')} is not a field of an input (clip, media, time)`);
+    const r = v as InputRef, extra = Object.keys(r).filter((x) => !['clip', 'media', 'time', 'part'].includes(x));
+    if (extra.length) errors.push(`${k}: ${extra.join(', ')} is not a field of an input (clip, part, media, time)`);
+    else if (r.part !== undefined && (r.part !== 'cutout' || !r.clip)) errors.push(`${k}: part can only be "cutout", of a clip`);
     else if (r.clip !== undefined && r.media !== undefined) errors.push(`${k} takes a clip or a media file, not both`);
-    else if (r.clip !== undefined) { if (p.clips.some((c) => c.id === r.clip)) inputs[k] = { clip: r.clip }; else errors.push(`${k}: no clip "${r.clip}"`); }
+    else if (r.clip !== undefined) { if (p.clips.some((c) => c.id === r.clip)) inputs[k] = { clip: r.clip, ...(r.part ? { part: r.part } : {}) }; else errors.push(`${k}: no clip "${r.clip}"`); }
     else if (r.media !== undefined) {
       if (!media.some((m) => m.name === r.media)) errors.push(`${k}: no media named "${r.media}"`);
       else if (r.time !== undefined && !(finite(r.time) && r.time >= 0)) errors.push(`${k}: time must be seconds from 0`);

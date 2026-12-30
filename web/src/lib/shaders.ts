@@ -9,6 +9,8 @@ export interface InputRef {
   /** A file: an image, or a video read at `time` + the time since the clip started. */
   media?: string;
   time?: number;
+  /** Of a clip: only its cutout, white where the subject is (it has to have one; "Effects only" is enough). */
+  part?: 'cutout';
 }
 
 export interface ShaderParam {

@@ -2,9 +2,13 @@
 // contact sheet of several moments, returned as MCP image content.
 
 import { editor } from '../editor';
+import * as engine from '../engine';
+import { seek } from '../actions';
+import { heaviest, recordWhile, weighAnew, weighNext } from '../playstats';
 import { projectDuration } from '../project';
+import { renderPreview } from '../prerender';
 import { renderFrame } from '../../components/viewer/snapshot';
-import { arr, defineTools, fail, int, num, obj, str, ToolResult } from './registry';
+import { arr, defineTools, fail, int, num, obj, reply, str, ToolResult } from './registry';
 import { stamp } from './describe';
 
 export async function b64(blob: Blob): Promise<string> {
@@ -77,6 +81,66 @@ defineTools([
         { type: 'image', data: await b64(out), mimeType: 'image/jpeg' },
         { type: 'text', text: `${times.length} frames at ${times.map((t) => t.toFixed(2)).join(', ')} s` },
       ] } as ToolResult;
+    },
+  },
+  {
+    name: 'render_preview', title: 'Render the preview', readOnly: true,
+    input: obj({ from: num('Start (s, default 0)', { min: 0 }), to: num('End (s, default the end)', { min: 0 }) }),
+    description: 'Finish a heavy part of the timeline into a file, so it plays smoothly in the viewer at full quality (a green line shows what is ready). Edits only undo the pieces they touch. Exports are not affected.',
+    run: async (a) => {
+      const dur = projectDuration(editor.get().project);
+      if (dur <= 0) fail('The timeline is empty');
+      const from = Math.min(a.from ?? 0, dur), to = Math.min(a.to ?? dur, dur);
+      if (to <= from) fail('`to` must be after `from`');
+      const r = await renderPreview({ from, to });
+      return reply(r.made ? `Rendered ${from.toFixed(1)} to ${to.toFixed(1)} s for the preview` : 'That part is ready already', { from, to, pieces: r.made });
+    },
+  },
+  {
+    name: 'measure_playback', title: 'Measure playback', readOnly: true,
+    input: obj({
+      from: num('Start (s, default the playhead)', { min: 0 }),
+      to: num('End (s, default 10 s after the start; at most 60 s at a time)', { min: 0 }),
+    }),
+    description: 'Play a part of the edit in the viewer once and measure how smooth it is: frames lost, the slowest second, freezes, how many videos play at once, and the clips and effects that cost the graphics card the most. The user sees and hears it play.',
+    run: async (a) => {
+      const p = editor.get().project, fps = p.canvas.fps || 30, dur = projectDuration(p);
+      if (!p.clips.length || dur <= 0) fail('The timeline is empty, there is nothing to play yet');
+      const from = Math.min(a.from ?? editor.get().time, Math.max(0, dur - 0.5)), to = Math.min(dur - 0.05, a.to ?? from + 10, from + 60);
+      if (to - from < 0.3) fail('`to` must be at least 0.3 s after `from`');
+      const back = editor.get().time;
+      engine.pause();
+      seek(from);
+      await new Promise((r) => setTimeout(r, 800)); // the first pictures
+      let seen = performance.now(), at = -1;
+      const got = await recordWhile(async () => {
+        engine.play();
+        while (engine.isPlaying() && editor.get().time < to) {
+          await new Promise((r) => setTimeout(r, 30));
+          const t = editor.get().time;
+          if (t !== at) { at = t; seen = performance.now(); } else if (performance.now() - seen > 6000) { engine.pause(); fail('The preview stands still: is the editor window hidden or minimized?'); }
+        }
+      }, fps).finally(() => engine.pause());
+      if (!got) return fail('Nothing was drawn: is the editor window hidden or minimized?');
+      // What costs the most, where it was slowest and at a few other moments: single frames, standing still.
+      weighAnew();
+      const span = got.to - got.from;
+      for (const t of [...new Set([...(got.lost ? [got.slowest.at, got.slowest.at + 0.5] : []), ...got.freezes.slice(0, 2).map((f) => f.at), got.from + span * 0.2, got.from + span * 0.5, got.from + span * 0.8])]) {
+        seek(clampT(t));
+        await new Promise((r) => setTimeout(r, 400));
+        weighNext(2);
+        for (let i = 0; i < 2; i++) { engine.invalidate(); await new Promise((r) => setTimeout(r, 60)); }
+      }
+      got.heavy = heaviest();
+      seek(back);
+      const say = [
+        `${got.lost} of ${got.frames} frames lost from ${got.from.toFixed(1)} to ${got.to.toFixed(1)} s, drawn at ${got.size}`,
+        `Slowest second: ${got.slowest.fps} of ${fps} fps${got.lost ? ` around ${got.slowest.at.toFixed(1)} s` : ''}`,
+        got.freezes.length ? `Freezes: ${got.freezes.slice(0, 20).map((f) => `${f.ms} ms at ${f.at.toFixed(1)} s`).join(', ')}` : 'No freezes',
+        `Up to ${got.videos.most} videos at once; one was still loading ${Math.round(got.videos.waiting * 100)}% of the time`,
+        got.heavy.length ? `Most graphics time per frame: ${got.heavy.map((h) => `${h.name} ${h.ms} ms`).join(', ')}` : 'This computer gives no graphics times',
+      ];
+      return { content: [{ type: 'text', text: say.join('\n') }] };
     },
   },
 ]);

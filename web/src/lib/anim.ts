@@ -232,7 +232,7 @@ export function getPath(obj: unknown, path: string): number | undefined {
 }
 
 /** Parts of a clip that may be missing: a keyframe never brings back a transition or an effect that is gone. */
-const OPTIONAL = new Set(['transition', 'effect', 'effects', 'model', 'fx']);
+const OPTIONAL = new Set(['shake', 'transition', 'effect', 'effects', 'model', 'fx']);
 
 /** `obj` with the number at `path` set, e.g. 'mask.feather' or 'effects.0.params.amount'. Lists stay lists. */
 export function setPath<T>(obj: T, path: string, v: number): T {
@@ -317,11 +317,26 @@ export function withEffects(c: Pick<Clip, 'effects' | 'kf'>, next: (number | Eff
 
 // ---------------------------------------------------------------- preset animations
 
-/** Combined in/out/loop offset at `local` seconds. */
+/** Smooth noise -1..1, the same for the same seed and time everywhere. */
+function drift(x: number, seed: number): number {
+  const i = Math.floor(x), f = x - i, k = f * f * f * (f * (f * 6 - 15) + 10);
+  const at = (n: number) => { let h = Math.imul(n ^ seed, 0x27d4eb2d); h = Math.imul(h ^ (h >>> 15), 0x85ebca6b); h ^= h >>> 13; return ((h >>> 0) / 4294967295) * 2 - 1; };
+  return at(i) * (1 - k) + at(i + 1) * k;
+}
+function shakeAt(c: Clip, local: number): Partial<AnimOffset> {
+  const s = c.shake!, { time, span } = clockAt(c, local), x = time * (s.speed || 0);
+  let seed = 7;
+  for (const ch of (c.clock?.id ?? c.id).split('~')[0]) seed = Math.imul(seed ^ ch.charCodeAt(0), 16777619);
+  const k = Math.max(0, 1 - ((s.fade ?? 0) / 100) * Math.min(1, Math.max(0, time / Math.max(0.01, span)))) ** 1.5;
+  const n = (ch: number) => (drift(x, seed + ch * 101) * 0.75 + drift(x * 2.3 + 40, seed + ch * 307) * 0.35) * k;
+  return { dx: n(1) * (s.strength / 100) * 0.08, dy: n(2) * (s.strength / 100) * 0.08, rot: n(3) * ((s.rotation ?? 0) / 100) * 10 };
+}
+
+/** Combined in/out/loop and shake offset at `local` seconds. */
 export function animOffset(c: Clip, local: number): AnimOffset {
   const dur = clipDur(c);
   const a = c.anim;
-  if (!a || (!a.in && !a.out && !a.loop)) return NO_OFFSET;
+  if (!a || (!a.in && !a.out && !a.loop)) return c.shake ? { ...NO_OFFSET, ...shakeAt(c, local) } : NO_OFFSET;
   let o: AnimOffset = { ...NO_OFFSET };
   const add = (p: Partial<AnimOffset>) => {
     o = {
@@ -331,6 +346,7 @@ export function animOffset(c: Clip, local: number): AnimOffset {
       reveal: Math.min(o.reveal, p.reveal ?? 1), wipe: p.wipe ?? o.wipe, revealStyle: p.revealStyle ?? o.revealStyle,
     };
   };
+  if (c.shake) add(shakeAt(c, local));
   if (a.in) {
     const def = ANIMATIONS.find((x) => x.id === a.in!.id);
     const d = Math.min(a.in.dur, dur);

@@ -27,3 +27,8 @@
 .vision-check input { accent-color: var(--accent); }
 .spin { animation: vision-spin 0.9s linear infinite; }
 @keyframes vision-spin { to { transform: rotate(360deg); } }
+
+.vision-layer.brush { cursor: none; }
+.vision-stroke { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.vision-stroke polyline { fill: none; opacity: 0.55; stroke-linecap: round; stroke-linejoin: round; }
+.vision-stroke circle { fill: none; stroke: #fff; stroke-width: 1.5; filter: drop-shadow(0 0 1px #000); }

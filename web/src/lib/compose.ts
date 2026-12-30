@@ -142,7 +142,7 @@ function seedOf(id: string): number {
 }
 
 /** Everything a custom shader gets besides the picture: params, inputs, tempo, its place in time. */
-function shaderPass(def: ShaderDef, ref: Pick<EffectRef, 'params' | 'inputs'>, slot: string, c: Clip, t: number, span: { from: number; dur: number }, st: ComposeState, r: Renderer, src: SourceProvider): ShaderPass {
+function shaderPass(def: ShaderDef, ref: Pick<EffectRef, 'params' | 'inputs' | 'res'>, slot: string, c: Clip, t: number, span: { from: number; dur: number }, st: ComposeState, r: Renderer, src: SourceProvider): ShaderPass {
   const cv = st.project.canvas, fps = fpsOf(st.project), beat = cv.beat;
   const inputs: Record<string, string | null> = {};
   for (const i of def.inputs ?? []) if (i.from === 'clip') inputs[i.key] = resolveInput(ref.inputs?.[i.key], `${slot}.${i.key}`, c, t, st, r, src);
@@ -152,7 +152,7 @@ function shaderPass(def: ShaderDef, ref: Pick<EffectRef, 'params' | 'inputs'>, s
   let id = first?.clip.id ?? c.id;
   for (const [mine, theirs] of st.pieces ?? []) if (id.startsWith(mine)) id = theirs + id.slice(mine.length);
   return {
-    def, inputs, values: { ...shaderDefaults(def), ...ref.params },
+    def, inputs, res: ref.res, values: { ...shaderDefaults(def), ...ref.params },
     frame: frameOf(t, fps), fps, clipTime: t, beat: beat && beat.bpm > 0 ? ((t - beat.offset) * beat.bpm) / 60 : 0,
     seed: seedOf((c.clock?.id ?? c.id) + slot), step: span.dur > 0 ? 1 / (span.dur * fps) : 0,
     key: `${id}:${slot}:${def.id}`, at: frameOf(now, fps), first: Math.ceil(Math.min(span.from, first?.from ?? Infinity) * fps - 1e-3), gap: st.gap ?? 1, version: st.scope?.root,
@@ -175,15 +175,17 @@ function resolveInput(ref: InputRef | undefined, slot: string, c: Clip, t: numbe
   }
   const scope = st.scope, x = ref.clip ? scope?.find(ref.clip) : undefined;
   if (!scope || !x || x.kind === 'audio' || x.kind === 'effect' || scope.path.includes(x.id) || scope.path.length > 8) return null;
-  const key = 'inp:' + x.id;
+  const key = (ref.part === 'cutout' ? 'cut:' : 'inp:') + x.id;
   if (scope.made.has(key)) return scope.made.get(key)!;
   // Before and after its own time the clip's first and last picture stand.
   scope.path.push(x.id);
   let ok: string | null = null;
   try {
     const res = resolveLayer(x, holdAt(t, holdOf(x)), st, r, src);
-    if (res) {
-      if (!st.dry) r.drawToTexture(key, { items: [{ type: 'layer', layer: { ...res.layer, blend: 'normal' } }] });
+    if (res && (ref.part !== 'cutout' || res.layer.matteIn || st.dry)) {
+      // Only its cutout: white where the subject is, placed on the canvas like the clip.
+      const only = ref.part === 'cutout' ? { matte: res.layer.matteIn, matteOnly: true, graded: false, clipLut: null, chroma: null, effects: [], opacity: 1 } : {};
+      if (!st.dry) r.drawToTexture(key, { items: [{ type: 'layer', layer: { ...res.layer, blend: 'normal', ...only } }] });
       ok = key;
     }
   } finally {
@@ -247,11 +249,11 @@ export function resolveLayer(c: Clip, t: number, st: ComposeState, r: Renderer, 
     const style = typing ? { ...rc.text, content: revealText(rc.text.content, off.reveal) } : rc.text;
     const opts = { activeWord: activeWordAt(rc.text, local), reveal: typing ? 1 : off.reveal, revealStyle: off.revealStyle };
     key = 'txt:' + c.id;
-    const hash = JSON.stringify([style, p.canvas.w, p.canvas.h, r.scale, opts.activeWord, opts.reveal < 1 ? opts.reveal : 1, opts.revealStyle, fontStore.get().epoch]);
-    if (textHashes.get(key + r.canvas.width) !== hash || !r.hasTexture(key)) {
-      const cv = renderTextCanvas(style, p.canvas, r.scale, opts);
+    const hash = JSON.stringify([style, p.canvas.w, p.canvas.h, r.textScale, opts.activeWord, opts.reveal < 1 ? opts.reveal : 1, opts.revealStyle, fontStore.get().epoch]);
+    if (textHashes.get(key + '@' + r.textScale) !== hash || !r.hasTexture(key)) {
+      const cv = renderTextCanvas(style, p.canvas, r.textScale, opts);
       r.upload(key, cv, cv.width, cv.height);
-      textHashes.set(key + r.canvas.width, hash);
+      textHashes.set(key + '@' + r.textScale, hash);
     }
     // Box from the full text so the block doesn't shift while typing.
     box = clipBox(rc, p.canvas, st.media);
@@ -272,6 +274,7 @@ export function resolveLayer(c: Clip, t: number, st: ComposeState, r: Renderer, 
   }
   if (!key) return null;
 
+  if (c.ghost) box = { ...box, w: box.w * c.ghost.size, h: box.h * c.ghost.size };
   box = offsetBox(box, off, p.canvas);
   // While typing, the texture is narrower than the full block: keep it left/center/right aligned like the text.
   if (c.kind === 'text' && typing && rc.text) {
@@ -279,7 +282,7 @@ export function resolveLayer(c: Clip, t: number, st: ComposeState, r: Renderer, 
     const ts = r.textureSize(key);
     if (ts && full.w > 0) {
       const k = (rc.scale / 100) * off.scale;
-      const nw = (ts.w / r.scale) * k;
+      const nw = (ts.w / r.textScale) * k;
       const dx = rc.text.align === 'left' ? -(box.w - nw) / 2 : rc.text.align === 'right' ? (box.w - nw) / 2 : 0;
       const a = (box.rot * Math.PI) / 180;
       box = { ...box, cx: box.cx + dx * Math.cos(a), cy: box.cy + dx * Math.sin(a), w: nw };
@@ -307,23 +310,27 @@ export function resolveLayer(c: Clip, t: number, st: ComposeState, r: Renderer, 
   const layer: LayerDesc = {
     key,
     box,
-    opacity: Math.max(0, Math.min(1, (rc.opacity / 100) * fade * off.opacity)),
+    opacity: Math.max(0, Math.min(1, (rc.opacity / 100) * fade * off.opacity * (c.ghost?.opacity ?? 1))),
+    tint: c.ghost?.color,
     blend: rc.blend ?? 'normal',
     graded: rc.graded && (c.kind === 'video' || c.kind === 'image'),
     premul: own,
     gen, progress, time: clock.time,
     flipH: rc.flipH,
     flipV: rc.flipV,
+    mirror: rc.mirrorEdges,
     crop: c.kind === 'video' || c.kind === 'image' ? rc.crop : null,
     clipLut: c.kind === 'video' || c.kind === 'image' || own ? clipLutKey(rc, r, st.getLut) : null,
     chroma: rc.chroma?.on ? rc.chroma : null,
     mask: rc.mask?.shape && rc.mask.shape !== 'none' ? rc.mask : null,
-    matte: rc.matteMedia && !rc.removeBg && !cutoutOn(rc) ? null : matte,
+    matte: rc.matte?.use === 'effects' || (rc.matteMedia && !rc.removeBg && !cutoutOn(rc)) ? null : matte,
     matteIn: matte,
+    matteEdge: rc.matte?.shrink || rc.matte?.soften ? [(rc.matte.shrink ?? 0) / 100, (rc.matte.soften ?? 0) / 100] : undefined,
     matteRaw: !!rc.matteMedia,
     trail: rc.shutter ? trail(c, local, dur, rc.shutter, st) : undefined,
     wipe: off.wipe,
     effects,
+    clip: c.id,
   };
   return { clip: c, local, layer };
 }
@@ -429,7 +436,7 @@ export function composeFrame(t: number, st0: ComposeState, r: Renderer, src: Sou
     if (c.kind === 'effect') {
       const clock = clockAt(c, t - c.start), rc = applyKeyframes(c, t - c.start);
       const pass = rc.effect && effectPass(rc.effect, 'e', c, t, clock.time, clock.progress, fadeAt(c, inside(c, t)) * (rc.opacity / 100), st, r, src);
-      if (pass) items.push({ type: 'effect', pass });
+      if (pass) items.push({ type: 'effect', pass, clip: c.id });
       continue;
     }
     const pair = pairs.get(c.id);
@@ -439,7 +446,7 @@ export function composeFrame(t: number, st0: ComposeState, r: Renderer, src: Sou
       if (!a && !b) continue;
       const tr = applyKeyframes(pair.to, t - pair.to.start).transition!;
       const def = transitionDef(p, tr.id);
-      const shader = def?.shader && shaderPass(def.shader, { params: tr.params ?? {}, inputs: tr.inputs }, 't', pair.to, t, { from: pair.to.start - transitionSpan(tr).before, dur: tr.dur }, st, r, src);
+      const shader = def?.shader && shaderPass(def.shader, { params: tr.params ?? {}, inputs: tr.inputs, res: tr.res }, 't', pair.to, t, { from: pair.to.start - transitionSpan(tr).before, dur: tr.dur }, st, r, src);
       // Each side's own opacity is applied inside the pair; the pair itself blends normally.
       const fromL = a ? { ...a.layer } : null;
       const toL = b ? { ...b.layer } : null;

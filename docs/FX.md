@@ -57,6 +57,14 @@ All targets of custom shaders are RGBA16F when the project is `canvas.hdr`, buff
 ## Other pieces
 - `matteMedia`: gray video/image as the clip's cutout, sampled at the same source time as the clip. Used like removeBg when
   `removeBg` is on, and always readable by the clip's shaders as a `matte` input.
+- `matte` (clip): `use: 'effects'` keeps the whole picture and only lets shaders know where the subject is; `best`, `shrink`, `soften`, `steady`,
+  `strokes` (painted by hand, moved along `track`). Masks are worked out once per video and kept in `.cache/matte` (lib/ai/bake.ts, server/mattes.js).
+- An input can be `{clip, part: 'cutout'}`: only that clip's cutout, white where the subject is.
+- `res` on an effect, transition or generator (0.5, 0.25): drawn at that part of the size, then enlarged with a sharp bicubic pass.
+- `echo` (clip): ghosts that follow it (`ghosts` in lib/timing.ts). They and other copies of a video share one player while playing (lib/sharing.ts).
+- `shake`, `mirrorEdges` (clip): part of the placing step, after the clip's effects.
+- Rendered previews (lib/prerender.ts, server/previews.js): half-second pieces, each tagged with a fingerprint of all that shows in it.
+- The film looks of the library are ordinary shaders (lib/fx/looks.ts, ids `sh:look-…`); using one copies it into the project.
 - `shutter`: motion blur of keyframed transform (sub-frame samples of the transform, not of the source).
 - `kind: 'model'`: a .glb in media, see ModelLook.
 - `canvas.hdr`: float compositing, clamped in the final pass. `canvas.beat`: tempo.

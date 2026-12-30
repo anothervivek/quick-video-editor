@@ -15,7 +15,7 @@ import { beatFromSong } from '../fx/beat-view';
 import { compileErrors, errorText } from '../fx/compile';
 import { likeness } from '../fx/compare';
 import { simplifyKeyframes } from '../fx/keyfit';
-import { loadMyShaders, myShaders, readPackFile, saveMyShaders, savePackFile } from '../fx/library';
+import { filmLooks, loadLooks, loadMyShaders, myShaders, readPackFile, saveMyShaders, savePackFile } from '../fx/library';
 import { dropShader, putShader, usersOf } from '../fx/ops';
 import { mergeShaders, readPack, writePack } from '../fx/pack';
 import { SHADER_TEMPLATES } from '../fx/templates';
@@ -92,7 +92,8 @@ function placeClip(kind: 'shader' | 'model', a: Args, extra: Partial<Clip>): Cli
   return made!;
 }
 
-const INPUTS = obj({}, [], 'Pictures by input key: {clip: id} or {media: name, time: seconds}; {} takes one off', true);
+const RES = num('Draw the shader at this part of the size and enlarge it: 1, 0.5 or 0.25. Lighter; clouds, haze and light rarely need 1', { min: 0.1, max: 1 });
+const INPUTS = obj({}, [], 'Pictures by input key: {clip: id} ({clip: id, part: "cutout"} reads only that clip\'s cutout, in white) or {media: name, time: seconds}; {} takes one off', true);
 const PARAMS = obj({}, [], 'Values by param key: a number, #rrggbb or [r,g,b] for a color, [x,y] for a point, an option\'s name for a choice', true);
 
 // ---------------------------------------------------------------- several calls as one step
@@ -180,7 +181,7 @@ defineTools([
     description: 'The whole definition of a custom shader with its GLSL, who uses it, and its compile errors if it has any.',
     run: async (a) => {
       let def = P().shaders?.[a.shader_id];
-      if (!def) { await loadMyShaders(); def = myShaders.get().map[a.shader_id]; }
+      if (!def) { await loadMyShaders(); await loadLooks(); def = myShaders.get().map[a.shader_id] ?? filmLooks.get().map[a.shader_id]; }
       if (!def) return fail(`No shader "${a.shader_id}" (list_shaders)`);
       const errors = compileErrors(def).map(errorText);
       return reply(def.name, { ...def, usedBy: usersOf(P(), def.id), ...(errors.length ? { errors } : {}) });
@@ -189,12 +190,12 @@ defineTools([
   {
     name: 'list_shaders', title: 'List custom shaders', readOnly: true,
     input: obj({ kind: str('Only this kind', ['effect', 'transition', 'generator']) }),
-    description: 'Custom shaders (effects, transitions, generated scenes): those of this project with how many clips use each, and those in the person\'s own library (usable by id too).',
+    description: 'Custom shaders (effects, transitions, generated scenes): those of this project with how many clips use each, those in the person\'s own library, and the built-in film looks: liquid fire, black hole, star trails, lightning, god rays, TV on and off (all usable by id).',
     run: async (a) => {
-      await loadMyShaders().catch(() => {});
+      await Promise.all([loadMyShaders().catch(() => {}), loadLooks().catch(() => {})]);
       const p = P(), all = (m: Record<string, ShaderDef>) => Object.values(m).filter((d) => !a.kind || d.kind === a.kind);
       const mine = all(p.shaders ?? {}), lib = all(myShaders.get().map).filter((d) => !p.shaders?.[d.id]);
-      return reply(`${mine.length} in this project, ${lib.length} more in the library`, { project: mine.map((d) => ({ ...brief(d), used: usersOf(p, d.id).length })), library: lib.map(brief) });
+      return reply(`${mine.length} in this project, ${lib.length} more in the library`, { project: mine.map((d) => ({ ...brief(d), used: usersOf(p, d.id).length })), library: lib.map(brief), film_looks: all(filmLooks.get().map).map(brief) });
     },
   },
   {
@@ -212,7 +213,7 @@ defineTools([
     name: 'add_generator', title: 'Add a generated scene', label: () => 'Adding a scene',
     input: obj({
       shader_id: str('A shader of kind generator'), start: num('Timeline time (default: the playhead)', { min: 0 }), duration: num('Seconds (default 5)', { min: 0.01 }),
-      track: str('Media track id, or "new" (default: a free media track)'), params: PARAMS, inputs: INPUTS,
+      track: str('Media track id, or "new" (default: a free media track)'), params: PARAMS, inputs: INPUTS, render_scale: RES,
     }, ['shader_id']),
     description: 'Put a clip on the timeline that a custom generator shader draws. It fills the canvas and takes transform, mask, blend, effects, transitions and keyframes (effect.params.<key>) like a video.',
     run: async (a) => {
@@ -223,18 +224,18 @@ defineTools([
   },
   {
     name: 'set_shader_inputs', title: 'Set shader values', label: () => 'Adjusting a shader',
-    input: obj({ clip_id: str('Clip id'), at: str('"effect" (an effect layer or generated clip, default when it has one), "transition", or the number of one of the clip\'s effects ("0" = first)'), params: PARAMS, inputs: INPUTS }, ['clip_id']),
+    input: obj({ clip_id: str('Clip id'), at: str('"effect" (an effect layer or generated clip, default when it has one), "transition", or the number of one of the clip\'s effects ("0" = first)'), params: PARAMS, inputs: INPUTS, render_scale: RES }, ['clip_id']),
     description: 'Change params and connected pictures of a custom shader that is already on a clip. Only what you pass changes; a param with keyframes loses them.',
     run: (a) => {
       const c = findClip(a.clip_id);
-      if (!a.params && !a.inputs) fail('Give params and/or inputs');
+      if (!a.params && !a.inputs && a.render_scale === undefined) fail('Give params, inputs or render_scale');
       const at = a.at ?? (c.effect ? 'effect' : c.effects.length ? '0' : 'transition');
       if (!/^(effect|transition|\d+)$/.test(at)) fail('at must be "effect", "transition" or the number of an effect');
       const ref = at === 'effect' ? c.effect : at === 'transition' ? c.transition : c.effects[Number(at)];
       if (!ref) fail(`${c.id} has no ${/\d/.test(at) ? `effect number ${at} (it has ${c.effects.length}, counted from 0)` : at}`);
       if (!isShaderId(ref!.id)) fail(`${ref!.id} is not a custom shader`);
-      const def = projectShader(ref!.id), had = { params: { ...shaderDefaults(def), ...ref!.params }, inputs: ref!.inputs };
-      const v = shaderValues(def, a, had), { inputs: _, ...rest } = ref!;
+      const def = projectShader(ref!.id), had = { params: { ...shaderDefaults(def), ...ref!.params }, inputs: ref!.inputs, res: ref!.res };
+      const v = shaderValues(def, a, had), { inputs: _, res: _r, ...rest } = ref!;
       const next = { ...rest, ...v } as EffectRef;
       const path = /\d/.test(at) ? `effects.${at}` : at;
       patchClip(c.id, (x) => {

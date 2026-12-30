@@ -8,9 +8,10 @@ import { updateClip } from '../../lib/actions';
 import { getPath } from '../../lib/anim';
 import { Clip, EffectRef } from '../../lib/project';
 import { InputRef, ShaderDef, ShaderParam, paramKeys } from '../../lib/shaders';
+import { needsMatte } from '../../lib/matte';
 import { AnyEffect, AnyTransition, effectDef, shaderSliders } from '../../lib/shader-defs';
 import { clipLabel } from '../timeline/ClipBlock';
-import { fmtTime, Slider, Switch } from '../Controls';
+import { fmtTime, Segmented, Slider, Switch } from '../Controls';
 import { KeyframeButton, KeyframeStrip, KfSlider, setValuesNow, useKeyframed } from './keyframes';
 
 const show = (step: number | undefined, unit = '') => (v: number) => `${step && step < 1 ? v.toFixed(step < 0.01 ? 3 : 2) : Math.round(v)}${unit}`;
@@ -61,6 +62,7 @@ function Inputs({ clip, base, def }: { clip: Clip; base: string; def: ShaderDef 
   return <>{list.map((i) => {
     const at = ref.inputs?.[i.key], value = at?.clip ? 'c:' + at.clip : at?.media ? 'm:' + at.media : '';
     const gone = !!value && !(at?.clip ? others.some((c) => c.id === at.clip) : files.some((m) => m.name === at?.media));
+    const read = at?.clip ? others.find((c) => c.id === at.clip) : undefined, cut = !!read && (needsMatte(read) || !!read.matteMedia);
     return (
       <div className="field-row" key={i.key}>
         <span>{i.label}</span>
@@ -71,9 +73,26 @@ function Inputs({ clip, base, def }: { clip: Clip; base: string; def: ShaderDef 
           {others.length > 0 && <optgroup label="Clips">{others.map((c) => <option key={c.id} value={'c:' + c.id}>{clipLabel(c) || c.kind} · {fmtTime(c.start, fps)}</option>)}</optgroup>}
           {files.length > 0 && <optgroup label="Files">{files.map((m) => <option key={m.name} value={'m:' + m.name}>{m.name}</option>)}</optgroup>}
         </select>
+        {(cut || at?.part) && <label className="menu-check" title="Give the effect that clip's cutout, in white, instead of its picture"><input type="checkbox" checked={at?.part === 'cutout'} onChange={(e) => set(i.key, e.target.checked ? { ...at!, part: 'cutout' } : { clip: at!.clip })} /> Only its cutout</label>}
       </div>
     );
   })}</>;
+}
+
+/** Draw a heavy shader smaller and enlarge it. */
+function RenderScale({ clip, base }: { clip: Clip; base: string }) {
+  const i = Number(base.split('.')[1]), ref = base === 'effect' ? clip.effect : base === 'transition' ? clip.transition : clip.effects[i];
+  if (!ref) return null;
+  const set = (v: string) => {
+    const next = { ...ref, res: v === '1' ? undefined : Number(v) };
+    updateClip(clip.id, base === 'effect' ? { effect: next as EffectRef } : base === 'transition' ? { transition: next as Clip['transition'] } : { effects: clip.effects.map((e, k) => (k === i ? (next as EffectRef) : e)) });
+  };
+  return (
+    <div className="field-row" title="Lower is lighter to play and to export. Clouds, haze and light rarely need 100%.">
+      <span>Render scale</span>
+      <Segmented value={String(ref.res ?? 1)} onChange={set} options={[{ value: '1', label: '100%' }, { value: '0.5', label: '50%' }, { value: '0.25', label: '25%' }]} />
+    </div>
+  );
 }
 
 /** Every setting of the effect, transition or generator at `base`. */
@@ -92,6 +111,7 @@ export function FxParams({ clip, base, def }: { clip: Clip; base: string; def: A
         : p.type === 'bool' || p.type === 'choice' ? <PickParam key={p.key} clip={clip} path={path(p.key)} p={p} />
         : paramKeys(p).map(slider)))}
       {sh && <Inputs clip={clip} base={base} def={sh} />}
+      {sh && <RenderScale clip={clip} base={base} />}
       {!sliders.length && !sh?.inputs?.some((i) => i.from === 'clip') && <p className="hint inline">Nothing to set here.</p>}
       {sh?.note && <p className="hint inline">{sh.note}</p>}
     </>

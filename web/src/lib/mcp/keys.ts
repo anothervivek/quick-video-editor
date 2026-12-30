@@ -16,11 +16,11 @@ export const UNITS = ['clip', 'timeline', 'beats'] as const;
 export const MAX_KEYS = 2000;
 
 /** What can be animated: how a clip looks and sounds, never where it sits. `time` is its source time. */
-const KEYED = /^(x|y|scale|rotation|opacity|volume|time|audio\.pan|(adjust|mask|crop|chroma|text|model)\.[\w.]+|(effects\.\d+|effect|transition|audio\.fx\.\d+)\.params\.\w+)$/;
+const KEYED = /^(x|y|scale|rotation|opacity|volume|time|audio\.pan|(adjust|mask|crop|chroma|text|model)\.[\w.]+|shake\.(strength|rotation)|(effects\.\d+|effect|transition|audio\.fx\.\d+)\.params\.\w+)$/;
 
 /** Fail with a readable message unless this number of the clip can have keyframes. */
 export function checkProperty(p: Project, c: Clip, path: string) {
-  if (!KEYED.test(path)) fail(`"${path}" can't be animated. Use x, y, scale, rotation, opacity, volume, time, audio.pan, a field of adjust, mask, crop, chroma, text or model, or effects.<n>.params.<key>, effect.params.<key>, transition.params.<key>, audio.fx.<n>.params.<key>`);
+  if (!KEYED.test(path)) fail(`"${path}" can't be animated. Use x, y, scale, rotation, opacity, volume, time, audio.pan, a field of adjust, mask, crop, chroma, text or model, shake.strength, shake.rotation, or effects.<n>.params.<key>, effect.params.<key>, transition.params.<key>, audio.fx.<n>.params.<key>`);
   if (path === 'time') { if (c.kind !== 'video') fail(`"time" (source seconds) only works on video clips; ${c.id} is ${c.kind}`); return; }
   if (path.startsWith('audio.fx.')) {
     if (!fxPath(c, path)) fail(`"${path}" does not move. This clip's rack: ${c.audio.fx.map((f, i) => `${i} ${f.id}`).join(', ') || 'empty (add_audio_effect first)'}. Params that can move are listed as "moves" by list_audio_effects`);

@@ -56,9 +56,27 @@ export function timing(p: Project): Timing {
   }
   const f = frames.get(p);
   if (f) carryOn(shown, f);
+  for (let i = shown.length - 1; i >= 0; i--) if (shown[i].clip.echo) shown.splice(i, 0, ...ghosts(shown[i]));
   hit = { all, shown, by };
   timings.set(p, hit);
   return hit;
+}
+
+const ghostsOf = new WeakMap<Clip, Clip[]>();
+/** The echo copies of a clip, the last one first: they go through what it does, each a little later, until it goes. */
+function ghosts(x: Timed): Timed[] {
+  const c = x.clip, e = c.echo!;
+  let list = ghostsOf.get(c);
+  if (!list) {
+    const n = Math.max(0, Math.min(12, Math.round(e.count))), fade = (e.fade ?? 80) / 100;
+    list = Array.from({ length: c.kind === 'effect' || c.kind === 'audio' ? 0 : n }, (_, i): Clip => {
+      const k = n - i;
+      return { ...c, id: `${c.id}~${k}`, start: c.start + k * Math.max(0.01, e.delay), echo: undefined, transition: null, linkedTo: undefined, group: undefined, blend: e.glow ? 'add' : c.blend,
+        ghost: { opacity: 1 - (fade * k) / n, size: ((e.size ?? 100) / 100) ** k, color: e.color } };
+    });
+    ghostsOf.set(c, list);
+  }
+  return list.filter((g) => g.start < x.to).map((g) => ({ clip: g, from: g.start, to: x.to, end: x.to }));
 }
 
 /**

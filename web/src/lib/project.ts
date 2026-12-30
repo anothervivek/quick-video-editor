@@ -80,11 +80,12 @@ export interface Mask { shape: MaskShape; cx: number; cy: number; w: number; h: 
 export interface Chroma { on: boolean; color: string; strength: number; shadow: number }
 export interface Crop { l: number; t: number; r: number; b: number } // fraction of the source cut from each side
 /** `inputs`: extra pictures for a custom shader, by input key (docs/FX.md). */
-export interface EffectRef { id: string; params: Record<string, number>; inputs?: Record<string, InputRef> }
+/** `res`: a custom shader is drawn at this part of the picture's size and enlarged (0.5, 0.25): lighter. */
+export interface EffectRef { id: string; params: Record<string, number>; inputs?: Record<string, InputRef>; res?: number }
 export interface AnimRef { id: string; dur: number }
 export interface ClipAnim { in?: AnimRef; out?: AnimRef; loop?: { id: string; speed: number } }
 /** `align`: share of the window before the cut (0.5 = centred, 1 = ends on the cut). Params animate with keyframes at 'transition.params.<key>'. */
-export interface Transition { id: string; dur: number; align?: number; params?: Record<string, number>; inputs?: Record<string, InputRef> }
+export interface Transition { id: string; dur: number; align?: number; params?: Record<string, number>; inputs?: Record<string, InputRef>; res?: number }
 export interface SpeedPoint { x: number; y: number } // x: 0..1 of the clip, y: speed multiplier
 export interface ClipAdjust {
   brightness: number; contrast: number; saturation: number; exposure: number; temperature: number; tint: number;
@@ -125,6 +126,31 @@ export type SmoothMode = 'off' | 'blend' | 'flow';
  */
 export interface CutoutPoint { x: number; y: number; t: number; add: boolean }
 export interface ObjectCutout { on: boolean; points: CutoutPoint[]; track?: { t: number; p: number[] }[]; trackKey?: string }
+
+/** How a cutout (AI, clicks or a matte file) is used and finished. */
+export interface MatteOpts {
+  use?: 'effects'; // the whole picture stays; only effects get to know where the subject is
+  best?: boolean; // the slower, cleaner model for people
+  shrink?: number; // edge: -100 (wider) .. 100 (tighter)
+  soften?: number; // edge: 0..100
+  steady?: number; // over time: 0..100
+  strokes?: MatteStroke[]; // fixed by hand
+}
+/** A brush stroke on a cutout: points x, y, x, y… (0..1 of the source picture) painted at source time t; `track` moves them along. */
+export interface MatteStroke { id: string; add: boolean; r: number; t: number; p: number[]; track?: { t: number; p: number[] }[] }
+
+/** The clip moves as if a hand held the camera. All 0..100 but speed: shakes per second. */
+export interface CameraShake { strength: number; speed: number; rotation: number; fade?: number }
+
+/** Copies of a clip that follow it, each `delay` s later, behind it. */
+export interface EchoCopies {
+  count: number; // 1..12
+  delay: number; // s between two of them
+  fade?: number; // 0..100: how much weaker the last one is (default 80)
+  color?: string; // #rrggbb tint
+  size?: number; // each copy, % of the one before (default 100)
+  glow?: boolean; // they add light instead of covering what is below
+}
 
 export const DEFAULT_MASK: Mask = { shape: 'none', cx: 0.5, cy: 0.5, w: 0.5, h: 0.5, rot: 0, feather: 0, round: 0, invert: false };
 export const DEFAULT_CHROMA: Chroma = { on: false, color: '#00ff00', strength: 40, shadow: 20 };
@@ -195,6 +221,7 @@ export interface Clip {
   chroma: Chroma;
   removeBg: boolean;
   cutout?: ObjectCutout;
+  matte?: MatteOpts;
   adjust: ClipAdjust;
   effects: EffectRef[];
 
@@ -204,6 +231,13 @@ export interface Clip {
   model?: ModelLook; // kind 'model': how the 3D file in `media` is shown (docs/FX.md)
   /** Motion blur of the clip's own movement (keyframes): shutter, share of a frame, 0 = off. */
   shutter?: number;
+  /** Echo copies (ghosts). */
+  echo?: EchoCopies;
+  /** The picture goes on mirrored past its edges, over the whole canvas. */
+  mirrorEdges?: boolean;
+  shake?: CameraShake;
+  /** One of those copies: made while drawing (lib/timing.ts), never saved. */
+  ghost?: { opacity: number; size: number; color?: string };
   /** A ready-made matte: a gray video or image with the same timing as `media` (white = keep). */
   matteMedia?: string;
   linkedTo?: string; // follows this main-track clip when it moves
@@ -452,7 +486,7 @@ export function clockAt(c: Clip, local: number): { time: number; progress: numbe
 }
 
 /** Does something in the clip run by its clock? (the clips inside a compound clip have their own) */
-const usesClock = (c: Clip) => c.kind === 'shader' || c.kind === 'effect' || !!c.effects?.length || !!c.anim?.loop;
+const usesClock = (c: Clip) => c.kind === 'shader' || c.kind === 'effect' || !!c.effects?.length || !!c.anim?.loop || !!c.shake;
 
 export function withClock(c: Clip, at: number, after: number, id = c.clock?.id ?? c.id): Clip {
   const run = usesClock(c) && c.kind !== 'audio', a = run && at > 1e-6 ? at : 0, b = run && after > 1e-6 ? after : 0;
@@ -859,6 +893,8 @@ function normalizeTracks(rawTracks: Track[] | undefined, rawClips: Clip[] | unde
       speed: finite(c.speed) && c.speed > 0 ? c.speed : 1, curve, fadeIn: num(c.fadeIn, 0, 0), fadeOut: num(c.fadeOut, 0, 0),
       transition: isObj(tr) && tr.id && finite(tr.dur) && tr.dur > 0 ? tr : null,
       ...(c.kind === 'model' ? { model: normalizeModel(c.model) } : {}),
+      ...(c.shake !== undefined ? { shake: isObj(c.shake) ? { strength: num(c.shake.strength, 0, 0, 100), speed: num(c.shake.speed, 8, 0, 60), rotation: num(c.shake.rotation, 0, 0, 100), fade: num(c.shake.fade, 0, 0, 100) } : undefined } : {}),
+      ...(c.echo !== undefined ? { echo: isObj(c.echo) && num(c.echo.count, 0) >= 1 ? { ...c.echo, count: Math.round(num(c.echo.count, 1, 1, 12)), delay: num(c.echo.delay, 0.08, 0.01, 1) } : undefined } : {}),
       text: c.kind === 'text' ? { ...DEFAULT_TEXT, ...c.text } : undefined,
       crop: { ...DEFAULT_CROP, ...c.crop }, mask: { ...DEFAULT_MASK, ...c.mask }, chroma: { ...DEFAULT_CHROMA, ...c.chroma },
       adjust: {

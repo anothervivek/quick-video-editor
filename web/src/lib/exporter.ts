@@ -18,7 +18,7 @@ import { decodeList, drawnClips, holdAt, inputUse } from './inputs';
 import { prepareSources } from './sources';
 import { ReadLayout, Renderer } from './renderer';
 import { loadSticker } from './stickers';
-import { exportSegmenter, needsMatte } from './matte';
+import { exportSegmenter, matteReady, needsMatte } from './matte';
 import { smoothSource } from './ai/smooth';
 import { copiesReady } from './copies';
 import { FrameStream, RemapReader, lastFrame, readRate } from './frame-stream';
@@ -41,6 +41,8 @@ export interface OutputOptions {
   size?: { w: number; h: number };
   /** Only this part of the timeline (seconds). */
   range?: { from: number; to: number };
+  /** A rendered preview (lib/prerender.ts): goes to the cache, not to the exports. */
+  preview?: object;
 }
 
 /** The edit as it was when an export was queued: later edits don't change it. */
@@ -118,8 +120,8 @@ function streamFor(c: Clip, item: MediaItem, outW: number, outH: number, pads: {
   const k = Math.min(1, reach);
   const w = even(sw * k), h = even(sh * k);
   const q: Record<string, string | number> = { media: c.media!, from: from.toFixed(6), dur: Math.max(1 / fps, to - from).toFixed(4), fps, w, h };
-  // The AI matte needs the pixels themselves; everything else is converted on the GPU.
-  if (!needsMatte(c)) q.yuv = 1;
+  // A cutout that isn't finished needs the pixels themselves; everything else is converted on the GPU.
+  if (!needsMatte(c) || matteReady(c)) q.yuv = 1;
   if (reversed) q.reverse = 1;
   else if (smooth) { q.smooth = smooth.frames; if (smooth.stab) q.stab = smooth.stab; }
   else if (c.kind === 'video' && c.stabilize !== 'off') q.stab = c.stabilize;
@@ -250,7 +252,7 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
     duration,
     audio,
     softClip: p.softClip,
-    output: { name: opts.name, format: opts.format, quality: opts.quality, bitrate: opts.bitrate, mute: opts.mute, alpha },
+    output: { name: opts.name, format: opts.format, quality: opts.quality, bitrate: opts.bitrate, mute: opts.mute, alpha, preview: opts.preview },
   });
   if (!audioOnly) for (const x of videos) if (first >= x.from && first < x.to) open(x, first);
   // Letterboxed: the picture is rendered at its own size and placed in a black frame (startRead).
@@ -396,8 +398,8 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
           const { frame, yuv, w, h } = src.stream;
           if (got === 'none' || !frame) continue;
           if (got === 'new') { if (yuv) r.uploadYuv(c.id, frame, w, h, yuv); else r.uploadRaw(c.id, frame, w, h); }
-          if (!yuv && needsMatte(c) && exportSegmenter) {
-            const m = await exportSegmenter(frame, w, h, c, holdAt(t, x.hold) - c.start);
+          if (needsMatte(c) && exportSegmenter) {
+            const m = await exportSegmenter(yuv ? null : frame, w, h, c, holdAt(t, x.hold) - c.start);
             if (m) r.uploadRaw('matte:' + c.id, m.mask, m.w, m.h);
           }
         }

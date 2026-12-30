@@ -293,3 +293,6 @@
 .tl-playhead, .tl-ph-knob, .zb-playhead, .tlx-hover { left: 0; will-change: transform; }
 /* Short clips: the trim handles leave the middle free for dragging. */
 .tl-clip .tl-trim { max-width: 30%; }
+
+/* Render preview: what plays from a finished file */
+.tl-rendered { position: absolute; bottom: 0; height: 3px; background: #35c46a; pointer-events: none; }

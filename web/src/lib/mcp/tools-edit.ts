@@ -139,6 +139,20 @@ const PROPS = obj({
   removeBg: bool('Remove the background behind people (on-device AI)'),
   shutter: num('Motion blur of the clip\'s own movement (keyframes): how much of each frame the shutter is open, 0 = off, 0.5 = like film, 1 = the whole frame', { min: 0, max: 1 }),
   matteMedia: str('A black and white video or image (media name) that cuts the clip out instead of the AI: white stays, black goes. Turns removeBg on unless you pass removeBg false (then only shaders read it). "" takes it away'),
+  matte: obj({
+    use: str('hide (default) = the background goes, effects = the whole picture stays and only effects know where the subject is', ['hide', 'effects']),
+    shrink: num('Edge tighter (above 0) or wider', { min: -100, max: 100 }), soften: num('Softer edge', { min: 0, max: 100 }), steady: num('Calms a flickering edge', { min: 0, max: 100 }),
+    best: bool('removeBg: use the slower model with cleaner arms, hands and hair'),
+  }, [], 'What the clip\'s cutout (removeBg, object cutout or matteMedia) does and how its edge looks'),
+  mirrorEdges: bool('The picture goes on mirrored past its edges over the whole canvas, so a pan, zoom, turn or shake never shows an empty border'),
+  shake: obj({
+    strength: num('How far, 0..100; 0 takes the shake off', { min: 0, max: 100 }), speed: num('Shakes per second (default 8)', { min: 0.1, max: 60 }), rotation: num('How much it turns, 0..100 (default 20)', { min: 0, max: 100 }),
+    fade: num('Calms down toward the end of the clip, 0..100 (default 0)', { min: 0, max: 100 }),
+  }, [], 'Camera shake. shake.strength and shake.rotation can have keyframes'),
+  echo: obj({
+    count: int('How many copies; 0 takes them off', { min: 0, max: 12 }), delay: num('Seconds between two copies', { min: 0.01, max: 1 }), fade: num('How much weaker the last one is, 0..100 (default 80)', { min: 0, max: 100 }),
+    color: str('Tint #rrggbb, "" = own colors'), size: num('Each copy in % of the one before (default 100)', { min: 50, max: 150 }), glow: bool('Add light instead of covering what is below'),
+  }, [], 'Echo copies: ghosts that follow the clip a little later, behind it (cut the subject out to see them)'),
   model: obj({}, [], '3D model clips only, any of: ' + MODEL_FIELDS, true),
   graded: bool('Apply the project color look to this clip'),
   smooth: str('Smooth slow motion for clips slower than 1x', ['off', 'blend', 'flow']),
@@ -164,6 +178,23 @@ function applyProps(c: Clip, a: Args): Clip {
     n.matteMedia = m?.name;
     // Without its file the cutout would go over to the AI; that has to be asked for.
     if (a.removeBg === undefined) n.removeBg = m ? true : c.matteMedia ? false : c.removeBg;
+  }
+  if (a.matte) {
+    const m = { ...c.matte, ...a.matte } as Record<string, unknown>;
+    for (const k of Object.keys(m)) if (!m[k] || m[k] === 'hide') delete m[k];
+    n.matte = Object.keys(m).length ? m as Clip['matte'] : undefined;
+  }
+  if (a.shake) {
+    if (c.kind === 'audio' || c.kind === 'effect') fail(`shake needs a clip with a picture (${c.id} is ${c.kind}; the effect "shake" works on a layer)`);
+    const s = { strength: 30, speed: 8, rotation: 20, ...c.shake, ...a.shake };
+    n.shake = s.strength || s.rotation ? s : undefined;
+  }
+  if (a.echo) {
+    if (c.kind === 'audio' || c.kind === 'effect') fail(`echo needs a clip with a picture (${c.id} is ${c.kind})`);
+    if (a.echo.color && !/^#[0-9a-f]{6}$/i.test(a.echo.color)) fail('echo.color must be #rrggbb');
+    const e = { count: 5, delay: 0.08, ...c.echo, ...a.echo };
+    if (!e.color) delete e.color;
+    n.echo = e.count ? e : undefined;
   }
   if (a.crop) {
     n.crop = { ...c.crop, ...a.crop };
@@ -396,6 +427,7 @@ defineTools([
       start: num('Adjustment layer: start time (default: the playhead)', { min: 0 }),
       duration: num('Adjustment layer: length in seconds (default 3)', { min: 0.1 }),
       inputs: obj({}, [], 'Custom shaders: extra pictures by input key, {clip} or {media, time}', true),
+      render_scale: num('Custom shaders: draw at this part of the size and enlarge (0.5, 0.25): lighter', { min: 0.1, max: 1 }),
     }, ['effect_id']),
     description: 'Add a video effect (glow, blur, VHS, glitch, shake, film grain...) as a layer on the timeline that changes everything below it over a time range, like the Effects tab. With clip_ids it goes into those clips\' own effect stack instead.',
     run: async (a) => {
@@ -442,6 +474,7 @@ defineTools([
       align: num('Share of it before the cut: 0.5 = centered (default), 1 = ends on the cut, 0 = starts there', { min: 0, max: 1 }),
       params: obj({}, [], 'Custom shaders: params by key', true),
       inputs: obj({}, [], 'Custom shaders: extra pictures by input key, {clip} or {media, time}', true),
+      render_scale: num('Custom shaders: draw at this part of the size and enlarge (0.5, 0.25): lighter', { min: 0.1, max: 1 }),
     }, ['transition_id']),
     description: 'Put a transition (fade, dissolve, slide, zoom, glitch...) on a cut between two clips that touch on the same track. Choose the cut by clip_id (the incoming clip), by time, or all=true for every cut. Without any, the cut nearest the playhead.',
     run: async (a) => {

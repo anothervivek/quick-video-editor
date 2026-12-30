@@ -1,9 +1,13 @@
 import { useEffect, useState } from 'react';
-import { Pipette, UserRound } from 'lucide-react';
+import { Brush, Loader2, Pipette, UserRound } from 'lucide-react';
 import { editor, updateProject, useProjectMedia } from '../../lib/editor';
+import { baked, retryBake, useBake } from '../../lib/ai/bake';
+import { brushing } from '../../lib/ai/brush';
+import * as engine from '../../lib/engine';
+import { cutoutOn, needsMatte } from '../../lib/matte';
 import { updateClip } from '../../lib/actions';
-import { Chroma, Clip, DEFAULT_CHROMA } from '../../lib/project';
-import { Section, Slider, Switch, ColorField } from '../Controls';
+import { Chroma, Clip, DEFAULT_CHROMA, MatteOpts } from '../../lib/project';
+import { Section, Segmented, Slider, Switch, ColorField } from '../Controls';
 import { ObjectCutoutSection } from './VisionSections';
 import { thisComputer } from '../../lib/platform';
 
@@ -95,6 +99,51 @@ function MatteFile({ clip }: { clip: Clip }) {
   );
 }
 
+/** What a cutout is for, and how its edge looks: the same for people, picked objects and matte files. */
+function CutoutFinish({ clip }: { clip: Clip }) {
+  const job = useBake(clip), done = baked(clip), m = clip.matte ?? {};
+  if (!needsMatte(clip) && !(clip.matteMedia && clip.removeBg)) return null;
+  const set = (patch: MatteOpts, drag?: string) => updateClip(clip.id, { matte: { ...m, ...patch } }, drag && `matte:${clip.id}:${drag}`);
+  const slider = (key: 'shrink' | 'soften' | 'steady', label: string, min: number, hint: string) => (
+    <div title={hint}><Slider label={label} value={m[key] ?? 0} min={min} max={100} defaultValue={0} onChange={(v) => set({ [key]: v || undefined }, key)} format={(v) => `${Math.round(v)}`} /></div>
+  );
+  return (
+    <Section id="cutout-finish" title="Cutout">
+      <div className="field-row">
+        <span>Use it to</span>
+        <Segmented value={m.use ?? 'hide'} onChange={(v) => set({ use: v === 'effects' ? 'effects' : undefined })}
+          options={[{ value: 'hide', label: 'Hide background' }, { value: 'effects', label: 'Effects only' }]} />
+      </div>
+      {m.use === 'effects' && <p className="hint inline">The whole picture stays. Effects on this clip, and effects that read it, know where the subject is.</p>}
+      {clip.kind === 'video' && !clip.matteMedia && !cutoutOn(clip) && (
+        <div className="field-row" title="A slower model with cleaner arms, hands and hair. It loads once (88 MB), then takes about a quarter of a second per frame on a fast computer.">
+          <span>Best quality</span><Switch checked={!!m.best} onChange={(on) => set({ best: on || undefined })} label="Best quality" />
+        </div>
+      )}
+      {slider('shrink', 'Shrink', -100, 'Moves the edge in (or out, below 0)')}
+      {slider('soften', 'Soften', 0, 'A softer edge')}
+      {clip.kind === 'video' && !clip.matteMedia && slider('steady', 'Steady', 0, 'Calms an edge that flickers. Too much smears fast movement.')}
+      {!clip.matteMedia && clip.kind === 'video' && (job?.state === 'error' ? (
+        <div className="stab-status"><p className="error">{job.error}</p><button className="btn sm" onClick={() => retryBake(clip)}>Try again</button></div>
+      ) : done ? (
+        <>
+          <div className="row vision-row">
+            <button className="btn sm" onClick={() => { engine.pause(); brushing.set({ clip: clip.id, add: true }); }}><Brush size={13} /> Fix by hand</button>
+            {!!m.strokes?.length && <span className="dim small num">{m.strokes.length} stroke{m.strokes.length > 1 ? 's' : ''}</span>}
+          </div>
+          <div className="stab-status ok">✓ Ready. Plays and exports without running the AI again.</div>
+        </>
+      ) : (
+        <div className="stab-status">
+          <div className="row space"><span><Loader2 size={12} className="spin" /> {job?.state === 'running' ? 'Cutting out every frame…' : 'Waiting to start…'}</span><span className="num">{Math.round((job?.progress ?? 0) * 100)}%</span></div>
+          <div className="bar"><div style={{ width: `${(job?.progress ?? 0) * 100}%` }} /></div>
+          <span className="dim small">Done once and kept. You can keep editing; it pauses while you play.</span>
+        </div>
+      ))}
+    </Section>
+  );
+}
+
 export function CutoutTab({ clip }: { clip: Clip }) {
   const ch = clip.chroma ?? DEFAULT_CHROMA;
   const set = (patch: Partial<Chroma>) => updateClip(clip.id, { chroma: { ...ch, ...patch } }, `chroma:${clip.id}`);
@@ -125,6 +174,7 @@ export function CutoutTab({ clip }: { clip: Clip }) {
         <MatteFile clip={clip} />
       </Section>
       <ObjectCutoutSection clip={clip} />
+      <CutoutFinish clip={clip} />
       {drop.hover && (
         <div className="eyedropper-loupe" style={{ left: drop.hover.x + 14, top: drop.hover.y + 14 }}>
           <i style={{ background: drop.hover.color }} />

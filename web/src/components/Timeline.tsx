@@ -28,6 +28,7 @@ import { ContextMenu, MenuState } from './timeline/ContextMenu';
 import { Anchor } from './timeline/Popover';
 import { DragPoint, drag, dragEdit } from './timeline/gesture';
 import { Playhead } from './timeline/Playhead';
+import { RenderedLine } from './timeline/Rendered';
 import { ZoomBar } from './timeline/ZoomBar';
 import { MixerPanel } from './audio/Mixer';
 import { useAudioView } from '../lib/audio/actions';
@@ -746,6 +747,7 @@ export function Timeline() {
               {project.canvas.beat && <BeatLines beat={project.canvas.beat} pps={pps} from={from} to={Math.min(to, contentW)} />}
               <MarkerFlags markers={project.markers} pps={pps} onEdit={editMarker} />
               <CommentPins pps={pps} />
+              <RenderedLine pps={pps} />
               <Playhead pps={pps} knob />
             </div>
           </div>

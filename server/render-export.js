@@ -21,6 +21,7 @@ import { addJob, findJob, publicJob } from './jobs.js';
 import { buildAudio } from './audio.js';
 import { videoCodecArgs } from './export.js';
 import { pickEncoder, encoderLabel } from './encoders.js';
+import { previewOutput } from './previews.js';
 
 const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
 const f4 = (v) => num(v).toFixed(4);
@@ -87,7 +88,9 @@ export async function startRenderExport(body) {
   const duration = Math.max(0.05, num(body?.duration));
   if (spec.video && !(W >= 2 && H >= 2 && W <= 8192 && H <= 8192)) throw fail(400, 'Canvas size must be between 2 and 8192');
 
-  const outPath = uniquePath(DIRS.exports, (output.name || 'Edit') + (spec.sequence ? ' frames' : ''), spec.ext);
+  // A rendered preview isn't one of the user's exports: it goes to the cache.
+  const preview = output.preview ? previewOutput(output.preview) : null;
+  const outPath = preview?.part ?? uniquePath(DIRS.exports, (output.name || 'Edit') + (spec.sequence ? ' frames' : ''), spec.ext);
   if (spec.sequence) fs.mkdirSync(outPath, { recursive: true });
   // Keep the alpha channel when the edit has a transparent canvas (else the frames are opaque).
   const alpha = !!spec.alpha && !!output.alpha;
@@ -187,7 +190,7 @@ export async function startRenderExport(body) {
         '-map', '[vout]', ...audioMap(aCodec),
         ...videoCodecArgs(format, output.quality, W - (W % 2), H - (H % 2), fps, encoder, output.bitrate),
         '-t', f4(duration), ...BT709,
-        ...(format === 'prores' ? [] : ['-movflags', '+faststart']), outPath],
+        ...(preview ? ['-g', '10'] : []), ...(format === 'prores' ? [] : ['-movflags', '+faststart']), outPath],
     }];
   } else {
     const aCodec = format === 'mp3'
@@ -210,6 +213,7 @@ export async function startRenderExport(body) {
         job._stdin = null;
         stopTimer();
       }
+      if (job.status === 'running') await preview?.done();
       if (job.status === 'running') Object.assign(job, { status: 'done', phase: 'done', progress: 1 });
     } catch (err) {
       if (job.status === 'running') Object.assign(job, { status: 'error', error: job.error || err.message });

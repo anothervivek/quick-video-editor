@@ -7,6 +7,7 @@
 // or the edit changes or a new picture arrives; a paused, untouched editor does
 // nothing. Media elements exist only for clips at (or lately at) the playhead.
 
+import { Lowering, measuring, playStats, record, startRun, weighs } from './playstats';
 import { api, MediaItem } from './api';
 import { editor, toast, getLut } from './editor';
 import { Clip, Project, hasSource, projectDuration, remapped } from './project';
@@ -24,15 +25,27 @@ import { proxyUrlFor } from './proxy';
 import { TIE, sourceTimeAt, speedAt } from './anim';
 import { ComposeState, SourceProvider, composeFrame, runupTimes, timing } from './compose';
 import { decodeList, holdAt } from './inputs';
+import { Sharer, shareOut } from './sharing';
+import { Run, giveUp, openFrom, runAt, runsOf } from './prerender';
+import { matteReady, needsMatte } from './matte';
+import { effectDef, generatorDef, transitionDef } from './shader-defs';
+import type { ShaderDef } from './shaders';
+import type { Timed } from './timing';
 import { settings } from './settings';
 import { flattenProject } from './compound';
 import { forgetModel, hurryModels, modelLoading, onModels } from './model3d';
 
 let PREVIEW_MAX = 1920; // longest preview side, device px
+let mayLower = false;
+const lowering = new Lowering((k) => { playStats.set({ lowered: k }); invalidate(); });
 
-/** Preview quality: the longest side of the preview render, device px. */
-export function setPreviewMax(px: number) {
-  PREVIEW_MAX = Math.max(160, Math.round(px));
+/** Preview quality: the longest side of the preview render, device px. `lower`: smaller while playing if it can't keep up. */
+export function setPreviewMax(px: number, lower = false) {
+  px = Math.max(160, Math.round(px));
+  if (px === PREVIEW_MAX && lower === mayLower) return;
+  if (!lower) lowering.reset();
+  PREVIEW_MAX = px;
+  mayLower = lower;
   invalidate();
 }
 export function previewMax() {
@@ -114,7 +127,8 @@ document.body.appendChild(host);
 export function attach(r: Renderer) {
   renderer = r;
   hurryModels(r, isPlaying);
-  r.onRestored = invalidate; // the graphics card was reset: everything is uploaded again
+  r.onRestored = () => { readyFor = ''; invalidate(); }; // the graphics card was reset: everything is uploaded again
+  readyFor = '';
   invalidate();
 }
 
@@ -123,6 +137,42 @@ export function detach() {
   raf = 0;
   if (renderer) renderer.onRestored = null;
   renderer = null;
+}
+
+// ---------------------------------------------------------------- ready before they are needed
+
+let readyFor = '', readyTimer = 0, readyOf: Project | null = null;
+/** Every effect the project uses is compiled in the background: none makes the first frame it shows in wait. */
+function getReady(p: Project) {
+  if (readyOf === p && readyFor) return;
+  readyOf = p;
+  const custom = new Set<ShaderDef>(), own = new Map<string, { kind: 'fx' | 'tr' | 'sys'; id: string }>();
+  const add = (kind: 'fx' | 'tr' | 'sys', id: string | undefined, sh?: ShaderDef) => { if (sh) custom.add(sh); else if (id) own.set(`${kind}:${id}`, { kind, id }); };
+  for (const c of [...p.clips, ...Object.values(p.compounds ?? {}).flatMap((s) => s.clips)]) {
+    for (const e of c.effects ?? []) add('fx', e.id, effectDef(p, e.id)?.shader);
+    if (c.kind === 'effect') add('fx', c.effect?.id, effectDef(p, c.effect?.id)?.shader);
+    else if (c.kind === 'shader') { const sh = generatorDef(p, c.effect?.id)?.shader; if (sh) custom.add(sh); }
+    if (c.transition) add('tr', c.transition.id, transitionDef(p, c.transition.id)?.shader);
+  }
+  if (own.size || custom.size) for (const id of ['copy', 'down', 'gauss', 'up', 'premul', 'sub', 'matte', 'enlarge']) own.set('sys:' + id, { kind: 'sys', id });
+  const key = [...own.keys(), ...[...custom].map((d) => d.id + (d.glsl?.length ?? 0) + d.glsl)].sort().join();
+  if (key === readyFor) return;
+  readyFor = key || ' ';
+  renderer!.prepare([...custom], [...own.values()]);
+  clearTimeout(readyTimer);
+  const step = () => { if (renderer && !renderer.ready()) readyTimer = window.setTimeout(step, 30); };
+  readyTimer = window.setTimeout(step, 0);
+}
+/** Photos that come up soon go to the graphics card before their cut, one per frame. */
+function picturesAhead(p: Project, media: MediaItem[], t: number) {
+  const r = renderer;
+  if (!r || r.lost) return;
+  for (const x of decodeList(p, media)) {
+    const c = x.clip;
+    if (c.kind !== 'image' || !c.media || x.from <= t || x.from - t > PREROLL || r.hasTexture('img:' + c.media)) continue;
+    const img = imageFor(c.media);
+    if (img) { r.upload('img:' + c.media, img, img.naturalWidth, img.naturalHeight); return; }
+  }
 }
 
 /** The frame loop runs while playing or while something is left to draw, and stops in between. */
@@ -163,6 +213,8 @@ export function play() {
   const now = performance.now();
   Object.assign(clock, { playing: true, base: t, t0: now, wait: audioCtx ? now : 0, was: audioCtx?.currentTime ?? 0 });
   editor.set({ playing: true, time: t });
+  lastTick = 0;
+  startRun();
   setTimeout(checkOutput, SILENT_MS, audioCtx, audioCtx?.currentTime);
   retryOutput(audioCtx);
 }
@@ -205,6 +257,7 @@ export function pause() {
   stopVoices(audioCtx);
   for (const slot of slots.values()) { slot.o.el.pause(); slot.snd?.o.el.pause(); }
   editor.set({ playing: false });
+  lowering.reset(); // sharp again
 }
 
 let jumped = false; // the playhead was moved while playing: everything follows at once
@@ -398,7 +451,9 @@ function sndFor(slot: Slot, copy: FxCopy | null, track: string | null) {
   return slot.snd;
 }
 
-function slotFor(c: Clip): Slot | null {
+/** What a clip's element plays: `src` names it, `url` is missing while that isn't known yet. */
+function playsFrom(c: Clip) {
+  if (c.media?.startsWith('rendered:')) return { src: c.media, copy: c.media.slice(9), reversed: false, offset: 0, fps: 0 };
   // Reversed clips play their reversed copy; stabilized clips their steadied copy once rendered.
   // Smooth slow motion plays its copy with in-between frames once rendered.
   const rev = c.reverse ? revUrl(c) : null;
@@ -406,15 +461,20 @@ function slotFor(c: Clip): Slot | null {
   const steady = !rev && !smooth && c.kind === 'video' ? stabUrl(c) : null;
   // Big videos play a lighter preview proxy once it is made (lib/proxy.ts); exports use the original.
   const proxy = !rev && !smooth && !steady && c.kind === 'video' ? proxyUrlFor(c.media) : null;
-  const src = rev ?? smooth?.url ?? steady ?? proxy ?? 'media:' + c.media;
+  const copy = rev ?? smooth?.url ?? steady ?? proxy;
+  return { src: copy ?? 'media:' + c.media, copy, reversed: !!rev, offset: smooth?.offset ?? 0, fps: smooth?.fps ?? 0 };
+}
+
+function slotFor(c: Clip): Slot | null {
+  const { src, copy, ...how } = playsFrom(c);
   const existing = slots.get(c.id);
   if (existing && existing.src === src) return existing;
-  const url = rev ?? smooth?.url ?? steady ?? proxy ?? mediaUrl(c.media!);
+  const url = copy ?? mediaUrl(c.media!);
   if (!url) return existing ?? null;
   if (existing) dispose(existing);
   const slot: Slot = {
     o: take(c.kind === 'video' ? 'video' : 'audio', url, c.track),
-    clip: c.id, src, reversed: !!rev, offset: smooth?.offset ?? 0, fps: smooth?.fps ?? 0, snd: null, used,
+    clip: c.id, src, ...how, snd: null, used,
   };
   slots.set(c.id, slot);
   return slot;
@@ -422,9 +482,13 @@ function slotFor(c: Clip): Slot | null {
 
 /** Draw when a playing video shows a new frame (between the project's own frames too). */
 let fresh = false;
+const frameTimes = new WeakMap<HTMLMediaElement, number>(); // where the picture on an element is from
+const frameCounts = new WeakMap<HTMLMediaElement, number>(); // how many it has shown
 function watchFrames(el: HTMLVideoElement) {
-  const next = () => {
+  const next = (_now: number, meta: { mediaTime: number }) => {
     fresh = true;
+    frameTimes.set(el, meta.mediaTime);
+    frameCounts.set(el, (frameCounts.get(el) ?? 0) + 1);
     if (!clock.playing) invalidate(); // the picture a seek landed on
     el.requestVideoFrameCallback(next);
   };
@@ -437,7 +501,8 @@ function dispose(slot: Slot) {
   slots.delete(slot.clip);
   pooled.delete(slot.clip);
   aims.delete(slot.clip);
-  renderer?.dropTexture(slot.clip);
+  held.delete(slot.clip);
+  if (!follows.has(slot.clip)) renderer?.dropTexture(slot.clip);
 }
 
 function imageFor(name: string): HTMLImageElement | null {
@@ -481,6 +546,7 @@ function tick(now: number) {
     t = hoverTime;
   }
 
+  if (clock.playing) keepUp(t, now, p.canvas.fps || 30);
   if (!clock.playing && !dirty) return;
   // At the very end no clip shows any more: keep the last picture up, not an empty canvas.
   const end = projectDuration(p), one = 1 / (p.canvas.fps || 30);
@@ -488,10 +554,14 @@ function tick(now: number) {
   sync(t);
   jumped = false;
   if (!renderer || renderer.lost) return;
+  getReady(p);
+  if (clock.playing) picturesAhead(p, s.media, t);
   // While playing: once per project frame (what the export shows) and whenever a video has a new picture.
   const frame = Math.floor(t * (p.canvas.fps || 30) + 1e-6);
   if (!dirty && !fresh && frame === lastFrame) return;
+  if (runs.length && drawRun(t, now)) { if (runSince) return; lastFrame = frame; dirty = false; fresh = false; return; }
   if (stillLoading(t, now)) { dirty = true; return; }
+  wasRun = false;
   dirty = false;
   fresh = false;
   lastFrame = frame;
@@ -499,16 +569,57 @@ function tick(now: number) {
 }
 let lastFrame = -1;
 
+let lastTick = 0;
+/** Once per screen refresh while playing: is it smooth? */
+function keepUp(t: number, now: number, fps: number) {
+  if (lastTick && !clock.wait && mayLower && now - lastTick < 1000) lowering.frame(now - lastTick, fps);
+  lastTick = now;
+  const r = renderer;
+  if (!r || clock.wait || !measuring()) return;
+  let videos = 0, waiting = false;
+  for (const sl of slots.values()) {
+    const el = sl.o.el;
+    if (sl.used !== used || !(el instanceof HTMLVideoElement) || el.paused) continue;
+    videos++;
+    if (el.seeking || el.readyState < 3) waiting = true;
+  }
+  record(t, now, fps, videos, waiting, `${r.canvas.width}×${r.canvas.height}`);
+}
+
+/** What plays from finished files now (lib/prerender.ts), and since when one of them has no picture yet. */
+let runs: Run[] = [];
+let runSince = 0, wasRun = false;
+/** Show the finished file's picture at t. False: nothing there, draw live. */
+function drawRun(t: number, now: number): boolean {
+  const run = clock.playing ? runAt(runs, t) : undefined, r = renderer!;
+  if (!run) { runSince = 0; return false; }
+  const c = run.x.clip, el = slots.get(c.id)?.o.el as HTMLVideoElement | undefined, there = !!el && el.readyState >= 2 && !el.seeking;
+  if (there) {
+    preview.video(c, 0, r);
+    const p = editor.get().project;
+    r.setCanvas(p.canvas.w, p.canvas.h, Math.max(160, PREVIEW_MAX), p.canvas.background, PREVIEW_MAX);
+    r.draw({ items: [{ type: 'layer', layer: { key: c.id, box: { cx: p.canvas.w / 2, cy: p.canvas.h / 2, w: p.canvas.w, h: p.canvas.h, rot: 0 }, opacity: 1, blend: 'normal', graded: false, flipH: false, flipV: false } }] }, true, true);
+    runSince = 0;
+  } else {
+    // It is just starting: the last picture stays up a moment.
+    runSince ||= now;
+    dirty = true;
+    if (el?.error || now - runSince > 1500) { giveUp(run.x); return false; }
+  }
+  return wasRun = true;
+}
+
 /** A picture at the playhead is about to arrive: keep the last frame a moment instead of flashing the background. */
 let holdSince = 0;
 function stillLoading(t: number, now: number): boolean {
   const r = renderer!;
   const missing = r.hasDrawn && decodeList(editor.get().project, editor.get().media).some(({ clip: c, from, to }) => {
+    // After a finished file the clips' own pictures are from before it: wait for new ones.
     if (t < from || t >= to || !c.media) return false;
     if (c.kind === 'model') return !r.hasTexture('model:' + c.id) && modelLoading(c);
     if (c.kind === 'image') return !r.hasTexture('img:' + c.media) && !imageFor(c.media) && images.has(c.media);
     const el = slots.get(c.id)?.o.el;
-    return c.kind === 'video' && !!el && !r.hasTexture(c.id) && el.readyState < 2 && !el.error;
+    return c.kind === 'video' && !!el && !el.error && (wasRun ? el.readyState < 2 || el.seeking : !r.hasTexture(c.id) && el.readyState < 2);
   });
   if (!missing) { holdSince = 0; return false; }
   holdSince ||= now;
@@ -538,7 +649,7 @@ function sync(t: number) {
     const read = decodeList(s.project, s.media, true).map((x) => x.clip.id); // clips only shaders read too
     ids = new Set([...s.project.clips.map((c) => c.id), ...p.clips.map((c) => c.id), ...read]);
     const plays = new Set([...p.clips.map((c) => c.id), ...read]);
-    for (const slot of [...slots.values()]) if (!plays.has(slot.clip)) dispose(slot);
+    for (const slot of [...slots.values()]) if (!plays.has(slot.clip) && !slot.clip.startsWith('rnd:')) dispose(slot);
   }
   // Near the end of a looping edit the first clips get ready again.
   const wrap = clock.playing && s.loop ? projectDuration(p) - t : Infinity;
@@ -547,15 +658,39 @@ function sync(t: number) {
   const voiced = syncVoices(p, t, sounding ? clock.base + (performance.now() - clock.t0) / 1000 : t, sounding, jumped, s.loop ? projectDuration(p) : Infinity,
     audioCtx ? { ctx: audioCtx, bus: (track) => busFor(track)?.input ?? null } : null);
 
+  const share = sharing(s.project, s.media, p, t, wrap);
+  runs = clock.playing && !previewOverride && renderer && renderer.split < 0 && !renderer.bypass ? runsOf(s) : [];
   const backwards: Parameters<typeof readAhead>[0] = [], here: Clip[] = [];
-  for (const x of decodeList(s.project, s.media, true)) {
+  for (const x of runs.length ? [...decodeList(s.project, s.media, true), ...runs.map((r) => r.x)] : decodeList(s.project, s.media, true)) {
     const c = x.clip;
     const heard = heardAs(p, c); // its sound: inside a compound clip cut to what that shows, at its volume
-    const active = t >= x.from && t < x.to;
-    const upcoming = !active && clock.playing && ((x.from > t && x.from - t < PREROLL) || wrap + x.from < PREROLL);
+    // Where a finished file plays, a silent clip needs nothing until that ends.
+    let from = x.from;
+    if (runs.length && c.kind === 'video' && !c.id.startsWith('rnd:') && t < x.to && silent(c, x, heard, s.media)) {
+      from = openFrom(runs, Math.max(t, x.from));
+      if (from >= x.to - 1e-3) continue;
+      if (from <= t) from = x.from;
+    }
+    let active = t >= from && t < x.to;
+    const upcoming = !active && clock.playing && ((from > t && from - t < PREROLL) || wrap + from < PREROLL);
     if ((!active && !upcoming) || !hasSource(c) || voiced(c)) continue;
     if (active && c.smooth && c.smooth !== 'off') here.push(c);
     ensureSmooth(c); // in-between frames, should nothing have asked for them yet
+    // It shows what another clip's player showed a moment ago, until that one goes.
+    if (share) {
+      const lead = share.at(active ? t : from).get(c.id);
+      if (lead) {
+        const local = holdAt(active ? t : from, x.hold) - c.start, lag = Math.max(0, lead.at(active ? t : from) - sourceTimeAt(c, local));
+        if (active) follows.set(c.id, { lead: lead.c, local, lag });
+        lags.set(lead.id, Math.max(lags.get(lead.id) ?? 0, lag));
+        const alone = active && lead.to < x.to - 0.02 && lead.to - t < PREROLL && !share.at(lead.to + 1e-4).has(c.id);
+        // What the player can't have shown before it started comes from the server.
+        if (!active && lag > 0.02) poolFrame(c, s.media.find((m) => m.name === c.media), local, true);
+        if (!alone) continue;
+        active = false;
+        from = lead.to + 1e-4;
+      }
+    }
     const sl = slotFor(c);
     if (!sl) continue;
     sl.used = used;
@@ -571,7 +706,7 @@ function sync(t: number) {
     };
     const still = (at: number) => (mediaDur ? Math.min(mediaDur - half, at + half) : at + half);
     // Reversed but the reversed copy isn't ready: step through the original frame by frame.
-    const at = holdAt(active ? t : x.from, x.hold); // read outside its own time: its first or last picture
+    const at = holdAt(active ? t : from, x.hold); // read outside its own time: its first or last picture
     const scrubOnly = c.freeze || (c.reverse && !sl.reversed) || (active && at !== t);
     const local = at - c.start;
     const target = toEl(sourceTimeAt(c, local));
@@ -637,6 +772,7 @@ function sync(t: number) {
   }
   readAhead(backwards);
   wantNow(here);
+  trimLast();
   // Elements the playhead left: quiet, and only the latest few stay (each holds a decoder and its frames).
   const idle = [...slots.values()].filter((sl) => sl.used !== used);
   for (const sl of idle) {
@@ -648,6 +784,111 @@ function sync(t: number) {
   for (const [id, bus] of buses) bus.input.gain.value = trackGain(p.tracks.find((tr) => tr.id === id));
   if (master) master.input.gain.value = s.previewMuted ? 0 : masterGain(p);
   softClip?.(p);
+}
+
+// ---------------------------------------------------------------- one player for many copies
+//
+// While playing, clips of the same video that run a little behind another one (lib/sharing.ts) have no element:
+// they show the pictures of that one's from the graphics card. Paused, every clip shows its own exact frame.
+
+interface Copyist extends Sharer { c: Clip }
+const follows = new Map<string, { lead: Clip; local: number; lag: number }>();
+const lags = new Map<string, number>(); // clips others follow, and how far behind the last of them is
+interface Last { src: string; at: number; key: string }
+let lasts: Last[] = []; // pictures shown a moment ago, by what they are from
+const freeLasts: string[] = [];
+let lastKeys = 0;
+const LAST_SIDE = 960, LAST_MOST = 48;
+/** Source time of a picture that a clip shows without an element of its own. */
+const held = new Map<string, number>();
+
+/** Nothing of a video clip is heard: its element only makes pictures. */
+const silent = (c: Clip, x: Timed, heard: Clip | undefined, media: MediaItem[]) => remapped(c) || !!x.input || !heard || (!heard.volume && !heard.kf?.volume) || media.find((m) => m.name === c.media)?.hasAudio === false;
+
+function sharing(project: Project, media: MediaItem[], flat: Project, t: number, wrap: number) {
+  follows.clear();
+  lags.clear();
+  if (!clock.playing) return null;
+  const groups = new Map<string, { x: Timed; s: Copyist }[]>();
+  for (const x of decodeList(project, media, true)) {
+    const c = x.clip;
+    if (c.kind !== 'video' || !c.media || c.freeze || c.reverse) continue;
+    if (!(t < x.to && x.from - t < 2 * PREROLL) && !(wrap + x.from < 2 * PREROLL)) continue;
+    const { src, offset } = playsFrom(c), key = `${src}|${offset}`, heard = heardAs(flat, c);
+    const one: Copyist = { id: c.id, c, to: x.to, at: (at) => sourceTimeAt(c, holdAt(at, x.hold) - c.start), can: silent(c, x, heard, media) && (!needsMatte(c) || matteReady(c)) };
+    groups.set(key, [...(groups.get(key) ?? []), { x, s: one }]);
+  }
+  for (const [k, g] of groups) if (g.length < 2) groups.delete(k);
+  if (!groups.size) return null;
+  const made = new Map<number, Map<string, Copyist>>();
+  /** Who follows whom at time `at`. */
+  return { at(at: number) {
+    let m = made.get(at);
+    if (!m) {
+      made.set(at, (m = new Map()));
+      for (const g of groups.values()) for (const [id, lead] of shareOut(g.filter(({ x }) => at >= x.from && at < x.to).map((e) => e.s), at)) m.set(id, lead);
+    }
+    return m;
+  } };
+}
+
+/** The leading clip's new picture is up: keep it for those behind. */
+function keepLast(c: Clip, r: Renderer) {
+  const lag = lags.get(c.id), at = pictureTime(c);
+  if (!lag || lag < 0.02 || at === null) return;
+  const { src } = playsFrom(c);
+  if (lasts.some((l) => l.src === src && Math.abs(l.at - at) < 1e-3)) return;
+  if (lasts.length >= LAST_MOST) freeLasts.push(lasts.shift()!.key);
+  const key = freeLasts.pop() ?? 'last:' + lastKeys++;
+  r.copyTexture(c.id, key, LAST_SIDE);
+  lasts.push({ src, at, key });
+}
+/** Let go of what nobody will show any more. */
+function trimLast() {
+  if (!lasts.length && !freeLasts.length) return;
+  if (!lags.size) { for (const k of [...lasts.map((l) => l.key), ...freeLasts]) renderer?.dropTexture(k); lasts = []; freeLasts.length = 0; return; }
+  const now = new Map<string, [number, number][]>();
+  for (const [id, lag] of lags) {
+    const c = [...follows.values()].find((f) => f.lead.id === id)?.lead, at = c && pictureTime(c);
+    if (!c || at === null || at === undefined) return; // not started yet
+    const { src } = playsFrom(c);
+    now.set(src, [...(now.get(src) ?? []), [at - lag - 0.2, at + 0.05]]);
+  }
+  lasts = lasts.filter((l) => { const keep = now.get(l.src)?.some(([a, b]) => l.at >= a && l.at <= b); if (!keep) freeLasts.push(l.key); return keep; });
+}
+
+function followPicture(c: Clip, f: { lead: Clip; local: number; lag: number }, r: Renderer): string | null {
+  const item = editor.get().media.find((m) => m.name === c.media), one = 1 / (item?.fps || 30);
+  const lead = preview.video(f.lead, 0, r), at = pictureTime(f.lead);
+  // Behind the picture that is up, not behind the clock: a player is often a few frames off, and the distance has to be right.
+  const own = at !== null ? at - f.lag : sourceTimeAt(c, f.local);
+  if (lead && at !== null && f.lag <= 0.6 * one) { held.set(c.id, at); return lead; }
+  const { src } = playsFrom(c);
+  let best: Last | null = null;
+  for (const l of lasts) if (l.src === src && r.hasTexture(l.key) && (!best || Math.abs(l.at - own) < Math.abs(best.at - own))) best = l;
+  const show = (l: Last) => { held.set(c.id, l.at); return l.key; };
+  if (best && Math.abs(best.at - own) < 1.6 * one * Math.max(1, speedAt(f.lead, f.local))) return show(best);
+  const g = poolFrame(c, item, f.local, true);
+  if (g) {
+    if (pooled.get(c.id)?.f !== g || !r.hasTexture(c.id)) {
+      if (g.yuv) r.uploadYuv(c.id, g.data, g.w, g.h, g.yuv); else r.uploadRaw(c.id, g.data, g.w, g.h);
+      pooled.set(c.id, { f: g, at: own });
+    }
+    held.set(c.id, pooled.get(c.id)!.at);
+    return c.id;
+  }
+  if (r.hasTexture(c.id)) return c.id;
+  return best ? show(best) : lead;
+}
+
+/** The element's picture as the clip's texture; only when it is a new one. */
+const uploads = new Map<string, { el: HTMLVideoElement; n: number }>();
+function uploadVideo(c: Clip, el: HTMLVideoElement, r: Renderer) {
+  const n = frameCounts.get(el) ?? 0, was = uploads.get(c.id);
+  if (clock.playing && n && was?.el === el && was.n === n && r.hasTexture(c.id)) return;
+  r.upload(c.id, el, el.videoWidth, el.videoHeight);
+  uploads.set(c.id, { el, n });
+  if (clock.playing) keepLast(c, r);
 }
 
 // ---------------------------------------------------------------- time keyframes
@@ -669,7 +910,7 @@ function readAhead(clips: { c: Clip; item: MediaItem | undefined; local: number 
   if (key) restTimer = window.setTimeout(() => { readingAhead = true; for (const x of clips) poolFrame(x.c, x.item, x.local, true); }, REST_MS);
 }
 /** What was last uploaded for a clip from the pool, and where its element should be now. */
-const pooled = new Map<string, PoolFrame>();
+const pooled = new Map<string, { f: PoolFrame; at: number }>();
 const aims = new Map<string, { at: number; tol: number; local: number; speed: number }>();
 /** Where a playing element's clock last was, and since when. */
 const clocks = new WeakMap<HTMLMediaElement, { at: number; since: number }>();
@@ -729,13 +970,13 @@ function poolFrame(c: Clip, item: MediaItem | undefined, local: number, read: bo
 function remapPicture(c: Clip, r: Renderer): string | null {
   const el = slots.get(c.id)?.o.el as HTMLVideoElement | undefined, aim = aims.get(c.id);
   if (el && aim && el.readyState >= 2 && el.videoWidth && !el.seeking && Math.abs(el.currentTime - Math.min(aim.at, el.duration)) <= aim.tol) {
-    r.upload(c.id, el, el.videoWidth, el.videoHeight);
     pooled.delete(c.id);
+    uploadVideo(c, el, r);
   } else if (aim) {
     const f = poolFrame(c, editor.get().media.find((m) => m.name === c.media), aim.local, clock.playing);
-    if (f && (pooled.get(c.id) !== f || !r.hasTexture(c.id))) {
+    if (f && (pooled.get(c.id)?.f !== f || !r.hasTexture(c.id))) {
       if (f.yuv) r.uploadYuv(c.id, f.data, f.w, f.h, f.yuv); else r.uploadRaw(c.id, f.data, f.w, f.h);
-      pooled.set(c.id, f);
+      pooled.set(c.id, { f, at: sourceTimeAt(c, aim.local) });
     }
   }
   // Not there yet: the last picture stays up.
@@ -744,10 +985,13 @@ function remapPicture(c: Clip, r: Renderer): string | null {
 
 const preview: SourceProvider = {
   video(c, _src, r) {
+    const f = follows.get(c.id);
+    if (f) return followPicture(c, f, r);
+    held.delete(c.id);
     if (remapped(c)) return remapPicture(c, r);
     const el = slots.get(c.id)?.o.el as HTMLVideoElement | undefined;
     if (el && el.readyState >= 2 && el.videoWidth) {
-      r.upload(c.id, el, el.videoWidth, el.videoHeight);
+      uploadVideo(c, el, r);
     }
     return r.hasTexture(c.id) ? c.id : null;
   },
@@ -764,6 +1008,20 @@ const preview: SourceProvider = {
     return matteProvider ? matteProvider(c, key, r) : null;
   },
 };
+
+/** Source time of the picture that is up for a clip (for its cutout), or null when none is. */
+export function pictureTime(c: Clip): number | null {
+  const other = held.get(c.id);
+  if (other !== undefined) return other;
+  const read = pooled.get(c.id);
+  if (read) return read.at;
+  const sl = slots.get(c.id), el = sl?.o.el;
+  if (!sl || !(el instanceof HTMLVideoElement) || el.readyState < 2) return null;
+  const t = el.paused || el.seeking ? el.currentTime : frameTimes.get(el) ?? el.currentTime;
+  if (!sl.reversed) return t + sl.offset;
+  const item = editor.get().media.find((m) => m.name === c.media);
+  return (item?.duration || el.duration) - (el.paused || el.seeking ? t : t + 0.5 / (item?.fps || 30));
+}
 
 /** The element showing a clip right now (for the AI matte module). */
 export function elementFor(clipId: string): HTMLMediaElement | null {
@@ -825,17 +1083,22 @@ function render(t: number) {
   const r = renderer!;
   const s = editor.get();
   const p = previewOverride ? previewOverride(s.project) : s.project;
-  r.setCanvas(p.canvas.w, p.canvas.h, PREVIEW_MAX, p.canvas.background);
+  r.setCanvas(p.canvas.w, p.canvas.h, Math.max(160, PREVIEW_MAX * lowering.k), p.canvas.background, PREVIEW_MAX);
   r.setTransparent(p.canvas.bgMode === 'transparent'); // shown over a checkerboard (Viewer.css)
   const st: ComposeState = { project: p, media: s.media, getLut, gap: clock.playing ? 8 : 1 };
   const before = clock.playing ? [] : runupTimes(p, t);
   if (before.length) drawEarlier(before, t, p, st, r); else { echo = null; echoRead++; }
+  const m = weighs(r.gl, clock.playing);
+  r.meter = m;
+  m?.start();
   r.draw(composeFrame(t, st, r, preview));
+  m?.end();
+  r.meter = null;
   // Free textures of clips that no longer exist (clips inside compounds included).
   if (texturesOf !== idsOf) {
     texturesOf = idsOf;
     for (const key of r.textureKeys()) {
-      const id = key.startsWith('txt:') ? key.slice(4) : key.startsWith('matte:') ? key.slice(6) : key.startsWith('nest:') ? key.slice(5).split('>')[0] : key.startsWith('inp:') ? key.slice(4).split('>')[0] : key.startsWith('model:') ? key.slice(6).split('>')[0] : null;
+      const id = key.startsWith('txt:') ? key.slice(4) : key.startsWith('matte:') ? key.slice(6) : key.startsWith('nest:') ? key.slice(5).split('>')[0] : key.startsWith('inp:') || key.startsWith('cut:') ? key.slice(4).split('>')[0] : key.startsWith('model:') ? key.slice(6).split('>')[0] : null;
       if (id && !ids.has(id)) r.dropTexture(key);
     }
   }

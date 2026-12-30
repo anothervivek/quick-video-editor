@@ -31,6 +31,9 @@ import { extractAudio, saveRecording } from './extract.js';
 import { registerVision } from './vision.js';
 import { registerVoices } from './voices.js';
 import { registerUpscale } from './upscale.js';
+import { registerMattes } from './mattes.js';
+import { registerPreviews } from './previews.js';
+import { registerBestCutout } from './cutout-best.js';
 import { registerCapcut } from './capcut.js';
 import { registerUpdate } from './update.js';
 import { registerRecordings } from './recordings.js';
@@ -180,6 +183,9 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1',
   registerVision(app, h);
   registerVoices(app, h);
   registerUpscale(app, h);
+  registerMattes(app, h);
+  registerPreviews(app, h);
+  registerBestCutout(app, h);
   registerCapcut(app, h);
   registerUpdate(app, h);
 

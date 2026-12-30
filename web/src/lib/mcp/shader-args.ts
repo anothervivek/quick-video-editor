@@ -4,7 +4,7 @@
 import { editor, setProject } from '../editor';
 import { EffectRef } from '../project';
 import { ShaderDef } from '../shaders';
-import { loadMyShaders, myShaders } from '../fx/library';
+import { filmLooks, isLook, loadLooks, loadMyShaders, myShaders } from '../fx/library';
 import { putShader } from '../fx/ops';
 import { readInputs, readParams } from '../fx/values';
 import { Args, fail } from './registry';
@@ -19,8 +19,8 @@ export function projectShader(id: string): ShaderDef {
 export async function useShader(id: string, kind?: ShaderDef['kind']): Promise<ShaderDef> {
   let def = editor.get().project.shaders?.[id];
   if (!def) {
-    await loadMyShaders();
-    def = myShaders.get().map[id];
+    await (isLook(id) ? loadLooks() : loadMyShaders());
+    def = filmLooks.get().map[id] ?? myShaders.get().map[id];
     if (!def) return fail(`No shader "${id}" (list_shaders shows them, create_shader makes one)`);
   }
   if (kind && def.kind !== kind) fail(`${id} is ${def.kind === 'effect' ? 'an effect: use apply_effect' : def.kind === 'transition' ? 'a transition: use apply_transition' : 'a generator: use add_generator'}`);
@@ -29,12 +29,13 @@ export async function useShader(id: string, kind?: ShaderDef['kind']): Promise<S
 }
 
 /** What a clip stores for this shader: `base` (what it has now, or the defaults), then the given values. */
-export function shaderValues(def: ShaderDef, a: { params?: Args; inputs?: Args }, base: Omit<EffectRef, 'id'>): Omit<EffectRef, 'id'> {
+export function shaderValues(def: ShaderDef, a: { params?: Args; inputs?: Args; render_scale?: number }, base: Omit<EffectRef, 'id'>): Omit<EffectRef, 'id'> {
   const s = editor.get();
   const v = readParams(def, a.params), i = readInputs(s.project, s.media, def, a.inputs);
   const errors = [...v.errors, ...i.errors];
   if (errors.length) fail(errors.join('; '));
   const inputs = { ...base.inputs, ...i.inputs };
   for (const k of i.off) delete inputs[k];
-  return { params: { ...base.params, ...v.values }, ...(Object.keys(inputs).length ? { inputs } : {}) };
+  const res = a.render_scale ?? base.res;
+  return { ...(res && res < 1 ? { res } : {}), params: { ...base.params, ...v.values }, ...(Object.keys(inputs).length ? { inputs } : {}) };
 }

@@ -11,6 +11,12 @@ let loading: Promise<void> | null = null;
 export const loadMyShaders = () => (loading ??= fetch('/api/shaders').then((r) => (r.ok ? r.json() : Promise.reject(new Error('Could not read your shaders'))))
   .then((raw) => myShaders.set({ map: normalizeShaders(raw), loaded: true }), (e) => { loading = null; throw e; }));
 
+/** The film looks that come with the app (looks.ts), by id. */
+export const filmLooks = createStore<{ map: Record<string, ShaderDef> }>({ map: {} });
+export const isLook = (id: string) => id.startsWith('sh:look-');
+let looksLoading: Promise<void> | null = null;
+export const loadLooks = () => (looksLoading ??= import('./looks').then((m) => filmLooks.set({ map: normalizeShaders(Object.fromEntries(m.LOOKS.map((d) => [d.id, d]))) }), (e) => { looksLoading = null; throw e; }));
+
 let last = Promise.resolve();
 async function store(map: Record<string, ShaderDef>) {
   myShaders.set({ map });
