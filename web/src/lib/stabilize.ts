@@ -67,11 +67,6 @@ export function stabUrl(c: Clip): string | null {
   return st?.state === 'done' && st.url ? st.url : null;
 }
 
-/** Clips whose stabilization hasn't finished (export must wait for them). */
-export function pendingStab(clips: Clip[], stab: Record<string, StabStatus>): Clip[] {
-  return clips.filter((c) => { const st = stabOf(c, stab); return st !== null && st.state !== 'done'; });
-}
-
 // Whenever the edit changes (new setting, undo, a restored session), make sure
 // every stabilized clip has its render going.
 let lastClips: Clip[] | null = null;

@@ -127,6 +127,9 @@ test('a player used again starts clean: its own picture, speed and sound', async
       out.still = away();
       return out;
     };
+    // Into nothing: with speakers whose clock stands still (asleep, or the system's sound hangs) every element waits for it.
+    q.engine.play(); q.engine.pause();
+    await q.engine.audioOut()?.ctx.setSinkId({ type: 'none' });
     const none = async () => { q.setProject((p) => ({ ...p, clips: [] })); await wait(200); };
     await none();
     const x = await show('landscape.mp4', { speed: 2, out: 6, volume: 0 });
@@ -177,6 +180,8 @@ test('without a sound device the videos and the meters go on', async () => {
       q.engine.pause();
       return { really, loud, off };
     }
+    const was = q.engine.audioOut()?.ctx; // back on the device after the test above
+    if (typeof was?.sinkId === 'object') { was.setSinkId(''); await wait(300); }
     AudioContext.prototype.setSinkId = function (s) { ctx = this; sinks.push(s?.type ?? s); return set.call(this, s); };
     Object.defineProperty(BaseAudioContext.prototype, 'currentTime', { configurable: true, get: () => 1 });
     navigator.mediaDevices.enumerateDevices = async () => [];
@@ -199,6 +204,25 @@ test('without a sound device the videos and the meters go on', async () => {
   if (!r.really) return assert.ok(r.loud > 0.03 && r.off < 0.5, note);
   assert.deepEqual(r.sinks.slice(-2), ['none', ''], note);
   assert.ok(r.loud > 0.03 && r.runs, note);
+});
+
+test('speakers that do not respond: the sound goes nowhere instead of holding the videos up', async () => {
+  const r = await page.evaluate(async () => {
+    const q = __qveDebug, wait = (ms) => new Promise((x) => setTimeout(x, ms));
+    const { ctx } = q.engine.audioOut();
+    if (typeof ctx.sinkId === 'object') { ctx.setSinkId(''); await wait(300); } // may hang where the speakers really don't respond
+    const real = Object.getOwnPropertyDescriptor(BaseAudioContext.prototype, 'currentTime').get;
+    Object.defineProperty(ctx, 'currentTime', { configurable: true, get() { return typeof this.sinkId === 'object' ? real.call(this) : 0.006; } });
+    q.actions.seek(0); await wait(300);
+    q.engine.play();
+    const before = typeof ctx.sinkId;
+    for (let i = 0; i < 100 && typeof ctx.sinkId !== 'object'; i++) { await wait(100); if (q.editor.get().time > 2) q.actions.seek(0); }
+    q.engine.pause();
+    const after = typeof ctx.sinkId;
+    delete ctx.currentTime;
+    return { before, after };
+  });
+  assert.deepEqual(r, { before: 'string', after: 'object' });
 });
 
 test('no errors along the way', () => {

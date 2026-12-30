@@ -4,7 +4,7 @@
 //
 // Playback and export see the nested clips in two ways:
 // - compoundView(p, c): the sequence as a project with its clips placed at
-//   timeline time, cut to the compound's window. compose.ts draws it into a
+//   timeline time, playing on in its transitions. compose.ts draws it into a
 //   texture (the compound's picture), so the compound's own transform, mask,
 //   effects and blend apply to the whole nest.
 // - flattenProject(p): every leaf clip (nested ones included) at timeline time on
@@ -17,8 +17,9 @@
 import { createStore, useStore } from './store';
 import { editor, labelNext, setProject, setRootResolver, toast, Snapshot } from './editor';
 import { splitClip } from './anim';
+import { setFrame, timing } from './timing';
 import {
-  Clip, Project, Sequence, Track, clipDur, clipEnd, collides, insertTrack, newClip, newTrack, uid,
+  Clip, Project, Sequence, Track, clipDur, clipEnd, collides, insertTrack, newClip, newTrack, uid, withClock
 } from './project';
 
 const EPS = 1e-4;
@@ -90,23 +91,42 @@ export function expandCompound(p: Project, c: Clip): Clip[] {
     if (n.disabled) continue;
     const v = cutTo(n, c.in, c.out);
     if (!v) continue;
-    clips.push({ ...v, id: c.id + '>' + n.id, start: v.start + off, linkedTo: undefined, group: undefined });
+    clips.push(placed(c, v, n.id, off));
   }
   expandCache.set(c, { seq, clips });
   return clips;
 }
 
-const viewCache = new WeakMap<Clip, { seq: Sequence; p: Project }>();
+/** Clip v of the timeline inside c, at timeline time. */
+function placed(c: Clip, v: Clip, id: string, off: number): Clip {
+  const n = { ...v, id: c.id + '>' + id, start: v.start + off, linkedTo: undefined, group: undefined };
+  // Cut pieces of a compound clip have the same noise inside.
+  return c.clock || v.clock ? { ...n, clock: { at: v.clock?.at ?? 0, after: v.clock?.after ?? 0, id: `${c.clock?.id ?? c.id}>${v.clock?.id ?? id}` } } : n;
+}
+
+const wholeCache = new WeakMap<Clip, { seq: Sequence; clips: Clip[] }>();
+/** All clips inside compound c at timeline time, not cut: what it shows of them is a matter of time (lib/timing.ts), so nothing in them starts anew at its edges. */
+function wholeClips(p: Project, c: Clip): Clip[] {
+  const seq = seqOf(p, c)!, hit = wholeCache.get(c);
+  if (hit && hit.seq === seq) return hit.clips;
+  const clips = seq.clips.filter((n) => !n.disabled).map((n) => placed(c, n, n.id, c.start - c.in));
+  wholeCache.set(c, { seq, clips });
+  return clips;
+}
+
+const viewCache = new WeakMap<Clip, { seq: Sequence; p: Project; root: Project['canvas']; before: number; after: number }>();
 
 /** The sequence of compound c as a project at timeline time (for drawing its picture). */
 export function compoundView(p: Project, c: Clip): Project {
   const seq = seqOf(p, c)!;
+  const x = timing(p).by.get(c), before = x ? c.start - x.from : 0, after = x ? Math.max(0, x.to - x.end) : 0;
   const hit = viewCache.get(c);
-  if (hit && hit.seq === seq && hit.p.compounds === p.compounds && hit.p.canvas === p.canvas) return hit.p;
-  const view: Project = { ...p, canvas: p.canvas, tracks: seq.tracks, clips: expandCompound(p, c), markers: [], nestOf: undefined };
+  if (hit && hit.before === before && hit.after === after && hit.seq === seq && hit.p.compounds === p.compounds && hit.p.shaders === p.shaders && hit.root === p.canvas) return hit.p;
+  const view: Project = { ...p, canvas: p.canvas, tracks: seq.tracks, clips: wholeClips(p, c), markers: [], nestOf: undefined };
   // No blurred / image background inside a nest: empty areas stay transparent.
   if (p.canvas.bgMode !== 'color') view.canvas = { ...p.canvas, bgMode: 'color' };
-  viewCache.set(c, { seq, p: view });
+  setFrame(view, { from: c.start, to: clipEnd(c), before, after });
+  viewCache.set(c, { seq, p: view, root: p.canvas, before, after });
   return view;
 }
 
@@ -211,27 +231,27 @@ export function breakCompound(id = editor.get().selection[0]): string[] {
   const seq = c && seqOf(p0, c);
   if (!c || !seq) { toast('Select a compound clip'); return []; }
   let p: Project = { ...p0, clips: p0.clips.filter((x) => x.id !== c.id) };
-  const inner = expandCompound(p0, c).map((v) => ({ ...v, id: uid('c') }));
+  const inner = expandCompound(p0, c).map((v) => { const id = uid('c'); return withClock({ ...v, id }, v.clock?.at ?? 0, v.clock?.after ?? 0, v.clock?.id ?? v.id); });
   // Each nested track lands on a track of the same type that has room, top to bottom as in the nest.
-  const placed: Clip[] = [];
+  const landed: Clip[] = [];
   const order = [...seq.tracks];
   for (const nt of order) {
     const mine = inner.filter((v) => v.track === nt.id);
     if (!mine.length) continue;
-    const fits = (t: Track) => t.type === nt.type && !t.locked && mine.every((v) => !collides({ ...p, clips: [...p.clips, ...placed] }, t.id, v.start, clipEnd(v), new Set()));
+    const fits = (t: Track) => t.type === nt.type && !t.locked && mine.every((v) => !collides({ ...p, clips: [...p.clips, ...landed] }, t.id, v.start, clipEnd(v), new Set()));
     let target = (nt.type === 'media' && fits(p.tracks.find((t) => t.id === c.track)!) ? p.tracks.find((t) => t.id === c.track) : undefined)
       ?? p.tracks.find(fits);
     if (!target) { target = { ...newTrack(nt.type, p), name: nt.name }; p = insertTrack(p, target); }
-    for (const v of mine) placed.push({ ...v, track: target.id });
+    for (const v of mine) landed.push({ ...v, track: target.id });
   }
-  p = { ...p, clips: [...p.clips, ...placed] };
+  p = { ...p, clips: [...p.clips, ...landed] };
   // Drop the sequence when nothing else uses it.
   const still = (q: Project) => q.clips.some((x) => x.nest === seq.id) || Object.values(q.compounds ?? {}).some((s) => s.clips.some((x) => x.nest === seq.id));
   if (!still(p) && p.compounds) { const { [seq.id]: _gone, ...rest } = p.compounds; p = { ...p, compounds: rest }; }
   labelNext(`Break apart “${seq.name}”`);
-  editor.set({ selection: placed.map((x) => x.id) });
+  editor.set({ selection: landed.map((x) => x.id) });
   setProjectRaw(p);
-  return placed.map((x) => x.id);
+  return landed.map((x) => x.id);
 }
 
 /** Rename a compound's sequence. */
@@ -278,7 +298,7 @@ function writeBack(level: NestLevel, view: Project): Project {
     const out = Math.max(c.in + 1 / fps, Math.min(c.out, dur));
     return out !== c.out ? { ...c, out } : c;
   });
-  return { ...level.root, media: view.media ?? level.root.media, canvas: view.canvas, name: view.name ?? level.root.name, clips, compounds };
+  return { ...level.root, media: view.media ?? level.root.media, canvas: view.canvas, name: view.name ?? level.root.name, clips, compounds, ...(view.shaders ? { shaders: view.shaders } : {}) };
 }
 
 /** The full project behind the current view (for saving and exporting). */
@@ -299,7 +319,7 @@ export function openCompound(id = editor.get().selection[0]): boolean {
   if (!c || !seq) { toast('Select a compound clip to open'); return false; }
   const view: Project = {
     ...(s.project.name ? { name: s.project.name } : {}), media: s.project.media, canvas: s.project.canvas, tracks: seq.tracks, clips: seq.clips, markers: [],
-    masterVolume: 0, compounds: s.project.compounds, nestOf: seq.id,
+    masterVolume: 0, compounds: s.project.compounds, nestOf: seq.id, ...(s.project.shaders ? { shaders: s.project.shaders } : {}),
   };
   const level: NestLevel = { root: s.project, clipId: c.id, seqId: seq.id, name: seq.name, past: s.past, future: s.future, time: s.time, opened: view };
   nest.set((n) => ({ stack: [...n.stack, level] }));

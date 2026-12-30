@@ -2,14 +2,19 @@
 // timeline description. Only non-default clip settings are included.
 
 import { editor, projectMediaNames } from '../editor';
-import { Clip, DEFAULT_CLIP_AUDIO, Project, aspectOf, clipDur, clipEnd, filterName, isFilter, projectDuration } from '../project';
+import { Clip, DEFAULT_CLIP_AUDIO, Project, aspectOf, clipDur, clipEnd, filterName, isFilter, projectDuration, remapped } from '../project';
+import { sourceSpan } from '../anim';
 import { effectById } from '../effects';
 import { transitionById } from '../transitions';
 import { mainTrack } from '../timeline-actions';
 import { nestPath } from '../compound';
+import { isShaderId } from '../shaders';
 import { ToolError } from './registry';
 
 export const r3 = (v: number) => Math.round(v * 1000) / 1000;
+
+/** Name of an effect or transition, the project's own shaders included. */
+export const nameOfFx = (id: string | undefined, p: Project = editor.get().project) => p.shaders?.[id ?? '']?.name ?? effectById(id ?? '')?.name ?? transitionById(id ?? '')?.name ?? id ?? '';
 
 export function stamp(t: number) {
   const m = Math.floor(t / 60);
@@ -35,11 +40,14 @@ export function unlocked(clips: Clip[], p: Project = editor.get().project): Clip
 
 export function clipSummary(c: Clip): Record<string, unknown> {
   const o: Record<string, unknown> = { id: c.id, kind: c.kind, track: c.track, start: r3(c.start), end: r3(clipEnd(c)), dur: r3(clipDur(c)) };
-  if (c.media) { o.media = c.media; if (c.kind !== 'image') { o.in = r3(c.in); o.out = r3(c.out); } }
+  if (c.media) { o.media = c.media; if (c.kind !== 'image' && c.kind !== 'model') { const { from, to } = sourceSpan(c); o.in = r3(from); o.out = r3(to); } }
   if (c.text) { o.text = c.text.content; if (c.text.preset) o.look = c.text.preset; }
   if (c.sticker) o.sticker = c.sticker.startsWith('qs:') ? 'shape' : c.sticker;
   if (isFilter(c)) o.filter = filterName(c);
-  else if (c.effect) o.effect = c.effect.id;
+  else if (c.effect) { o.effect = c.effect.id; if (isShaderId(c.effect.id)) o.shader = c.effect; }
+  if (c.model) o.model = c.model.pieces ? { ...c.model, pieces: `${c.model.pieces.seeds.length} seeds` } : c.model;
+  if (c.shutter) o.shutter = c.shutter;
+  if (c.matteMedia) o.matteMedia = c.matteMedia;
   if (c.x !== 0.5 || c.y !== 0.5) { o.x = r3(c.x); o.y = r3(c.y); }
   if (c.scale !== 100) o.scale = r3(c.scale);
   if (c.rotation) o.rotation = c.rotation;
@@ -49,6 +57,7 @@ export function clipSummary(c: Clip): Record<string, unknown> {
   if (c.curve) o.speedCurve = true;
   if (c.reverse) o.reverse = true;
   if (c.freeze) o.freeze = true;
+  if (remapped(c)) o.timeRemap = c.kf.time.map((k) => ({ time: r3(k.t), source: r3(k.v), ease: k.ease }));
   if (c.volume !== 100) o.volume = c.volume;
   if (c.fadeIn) o.fadeIn = c.fadeIn;
   if (c.fadeOut) o.fadeOut = c.fadeOut;
@@ -90,7 +99,7 @@ export function projectSummary(p: Project = editor.get().project) {
   const main = mainTrack(p);
   return {
     name: p.name ?? null,
-    canvas: { w: p.canvas.w, h: p.canvas.h, aspect: aspectOf(p.canvas), fps: p.canvas.fps, background: p.canvas.background, bgMode: p.canvas.bgMode },
+    canvas: { w: p.canvas.w, h: p.canvas.h, aspect: aspectOf(p.canvas), fps: p.canvas.fps, background: p.canvas.background, bgMode: p.canvas.bgMode, ...(p.canvas.beat ? { beat: p.canvas.beat } : {}), ...(p.canvas.hdr ? { hdr: true } : {}) },
     duration: r3(projectDuration(p)),
     playhead: r3(s.time),
     selection: s.selection,
@@ -109,20 +118,23 @@ function clipLine(c: Clip): string {
   const span = `[${stamp(c.start)}–${stamp(clipEnd(c))}]`;
   let what: string = c.kind;
   if (c.kind === 'text') what = `text "${(c.text?.content ?? '').replace(/\n/g, ' / ').slice(0, 60)}"`;
-  else if (c.kind === 'video' || c.kind === 'audio') what = `${c.kind} ${c.media} (source ${c.in.toFixed(1)}–${c.out.toFixed(1)} s)`;
+  else if (c.kind === 'video' || c.kind === 'audio') what = `${c.kind} ${c.media} (source ${sourceSpan(c).from.toFixed(1)}–${sourceSpan(c).to.toFixed(1)} s)`;
   else if (c.kind === 'image') what = `image ${c.media}`;
+  else if (c.kind === 'model') what = `3D model ${c.media} (${c.model?.material})`;
   else if (c.kind === 'sticker') what = c.sticker?.startsWith('qs:') ? 'shape' : `sticker ${c.sticker}`;
   else if (c.kind === 'compound') what = `compound clip (${c.nest})`;
   else if (isFilter(c)) what = `filter layer ${filterName(c)}`;
-  else if (c.kind === 'effect') what = `effect layer ${effectById(c.effect?.id ?? '')?.name ?? c.effect?.id}`;
+  else if (c.kind === 'effect') what = `effect layer ${nameOfFx(c.effect?.id)}`;
+  else if (c.kind === 'shader') what = `generated scene ${nameOfFx(c.effect?.id)}`;
   const extra: string[] = [];
   if (c.disabled) extra.push('DISABLED');
   if (c.group) extra.push(`group ${c.group}`);
   if (c.color) extra.push(`label ${c.color}`);
   if (c.speed !== 1) extra.push(`${c.speed}x`);
   if (c.reverse) extra.push('reversed');
-  if (c.effects.length) extra.push(`effects: ${c.effects.map((e) => effectById(e.id)?.name ?? e.id).join(', ')}`);
-  if (c.transition) extra.push(`transition in: ${transitionById(c.transition.id)?.name ?? c.transition.id} ${c.transition.dur}s`);
+  if (remapped(c)) extra.push(`time remap, silent (${c.kf.time.length} keys: ${c.kf.time.slice(0, 6).map((k) => `${+k.t.toFixed(2)}s→${+k.v.toFixed(2)}s`).join(', ')}${c.kf.time.length > 6 ? ', …' : ''})`);
+  if (c.effects.length) extra.push(`effects: ${c.effects.map((e) => nameOfFx(e.id)).join(', ')}`);
+  if (c.transition) extra.push(`transition in: ${nameOfFx(c.transition.id)} ${c.transition.dur}s`);
   if (c.anim.in) extra.push(`in: ${c.anim.in.id}`);
   if (c.anim.out) extra.push(`out: ${c.anim.out.id}`);
   if (c.removeBg) extra.push('background removed');
@@ -139,6 +151,7 @@ export function describeTimeline(p: Project = editor.get().project): string {
   const a = aspectOf(p.canvas);
   lines.push(`Project "${p.name ?? 'Untitled'}": canvas ${p.canvas.w}×${p.canvas.h}${a ? ` (${a})` : ''} at ${p.canvas.fps} fps, duration ${stamp(projectDuration(p))}, ${p.tracks.length} tracks, ${p.clips.length} clips. Playhead ${stamp(s.time)}.`);
   const open = nestPath();
+  if (p.canvas.beat) lines.push(`Beat grid: ${p.canvas.beat.bpm} bpm, first beat at ${p.canvas.beat.offset} s.`);
   if (open.length) lines.push(`Showing the inside of compound clip "${open[open.length - 1]}" (main timeline › ${open.join(" › ")}); edits apply inside it. close_compound goes back to the main timeline.`);
   if (!p.clips.length) lines.push('The timeline is empty. Use list_media, then add_to_timeline (or import_media for local files).');
   lines.push('Tracks, top layer first:');
@@ -161,7 +174,7 @@ export function mediaSummary() {
   const mine = projectMediaNames();
   // This project's files first; the others came in with other projects (usable too).
   return [...s.media].sort((a, b) => +mine.has(b.name) - +mine.has(a.name)).map((m) => ({
-    name: m.name, kind: m.kind, duration: r3(m.duration), ...(m.kind !== 'audio' ? { w: m.width, h: m.height } : {}),
+    name: m.name, kind: m.kind, duration: r3(m.duration), ...(m.kind === 'model' ? { triangles: m.triangles } : m.kind !== 'audio' ? { w: m.width, h: m.height } : {}),
     ...(m.kind === 'video' ? { fps: Math.round(m.fps * 100) / 100, hasAudio: m.hasAudio } : {}),
     ...(mine.has(m.name) ? {} : { otherProject: true }),
     onTimeline: s.project.clips.filter((c) => c.media === m.name).length,

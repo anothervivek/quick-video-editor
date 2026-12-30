@@ -18,7 +18,7 @@ import { editor, labelNext, setProject, toast } from '../editor';
 import { select } from '../actions';
 import { splitClip } from '../anim';
 import { createStore } from '../store';
-import { Clip, MulticamGroup, MulticamSource, Project, TrackType, clipDur, clipEnd, collides, insertTrack, newClip, newTrack, uid } from '../project';
+import { Clip, MulticamGroup, MulticamSource, Project, TrackType, clipDur, clipEnd, collides, insertTrack, newClip, newTrack, uid, soundless, withClock } from '../project';
 
 export interface SyncResult { clip: string; media: string; offset: number; confidence: number; ref: boolean; error?: string }
 export interface MulticamState { lastSync: SyncResult[] | null; busy: boolean }
@@ -52,7 +52,7 @@ export function syncable(p: Project, ids: string[]): { clips: Clip[]; problem: s
   if (clips.length < 2) return { clips, problem: 'Select two or more video or audio clips of the same moment' };
   const silent = clips.find((c) => !hasSound(c));
   if (silent) return { clips, problem: `${silent.media} has no sound to sync by` };
-  const odd = clips.find((c) => c.reverse || c.freeze || (c.curve && c.curve.length > 1) || Math.abs((c.speed || 1) - 1) > 1e-6);
+  const odd = clips.find((c) => c.reverse || soundless(c) || (c.curve && c.curve.length > 1) || Math.abs((c.speed || 1) - 1) > 1e-6);
   if (odd) return { clips, problem: `${odd.media}: set its speed to 1x (and turn off reverse) before syncing` };
   if (new Set(clips.map((c) => c.media)).size < 2) return { clips, problem: 'These clips come from the same file' };
   return { clips, problem: null };
@@ -135,7 +135,7 @@ export function createMulticam(ids: string[] = editor.get().selection, audioClip
   const picked = p0.clips.filter((c) => ids.includes(c.id) && (c.kind === 'video' || c.kind === 'audio') && c.media);
   const videos = picked.filter((c) => c.kind === 'video').sort((a, b) => p0.tracks.findIndex((t) => t.id === b.track) - p0.tracks.findIndex((t) => t.id === a.track) || a.start - b.start);
   if (videos.length < 2) throw new Error('Select two or more synced camera clips (and the mic recording, if any)');
-  if (picked.some((c) => c.reverse || c.freeze || Math.abs((c.speed || 1) - 1) > 1e-6 || (c.curve && c.curve.length > 1))) throw new Error('Multicam clips play at 1x: reset speed and reverse first');
+  if (picked.some((c) => c.reverse || soundless(c) || Math.abs((c.speed || 1) - 1) > 1e-6 || (c.curve && c.curve.length > 1))) throw new Error('Multicam clips play at 1x: reset speed and reverse first');
   const audioClip = picked.find((c) => c.id === audioClipId) ?? picked.find((c) => c.kind === 'audio') ?? videos.find(hasSound);
   const sources: MulticamSource[] = videos.map((c, i) => ({ media: c.media!, zero: c.start - c.in, label: `Camera ${i + 1}`, kind: 'video' }));
   let audio = -1;
@@ -243,7 +243,7 @@ function joinPieces(p: Project, group: string): Project {
   for (const c of pieces) {
     const prev: Clip | null = cur;
     if (prev && prev.track === c.track && prev.mc!.source === c.mc!.source && Math.abs(clipEnd(prev) - c.start) < EPS && Math.abs(prev.out - c.in) < 2e-3 && !c.transition && !Object.keys(prev.kf).length && !Object.keys(c.kf).length) {
-      cur = { ...prev, out: c.out, fadeOut: c.fadeOut };
+      cur = withClock({ ...prev, out: c.out, fadeOut: c.fadeOut }, prev.clock?.at ?? 0, c.clock?.after ?? 0);
       grow.set(cur.id, cur);
       drop.add(c.id);
     } else cur = c;

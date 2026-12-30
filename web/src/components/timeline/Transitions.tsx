@@ -2,8 +2,9 @@ import { Fragment, memo } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { useEditor } from '../../lib/editor';
 import { cutOnBeat } from '../../lib/audio/beatgrid';
-import { Clip, Project, clipDur } from '../../lib/project';
-import { TRANSITIONS, TRANSITION_CATEGORIES, TransitionDef, transitionById } from '../../lib/transitions';
+import { Clip, Project, clipDur, transitionSpan } from '../../lib/project';
+import { TRANSITIONS, TRANSITION_CATEGORIES, TransitionDef } from '../../lib/transitions';
+import { customTransitions, transitionDef } from '../../lib/shader-defs';
 import { cutsOn, maxTransitionDur, removeTransition, setTransition, setTransitionDur } from '../../lib/timeline-actions';
 import { Slider } from '../Controls';
 import { Anchor, Popover, anchorOf } from './Popover';
@@ -27,13 +28,13 @@ export const CutLayer = memo(function CutLayer({ project, track, pps, from, to: 
         const beat = cutOnBeat(t, project, beats);
         const dot = beat && <i className={'tlx-beat ' + beat} style={{ left: t * pps }} title={beat === 'on' ? 'This cut is on the beat' : 'This cut is off the beat (snap it to a beat tick on the music)'} />;
         if (tr) {
-          const def = transitionById(tr.id);
+          const def = transitionDef(project, tr.id);
           const w = Math.max(16, tr.dur * pps);
           return (
             <Fragment key={to.id}>{dot}
             <button
               className={'tlx-trans' + (selectedTransition === to.id ? ' on' : '') + (hot ? ' hot' : '')}
-              style={{ left: t * pps - w / 2, width: w }}
+              style={{ left: (t + (transitionSpan(tr).after - transitionSpan(tr).before) / 2) * pps - w / 2, width: w }}
               title={`${def?.name ?? 'Transition'} · ${tr.dur.toFixed(2)} s · click to change`}
               onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => onOpen(to.id, anchorOf(e.currentTarget))}
@@ -86,18 +87,19 @@ export function TransitionPicker({ clipId, anchor, onClose }: { clipId: string; 
   if (!clip) return null;
   const max = maxTransitionDur(project, clip);
   const current = clip.transition;
+  const mine: TransitionDef[] = customTransitions(project);
   return (
     <Popover anchor={anchor} onClose={onClose} className="tlx-tp">
       <header className="tlx-pop-head">
         <b>Transition</b>
-        {current && <span className="dim">{transitionById(current.id)?.name}</span>}
+        {current && <span className="dim">{transitionDef(project, current.id)?.name}</span>}
       </header>
       <div className="tlx-tp-body">
-        {TRANSITION_CATEGORIES.map((cat) => (
+        {[...(mine.length ? ['Mine'] : []), ...TRANSITION_CATEGORIES].map((cat) => (
           <section key={cat}>
             <h4>{cat}</h4>
             <div className="tlx-tp-grid">
-              {TRANSITIONS.filter((t) => t.category === cat).map((t) => (
+              {(cat === 'Mine' ? mine : TRANSITIONS.filter((t) => t.category === cat)).map((t) => (
                 <button key={t.id} className={'tlx-tp-item' + (current?.id === t.id ? ' on' : '')} onClick={() => setTransition(clipId, t.id)} title={t.name}>
                   <TransitionPreview def={t} />
                   <span>{t.name}</span>

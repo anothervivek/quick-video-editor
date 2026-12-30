@@ -17,6 +17,7 @@ import { probe, mediaPath, inputColor, evenCrop, run } from './media.js';
 import { copyArgs } from './encoders.js';
 import { rename } from './files.js';
 import { touch } from './cache.js';
+import { FIRST, work } from './work.js';
 
 const jobs = new Map(); // key -> { state, progress, error }
 const revDir = () => path.join(DIRS.cache, 'rev');
@@ -60,19 +61,17 @@ async function cutPoints(file, perSegment, duration) {
   return cuts;
 }
 
-function ffmpeg(args, onTime) {
-  return new Promise((resolve, reject) => {
-    const proc = spawnTool(FFMPEG, ['-hide_banner', '-nostats', '-progress', 'pipe:1', ...args]);
-    let stderr = '';
-    proc.stderr.on('data', (d) => { stderr = (stderr + d).slice(-4000); });
-    proc.stdout.on('data', (d) => {
-      const m = String(d).match(/out_time_us=(\d+)/g);
-      if (m && onTime) onTime(Number(m[m.length - 1].split('=')[1]) / 1e6);
-    });
-    proc.on('error', reject);
-    proc.on('close', (code) => (code === 0 ? resolve() : reject(new Error(stderr.trim().split('\n').slice(-3).join(' | ') || `ffmpeg exited ${code}`))));
+const ffmpeg = (args, onTime) => work(() => new Promise((resolve, reject) => {
+  const proc = spawnTool(FFMPEG, ['-hide_banner', '-nostats', '-progress', 'pipe:1', ...args]);
+  let stderr = '';
+  proc.stderr.on('data', (d) => { stderr = (stderr + d).slice(-4000); });
+  proc.stdout.on('data', (d) => {
+    const m = String(d).match(/out_time_us=(\d+)/g);
+    if (m && onTime) onTime(Number(m[m.length - 1].split('=')[1]) / 1e6);
   });
-}
+  proc.on('error', reject);
+  proc.on('close', (code) => (code === 0 ? resolve() : reject(new Error(stderr.trim().split('\n').slice(-3).join(' | ') || `ffmpeg exited ${code}`))));
+}), FIRST);
 
 async function render(name, job) {
   const file = mediaPath(name);

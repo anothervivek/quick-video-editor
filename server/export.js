@@ -177,7 +177,7 @@ export async function startExport(body) {
 
     const job = { id: crypto.randomUUID(), status: 'running', progress: 0, outPath, fileName: path.basename(outPath), error: null, proc: null, startedAt: Date.now() };
     addJob(job);
-    const cleanup = () => { job.proc = null; fs.rmSync(tmp, { recursive: true, force: true }); };
+    const cleanup = () => { job.proc = null; audio.cleanup?.(); fs.rmSync(tmp, { recursive: true, force: true }); };
 
     const launch = (encoder) => {
       const audioArgs = audio.label

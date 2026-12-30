@@ -643,6 +643,8 @@ export function rawSourceSize(c: Clip, canvas: Canvas, media: MediaItem[]): { w:
     const s = Math.min(canvas.w, canvas.h) * 0.3;
     return { w: s, h: s };
   }
+  // Drawn on the whole canvas: a generated picture, a 3D model, a compound clip.
+  if (c.kind === 'shader' || c.kind === 'model' || c.kind === 'compound') return { w: canvas.w, h: canvas.h };
   const m = media.find((i) => i.name === c.media);
   return m && m.width ? { w: m.width, h: m.height } : { w: canvas.w, h: canvas.h };
 }

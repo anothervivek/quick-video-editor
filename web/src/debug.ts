@@ -11,6 +11,15 @@ import * as transitions from './lib/transitions';
 import * as exporter from './lib/exporter';
 import * as timeline from './lib/timeline-actions';
 import * as compose from './lib/compose';
+import * as model3d from './lib/model3d';
+import * as shaderDefs from './lib/shader-defs';
+import * as shaderCompile from './lib/shader-compile';
+import * as shaderSource from './lib/shader-source';
+import * as sources from './lib/sources';
+import * as inputs from './lib/inputs';
+import * as snapshot from './components/viewer/snapshot';
+import * as anim from './lib/anim';
+import * as compound from './lib/compound';
 import * as textStyles from './lib/text-styles';
 import * as stickers from './lib/stickers';
 import * as animations from './lib/animations';
@@ -40,11 +49,16 @@ import * as script from './lib/review/script';
 import * as safezones from './lib/review/safezones';
 import * as duplicates from './lib/review/duplicates';
 import * as nle from './lib/nle';
+import * as remap from './lib/time-remap';
+import * as copies from './lib/copies';
+import * as smooth from './lib/ai/smooth';
+import { renderFrame } from './components/viewer/snapshot';
 import * as viewState from './components/viewer/viewState';
 
 (window as unknown as { __qveDebug: unknown }).__qveDebug = {
   editor, setProject, actions, engine, project, renderer: rendererMod, effects, transitions, exporter, timeline,
-  appState, settings, keymap, exportQueue, proxy, compose, textStyles, stickers, animations,
+  appState, settings, keymap, exportQueue, proxy, compose, model3d, textStyles, stickers, animations,
   library, layouts, templates, audioFx, audioActions, color, looks, filters, busy, mcp, editing, transcript, multicam, capture, versions,
   review: { comments, check, script, safezones, duplicates, nle }, viewState,
+  remap, smooth, copies, renderFrame, shaderDefs, shaderCompile, shaderSource, sources, inputs, snapshot, anim, compound,
 };

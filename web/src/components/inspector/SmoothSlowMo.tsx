@@ -2,7 +2,7 @@ import { Waves } from 'lucide-react';
 import { useEditor } from '../../lib/editor';
 import { updateClip } from '../../lib/actions';
 import { Clip, SmoothMode } from '../../lib/project';
-import { canSmooth, smoothNeed, smoothOf, smoothStore, useSmoothMap, ensureSmooth } from '../../lib/ai/smooth';
+import { canSmooth, smoothNeed, smoothOf, retrySmooth, useSmoothMap } from '../../lib/ai/smooth';
 import { Section } from '../Controls';
 
 const MODES: { value: SmoothMode; label: string; hint: string }[] = [
@@ -22,11 +22,6 @@ export function SmoothSlowMoSection({ clip }: { clip: Clip }) {
   const need = smoothNeed(clip);
   const st = smoothOf(clip);
   const pct = Math.round((st?.progress ?? 0) * 100);
-  const retry = () => {
-    if (!need) return;
-    smoothStore.set((s) => { const map = { ...s.map }; delete map[need.key]; return { map }; });
-    ensureSmooth(clip);
-  };
   return (
     <Section id="speed-smooth" title="Smooth slow motion" dirty={mode !== 'off'} onReset={() => updateClip(clip.id, { smooth: 'off' })}>
       {clip.reverse ? (
@@ -45,7 +40,7 @@ export function SmoothSlowMoSection({ clip }: { clip: Clip }) {
           </div>
           {need && (st?.state === 'running' || st?.state === 'none') && (
             <div className="stab-status">
-              <div className="row space"><span>{need.mode === 'flow' ? 'Drawing in-between frames…' : 'Blending frames…'}</span><span className="num">{pct}%</span></div>
+              <div className="row space"><span>{st.queued ? 'Waiting for other clips…' : need.mode === 'flow' ? 'Drawing in-between frames…' : 'Blending frames…'}</span><span className="num">{pct}%</span></div>
               <div className="bar"><div style={{ width: `${pct}%` }} /></div>
               <span className="dim small">{need.mult}× frames. The player shows the normal clip until it's done.</span>
             </div>
@@ -55,7 +50,7 @@ export function SmoothSlowMoSection({ clip }: { clip: Clip }) {
           {need && st?.state === 'error' && (
             <div className="stab-status">
               <p className="error">{st.error || 'Could not make the in-between frames'}</p>
-              <button className="btn sm" onClick={retry}>Try again</button>
+              <button className="btn sm" onClick={() => retrySmooth(clip)}>Try again</button>
             </div>
           )}
         </>

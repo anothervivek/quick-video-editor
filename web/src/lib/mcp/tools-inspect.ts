@@ -167,7 +167,7 @@ defineTools([
     name: 'list_audio_effects', title: 'List audio effects', readOnly: true, input: none,
     description: 'Audio tools: rack effects for add_audio_effect (id, params with ranges), whole-clip presets for apply_audio_preset (clear voice, podcast, music under voice...), EQ presets (pass as params of the "eq" effect), voice changers (set_clip_audio voice) and roles (set_audio_role).',
     run: () => reply('Audio effects', {
-      effects: FX_LIST.map((f) => ({ id: f.id, name: f.name, group: f.group, hint: f.hint, params: f.params.map((p) => ({ key: p.key, min: p.min, max: p.max, def: p.def, ...(p.unit ? { unit: p.unit } : {}) })) })),
+      effects: FX_LIST.map((f) => ({ id: f.id, name: f.name, group: f.group, hint: f.hint, params: f.params.map((p) => ({ key: p.key, min: p.min, max: p.max, def: p.def, ...(p.unit ? { unit: p.unit } : {}), ...(p.anim ? { moves: true } : {}) })) })),
       presets: AUDIO_PRESETS.map((p) => ({ id: p.id, name: p.name, role: p.role, hint: (p as { hint?: string }).hint })),
       eqPresets: EQ_PRESETS.map((p) => ({ id: p.id, name: p.name, params: p.params })),
       voices: VOICE_IDS,

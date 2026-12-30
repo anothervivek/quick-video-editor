@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Pipette, UserRound } from 'lucide-react';
-import { editor, updateProject } from '../../lib/editor';
+import { editor, updateProject, useProjectMedia } from '../../lib/editor';
 import { updateClip } from '../../lib/actions';
 import { Chroma, Clip, DEFAULT_CHROMA } from '../../lib/project';
 import { Section, Slider, Switch, ColorField } from '../Controls';
@@ -78,6 +78,23 @@ function useEyedropper(clip: Clip, onPick: (color: string) => void) {
   return { active, start: () => setActive(true), cancel: () => setActive(false), hover };
 }
 
+/** A black and white file that says what stays (white) of the clip, instead of the AI. Shaders can read it too. */
+function MatteFile({ clip }: { clip: Clip }) {
+  const files = useProjectMedia().filter((m) => (m.kind === 'video' || m.kind === 'image') && !m.error && m.name !== clip.media);
+  if (!files.length && !clip.matteMedia) return null;
+  return (
+    <div className="field-row">
+      <span>Matte</span>
+      <select className="select" aria-label="Matte file" title="A black and white video or picture: white stays, black goes. It runs in step with the clip's own source." value={clip.matteMedia ?? ''}
+        onChange={(e) => updateClip(clip.id, e.target.value ? { matteMedia: e.target.value, removeBg: true } : { matteMedia: undefined, removeBg: false })}>
+        <option value="">Found by AI</option>
+        {clip.matteMedia && !files.some((m) => m.name === clip.matteMedia) && <option value={clip.matteMedia}>Missing: {clip.matteMedia}</option>}
+        {files.map((m) => <option key={m.name} value={m.name}>{m.name}</option>)}
+      </select>
+    </div>
+  );
+}
+
 export function CutoutTab({ clip }: { clip: Clip }) {
   const ch = clip.chroma ?? DEFAULT_CHROMA;
   const set = (patch: Partial<Chroma>) => updateClip(clip.id, { chroma: { ...ch, ...patch } }, `chroma:${clip.id}`);
@@ -105,6 +122,7 @@ export function CutoutTab({ clip }: { clip: Clip }) {
           <UserRound size={18} />
           <p className="hint">Finds the people in the shot and hides everything behind them. Runs with on-device AI, so your video never leaves {thisComputer}. Works best on people.</p>
         </div>
+        <MatteFile clip={clip} />
       </Section>
       <ObjectCutoutSection clip={clip} />
       {drop.hover && (

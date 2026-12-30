@@ -23,8 +23,10 @@ import { stabilizedPath } from './stabilize.js';
 import { copyArgs } from './encoders.js';
 import { rename } from './files.js';
 import { touch } from './cache.js';
+import { LIMIT, dropWork, nextRank, work } from './work.js';
 
-const jobs = new Map(); // key -> { state, progress, error, procs }
+const jobs = new Map(); // key -> { state, progress, error, procs, rank }
+const closing = new Map(); // key -> a canceled job that still cleans up
 const smoothDir = () => path.join(DIRS.cache, 'smooth');
 const f6 = (v) => Number(v).toFixed(6);
 const fail = (status, message) => Object.assign(new Error(message), { status });
@@ -61,10 +63,13 @@ export async function smoothedPath(name, q) {
   return { file: r.out, offset: r.from };
 }
 
-function ffmpeg(args, onTime, procs) {
+const ffmpeg = (args, onTime, job) => work(() => {
+  if (job.canceled) throw new Error('canceled');
+  job.started = true;
   return new Promise((resolveP, reject) => {
     const proc = spawnTool(FFMPEG, ['-hide_banner', '-nostats', '-progress', 'pipe:1', ...args]);
-    procs?.add(proc);
+    try { if (proc.pid) os.setPriority(proc.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* not allowed here */ } // playing goes first
+    job.procs.add(proc);
     let stderr = '';
     proc.stderr.on('data', (d) => { stderr = (stderr + d).slice(-4000); });
     proc.stdout.on('data', (d) => {
@@ -73,11 +78,11 @@ function ffmpeg(args, onTime, procs) {
     });
     proc.on('error', reject);
     proc.on('close', (code) => {
-      procs?.delete(proc);
+      job.procs.delete(proc);
       code === 0 ? resolveP() : reject(new Error(stderr.trim().split('\n').slice(-3).join(' | ') || `ffmpeg exited ${code}`));
     });
   });
-}
+}, job);
 
 async function render(r, job) {
   const { info, fps, from, to, mult, mode, file, out } = r;
@@ -89,7 +94,7 @@ async function render(r, job) {
   const outFps = fps * mult;
   const total = Math.max(1, Math.round((to - from) * fps)); // source frames in the span
   // Optical flow is single-threaded per process: split into pieces (>= ~0.4 s each) run side by side.
-  const workers = mode === 'flow' ? Math.max(1, Math.min(8, os.cpus().length - 2, Math.ceil(total / (fps * 0.4)))) : 1;
+  const workers = mode === 'flow' ? Math.max(1, Math.min(LIMIT, Math.ceil(total / (fps * 0.4)))) : 1;
   const per = Math.ceil(total / workers);
   const pieces = [];
   for (let i = 0; i * per < total; i++) pieces.push({ first: i * per, count: Math.min(per, total - i * per) });
@@ -101,8 +106,9 @@ async function render(r, job) {
   const { matrix, range } = inputColor(info);
   const color = `scale=${W}:${H}:in_color_matrix=${matrix}:in_range=${range}:flags=accurate_rnd+full_chroma_int,format=gbrp16le,` +
     'scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv420p';
+  // The flow filter keeps its last frames to itself: at the end of the file they are given again.
   const interp = mode === 'flow'
-    ? `minterpolate=fps=${outFps}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1:scd=fdiff`
+    ? `tpad=stop=3:stop_mode=clone,minterpolate=fps=${outFps}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1:scd=fdiff`
     : `framerate=fps=${outFps}:interp_start=0:interp_end=255:scene=10`;
   const rate = Math.round(Math.min(80e6, Math.max(8e6, W * H * outFps * 0.12)));
   // Graphics cards allow only a few encodes at once, and here the interpolation is the slow part.
@@ -125,7 +131,7 @@ async function render(r, job) {
         '-frames:v', String(p.count * mult),
         ...vcodec, '-g', String(Math.round(outFps)),
         ...colorTags, '-r', String(outFps), seg,
-      ], (t) => { done[i] = Math.min(p.count, t * fps); report(); }, job.procs);
+      ], (t) => { done[i] = Math.min(p.count, t * fps); report(); }, job);
     }));
     if (job.canceled) throw new Error('canceled');
     const listFile = path.join(parts, 'list.txt');
@@ -135,15 +141,18 @@ async function render(r, job) {
       ...(hasAudio ? ['-ss', f6(from), '-t', f6(to - from), '-i', mediaPath(r.name)] : []),
       '-map', '0:v:0', ...(hasAudio ? ['-map', '1:a:0?', '-c:a', 'aac', '-b:a', '256k'] : []),
       '-c:v', 'copy', ...colorTags, '-movflags', '+faststart', tmp,
-    ], null, job.procs);
+    ], null, job);
+    if (job.canceled) throw new Error('canceled');
     await rename(tmp, out);
   } finally {
+    dropWork(job); // one piece failed: the others are no use
+    for (const p of job.procs) p.kill('SIGKILL');
     fs.rmSync(parts, { recursive: true, force: true, maxRetries: 5 });
     fs.rmSync(tmp, { force: true });
   }
 }
 
-const publicJob = (j) => ({ state: j.state, progress: j.progress, error: j.error });
+const publicJob = (j) => ({ state: j.state, progress: j.progress, error: j.error, ...(j.state === 'running' && !j.started ? { queued: true } : {}) });
 
 /** Where a smooth copy stands: none, running (with progress), done (with url and offset) or error. */
 export async function smoothStatus(name, q) {
@@ -153,21 +162,38 @@ export async function smoothStatus(name, q) {
   return job ? publicJob(job) : { state: 'none', progress: 0 };
 }
 
+/** Its place in the queue: '1' the playhead needs it (the latest goes first), 'export' an export does (after those, before the rest). */
+const rankOf = (now, had = 0) => (now === '1' ? nextRank() : now === 'export' ? Math.max(had, 0.5) : had);
+
 /** Start the render (if it isn't running or done already) and return the status. */
 export async function startSmooth(name, q) {
-  const status = await smoothStatus(name, q);
-  if (status.state === 'done' || status.state === 'running') return status;
   const r = await resolve(name, q);
+  if (fs.existsSync(r.out)) return smoothStatus(name, q);
   const running = jobs.get(r.id); // another request may have started it meanwhile
-  if (running?.state === 'running') return publicJob(running);
+  if (running?.state === 'running') { running.rank = rankOf(q.now, running.rank); return publicJob(running); }
   r.name = name;
-  const job = { state: 'running', progress: 0, error: null, procs: new Set(), canceled: false };
+  const job = { state: 'running', progress: 0, error: null, procs: new Set(), canceled: false, started: false, rank: rankOf(q.now), done: null };
   jobs.set(r.id, job);
-  render(r, job)
-    .then(() => { jobs.delete(r.id); })
+  job.done = Promise.resolve(closing.get(r.id)).then(() => render(r, job))
+    .then(() => { if (jobs.get(r.id) === job) jobs.delete(r.id); })
     .catch((err) => {
+      if (job.canceled) return;
       console.error(`Smooth ${name}: ${err.message}`);
       Object.assign(job, { state: 'error', error: err.message });
     });
   return publicJob(job);
+}
+
+/** Nobody needs the copy any more: stop making it, or take it out of the queue. */
+export async function cancelSmooth(name, q) {
+  const r = await resolve(name, q), job = jobs.get(r.id);
+  if (job?.state === 'running') {
+    job.canceled = true;
+    jobs.delete(r.id);
+    const gone = job.done.then(() => { if (closing.get(r.id) === gone) closing.delete(r.id); });
+    closing.set(r.id, gone);
+    dropWork(job);
+    for (const p of job.procs) p.kill('SIGKILL');
+  }
+  return smoothStatus(name, q);
 }

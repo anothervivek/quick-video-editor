@@ -4,9 +4,11 @@
 // Everything here is pure so the timeline, preview and exporter agree.
 
 import { DEFAULT_PARAMS, type GradeParams } from './grade';
+import { readPieces } from './model/chunks';
+import { normalizeShaders, type InputRef, type ShaderDef } from './shaders';
 
 export type TrackType = 'media' | 'text' | 'audio' | 'effect';
-export type ClipKind = 'video' | 'image' | 'text' | 'audio' | 'sticker' | 'effect' | 'compound';
+export type ClipKind = 'video' | 'image' | 'text' | 'audio' | 'sticker' | 'effect' | 'compound' | 'shader' | 'model';
 
 export interface TextStyle {
   content: string;
@@ -77,10 +79,12 @@ export type MaskShape = 'none' | 'linear' | 'mirror' | 'circle' | 'rect' | 'hear
 export interface Mask { shape: MaskShape; cx: number; cy: number; w: number; h: number; rot: number; feather: number; round: number; invert: boolean }
 export interface Chroma { on: boolean; color: string; strength: number; shadow: number }
 export interface Crop { l: number; t: number; r: number; b: number } // fraction of the source cut from each side
-export interface EffectRef { id: string; params: Record<string, number> }
+/** `inputs`: extra pictures for a custom shader, by input key (docs/FX.md). */
+export interface EffectRef { id: string; params: Record<string, number>; inputs?: Record<string, InputRef> }
 export interface AnimRef { id: string; dur: number }
 export interface ClipAnim { in?: AnimRef; out?: AnimRef; loop?: { id: string; speed: number } }
-export interface Transition { id: string; dur: number }
+/** `align`: share of the window before the cut (0.5 = centred, 1 = ends on the cut). Params animate with keyframes at 'transition.params.<key>'. */
+export interface Transition { id: string; dur: number; align?: number; params?: Record<string, number>; inputs?: Record<string, InputRef> }
 export interface SpeedPoint { x: number; y: number } // x: 0..1 of the clip, y: speed multiplier
 export interface ClipAdjust {
   brightness: number; contrast: number; saturation: number; exposure: number; temperature: number; tint: number;
@@ -93,9 +97,10 @@ export interface ClipAdjust {
   hsl?: GradeParams['hsl'];
 }
 /** One effect in a clip's audio rack (catalog in shared/audiofx.js). */
+export interface SoftClip { on: boolean; drive: number; ceiling: number }
 export interface AudioFx { id: string; on: boolean; params: Record<string, number> }
 export type AudioRole = 'auto' | 'dialogue' | 'music' | 'sfx' | 'ambience';
-export interface AudioDuck { on: boolean; amount: number; attack: number; release: number } // dB, s, s
+export interface AudioDuck { on: boolean; amount: number; attack: number; release: number; /** What it dips under: speech (default), hits (each sfx clip as it starts), or both. */ under?: 'dialogue' | 'sfx' | 'both' } // dB, s, s
 export interface ClipAudio {
   denoise: boolean; // classic noise reduction switch (round 1)
   normalize: boolean; // level to `lufs` (or `peak`), measured and applied as gain
@@ -195,7 +200,12 @@ export interface Clip {
 
   audio: ClipAudio;
   sticker?: string; // sticker id (kind 'sticker')
-  effect?: EffectRef; // kind 'effect': applies to everything below
+  effect?: EffectRef; // kind 'effect': applies to everything below; kind 'shader': the generator that draws the clip
+  model?: ModelLook; // kind 'model': how the 3D file in `media` is shown (docs/FX.md)
+  /** Motion blur of the clip's own movement (keyframes): shutter, share of a frame, 0 = off. */
+  shutter?: number;
+  /** A ready-made matte: a gray video or image with the same timing as `media` (white = keep). */
+  matteMedia?: string;
   linkedTo?: string; // follows this main-track clip when it moves
 
   // Editing (lib/groups.ts, lib/compound.ts, lib/track-tools.ts)
@@ -206,6 +216,12 @@ export interface Clip {
 
   /** Part of a multicam clip (lib/multicam): which group, and which of its sources this piece shows / plays. */
   mc?: { group: string; source: number };
+
+  /**
+   * A piece of a longer clip (docs/FX.md): seconds of it before this clip starts and after it ends, and the id its
+   * noise is made from. What runs by itself (shaders, effects, loop animations) goes on over a cut instead of starting again.
+   */
+  clock?: { at: number; after: number; id: string };
 }
 
 /** A source of a multicam clip: its media and where its time 0 sits on the group's time (group time = source time + zero). */
@@ -215,6 +231,58 @@ export interface MulticamGroup { id: string; name: string; sources: MulticamSour
 /** Manual speaker tags of the transcript (lib/transcript): source-time ranges of a media file. */
 export interface SpeakerTag { media: string; t0: number; t1: number; speaker: number }
 export interface TranscriptMeta { speakers: SpeakerTag[]; names: string[] }
+
+/** A 3D clip. Angles in degrees; every number can be keyframed ('model.yaw', 'model.break', ...). */
+export interface ModelLook {
+  yaw: number; pitch: number; roll: number; // + turns right, tips forward, rolls clockwise
+  dist: number; // camera distance in model radii
+  fov: number; // degrees across the shorter side of the canvas
+  material: 'original' | 'chrome' | 'xray' | 'clay' | 'wire';
+  break: number; // 0 whole .. 1 flown apart
+  spin: number; // extra turns of the pieces while they fly
+  seed: number;
+  light: number; // 0..1000 %, 100 = normal
+  env?: InputRef; // what a chrome model reflects
+  // The rest is optional (MODEL_MORE has the values used without them). Places are in model
+  // radii from the model's middle: x right, y up, z to the viewer. Colors are #rrggbb.
+  shiftX?: number; // -1..1 of the canvas: moves the model in its frame, not cut at the frame's old edge
+  shiftY?: number; // + down
+  studio?: 'soft' | 'dark'; // dark: hard contrast, black where no light is, lit as if from far away
+  envTurn?: number; // degrees the reflections are turned
+  clayColor?: string; // empty: the studio's own
+  key?: number; // a colored light for clay and original, 0 = off
+  keyColor?: string;
+  keyAt?: Place3; // where it shines from
+  part?: ModelPart; // what bends
+  bend?: number; // degrees the part is turned
+  bendAt?: Place3; // its hinge
+  bendAxis?: Place3; // the line it turns around
+  cracks?: number; // 0..1, glowing borders between the pieces
+  crackWidth?: number; // 1 = normal
+  crackColor?: string;
+  inner?: number; // light inside, 1 = normal
+  innerColor?: string;
+  innerAt?: Place3;
+  pieces?: ModelPieces; // how it breaks, instead of by seed
+}
+export interface Place3 { x: number; y: number; z: number }
+/** Triangles whose middle is in one of the boxes, or that belong to a named object of the file. */
+export interface ModelPart { names?: string[]; boxes?: PartBox[] }
+/** A side left out is open. `tilt` raises y1 by that much per z from z0 (0 without one). */
+export interface PartBox { x0?: number; x1?: number; y0?: number; y1?: number; z0?: number; z1?: number; tilt?: number }
+/** Places in the coordinates of the .glb file. A triangle goes with the seed nearest to its middle. */
+export interface ModelPieces {
+  seeds: number[][];
+  /** Per seed, and per side of the bent part: middle, random numbers 0..1 (turn axis and speed; way and speed; when it cracks), way it flies. */
+  pieces?: { seed: number; part?: boolean; center?: number[]; rand?: number[]; dir?: number[] }[];
+}
+export const DEFAULT_MODEL: ModelLook = { yaw: 0, pitch: 0, roll: 0, dist: 3.6, fov: 35, material: 'original', break: 0, spin: 1, seed: 1, light: 100 };
+/** What the optional fields are when a clip doesn't have them. */
+export const MODEL_MORE = {
+  shiftX: 0, shiftY: 0, studio: 'soft' as 'soft' | 'dark', envTurn: 0, clayColor: '', key: 0, keyColor: '#ff5914', keyAt: { x: 1, y: 0.1, z: -0.35 },
+  bend: 0, bendAt: { x: 0, y: 0, z: 0 }, bendAxis: { x: 1, y: 0, z: 0 },
+  cracks: 0, crackWidth: 1, crackColor: '#ffcc7a', inner: 0, innerColor: '#ffdb9e', innerAt: { x: 0, y: 0, z: 0 },
+};
 
 /** The nested timeline of a compound clip. */
 export interface Sequence { id: string; name: string; tracks: Track[]; clips: Clip[] }
@@ -242,6 +310,10 @@ export interface Canvas {
   bgMode: 'color' | 'blur' | 'image' | 'transparent';
   bgBlur: number; // 0..100
   bgImage: string | null; // media name
+  /** Composite in 16-bit float: light brighter than white survives until the end, so glows and flashes roll off instead of clipping. */
+  hdr?: boolean;
+  /** Song tempo for the beat ruler, beat snapping and beat times in the tools: beat n is at offset + n * 60 / bpm. */
+  beat?: { bpm: number; offset: number };
 }
 
 export interface Project {
@@ -258,6 +330,8 @@ export interface Project {
   markers: Marker[];
   /** Master fader, dB. */
   masterVolume?: number;
+  /** Soft clip after the master fader (dB): rounds off peaks at `ceiling`; `drive` pushes the mix into it. */
+  softClip?: SoftClip;
   /**
    * Clips whose media file is missing (moved, renamed or deleted). They are kept
    * out of `clips` so nothing tries to play them, and saved with the project so
@@ -268,6 +342,8 @@ export interface Project {
   compounds?: Record<string, Sequence>;
   /** Set on the view of a compound clip opened in the timeline (lib/compound.ts): the id of its sequence. Never saved. */
   nestOf?: string;
+  /** Custom shaders of this project, by id ('sh:...'), so the file opens the same anywhere (docs/FX.md). */
+  shaders?: Record<string, ShaderDef>;
   /** Multicam clips (lib/multicam). */
   multicams?: MulticamGroup[];
   /** Transcript speaker tags and names (lib/transcript). */
@@ -351,12 +427,62 @@ export const frameCeil = (t: number, fps: number) => Math.ceil(t * fps - 1e-3) /
 export const fpsOf = (p: Pick<Project, 'canvas'>) => p.canvas.fps || 30;
 
 /**
+ * Does the picture follow time keyframes (docs/FX.md)? kf.time holds source seconds; the clip then has
+ * in = 0 and out = its length on the timeline, no speed, curve, reverse or freeze, and no sound of its own.
+ */
+export const remapped = (c: Partial<Pick<Clip, 'kind' | 'kf'>>) => c.kind === 'video' && !!c.kf?.time?.length;
+/** Does the clip play its source from in to out at its speed? (Not a still, not time keyframes.) */
+export const atSpeed = (c: Clip) => (c.kind === 'video' || c.kind === 'audio') && !c.freeze && !remapped(c);
+
+/** A clip whose own sound is never heard: a still, or time keyframes. */
+export const soundless = (c: Clip) => c.freeze || remapped(c);
+
+/** A clip with time keyframes in the one form everything expects: see remapped(). */
+export function tidyRemap(c: Clip): Clip {
+  if (!remapped(c) || (c.in === 0 && c.speed === 1 && !c.curve && !c.reverse && !c.freeze)) return c;
+  return { ...c, in: 0, out: c.out - c.in, speed: 1, curve: null, reverse: false, freeze: false };
+}
+
+// ---------------------------------------------------------------- the clock of what runs by itself
+
+/** Time that shaders, effects and loops count, `local` s after the clip's start: how long they have been running and how far through (0..1, unclamped) they are. */
+export function clockAt(c: Clip, local: number): { time: number; progress: number; span: number } {
+  const at = c.clock?.at ?? 0, span = at + clipDur(c) + (c.clock?.after ?? 0);
+  return { time: local + at, progress: span > 0 ? (local + at) / span : 0, span };
+}
+
+/** Does something in the clip run by its clock? (the clips inside a compound clip have their own) */
+const usesClock = (c: Clip) => c.kind === 'shader' || c.kind === 'effect' || !!c.effects?.length || !!c.anim?.loop;
+
+export function withClock(c: Clip, at: number, after: number, id = c.clock?.id ?? c.id): Clip {
+  const run = usesClock(c) && c.kind !== 'audio', a = run && at > 1e-6 ? at : 0, b = run && after > 1e-6 ? after : 0;
+  if (a || b || (id !== c.id && (run || c.kind === 'compound' || c.kind === 'model'))) return { ...c, clock: { at: a, after: b, id } };
+  if (!c.clock) return c;
+  const { clock: _c, ...rest } = c;
+  return rest;
+}
+
+/** The clip after an edge moved: `head` / `tail` s were cut off (below 0: put back). Past its beginning it starts anew. */
+export function trimClock(c: Clip, head: number, tail: number): Clip {
+  const { at = 0, after = 0 } = c.clock ?? {};
+  // The end of a whole clip is where its looks end; only a piece of a longer one keeps the length it came from.
+  return withClock(c, Math.max(0, at + head), after ? Math.max(0, after + tail) : 0);
+}
+
+/** The clip played `k` times as long. */
+export const scaleClock = (c: Clip, k: number): Clip => (c.clock ? { ...c, clock: { ...c.clock, at: c.clock.at * k, after: c.clock.after * k } } : c);
+
+/** Does b go on where a ended, as pieces of one clip? */
+export const clockGoesOn = (a: Clip, b: Clip): boolean => (a.clock?.id ?? a.id) === (b.clock?.id ?? b.id)
+  && Math.abs(a.kind === 'compound' ? a.out - b.in : (a.clock?.at ?? 0) + clipDur(a) - (b.clock?.at ?? 0)) < 1 / 120;
+
+/**
  * Average speed over the clip (the constant speed, or the curve's). Speed runs in a straight line
  * between curve points, and timeline time is the integral of 1 / speed: ln(b / a) / (b - a) for each
  * stretch. Exact, so the two halves of a split curve are as long as the whole.
  */
-export function avgSpeed(c: Pick<Clip, 'speed' | 'curve' | 'freeze'>): number {
-  if (c.freeze) return 1;
+export function avgSpeed(c: Pick<Clip, 'speed' | 'curve' | 'freeze'> & Partial<Pick<Clip, 'kind' | 'kf'>>): number {
+  if (c.freeze || remapped(c)) return 1;
   const pts = c.curve;
   if (!pts || pts.length < 2) return Math.max(0.01, c.speed || 1);
   let inv = 0;
@@ -379,10 +505,10 @@ function keepCurveLength(pts: SpeedPoint[]): SpeedPoint[] {
 }
 
 /** Timeline duration of a clip. For video/audio this is the source span divided by its speed. */
-export const clipDur = (c: Clip) => (c.kind === 'video' || c.kind === 'audio') && !c.freeze ? (c.out - c.in) / avgSpeed(c) : c.out - c.in;
+export const clipDur = (c: Clip) => atSpeed(c) ? (c.out - c.in) / avgSpeed(c) : c.out - c.in;
 export const clipEnd = (c: Clip) => c.start + clipDur(c);
 /** Source span that gives a timeline duration `dur` at the clip's speed. */
-export const srcSpan = (c: Clip, dur: number) => (c.kind === 'video' || c.kind === 'audio') && !c.freeze ? dur * avgSpeed(c) : dur;
+export const srcSpan = (c: Clip, dur: number) => atSpeed(c) ? dur * avgSpeed(c) : dur;
 export const isVisual = (c: Clip) => c.kind !== 'audio';
 export const hasSource = (c: Clip) => (c.kind === 'video' || c.kind === 'audio') && !!c.media;
 
@@ -442,12 +568,17 @@ export function freeStart(p: Project, trackId: string, want: number, dur: number
   return best;
 }
 
-/** Half of a clip's incoming transition (it starts that much early), and of the next clip's (it ends that much late). */
+/** How much of a transition's window lies before the cut and after it (half and half unless it is aligned otherwise). */
+export function transitionSpan(tr: Pick<Transition, 'dur' | 'align'> | null | undefined): { before: number; after: number } {
+  if (!tr) return { before: 0, after: 0 };
+  const a = tr.align === undefined ? 0.5 : Math.min(1, Math.max(0, tr.align));
+  return { before: tr.dur * a, after: tr.dur * (1 - a) };
+}
+
+/** How much earlier a clip shows because of its incoming transition, and how much longer because of the next clip's. */
 export function transitionPads(p: Project, c: Clip): { before: number; after: number } {
-  const before = c.transition && prevAdjacent(p, c) ? c.transition.dur / 2 : 0;
-  const next = nextAdjacent(p, c);
-  const after = next?.transition ? next.transition.dur / 2 : 0;
-  return { before, after };
+  const before = c.transition && prevAdjacent(p, c) ? transitionSpan(c.transition).before : 0;
+  return { before, after: transitionSpan(nextAdjacent(p, c)?.transition).after };
 }
 
 const ADJ = 1 / 120;
@@ -477,12 +608,12 @@ export function visibleAt(p: Project, t: number): Clip[] {
     const list = clipsOn(p, track.id);
     for (let k = 0; k < list.length; k++) {
       const c = list[k], next = list[k + 1];
-      const before = c.transition && k && Math.abs(clipEnd(list[k - 1]) - c.start) < ADJ ? c.transition.dur / 2 : 0;
+      const before = c.transition && k && Math.abs(clipEnd(list[k - 1]) - c.start) < ADJ ? transitionSpan(c.transition).before : 0;
       if (t < c.start - before) continue; // not the end: mid-drag, a later clip's long transition can start before a short one
       let end = clipEnd(c);
       if (next && Math.abs(next.start - end) < ADJ) {
         // Touching clips can overlap by a rounding error: at the cut only the new one shows.
-        end = next.transition ? end + next.transition.dur / 2 : Math.min(end, next.start);
+        end = next.transition ? end + transitionSpan(next.transition).after : Math.min(end, next.start);
       }
       if (t < end) out.push(c);
     }
@@ -587,14 +718,21 @@ export function filterName(c: Pick<Clip, 'adjust'>): string {
 /** Every media file the edit uses: clips (compounds and offline ones too), multicam sources, the background picture. */
 export function usedMedia(p: Partial<Project>): Set<string> {
   const clips = [...(p.clips ?? []), ...Object.values(p.compounds ?? {}).flatMap((q) => q?.clips ?? []), ...(p.offline ?? [])];
-  const names = [...clips.map((c) => c.media), ...(p.multicams ?? []).flatMap((g) => g.sources.map((s) => s.media)), p.canvas?.bgImage];
+  const inputs = (r?: { inputs?: Record<string, InputRef> } | null) => Object.values(r?.inputs ?? {}).map((i) => i?.media);
+  const names = [...clips.flatMap((c) => [c.media, c.matteMedia, c.model?.env?.media, ...inputs(c.effect), ...inputs(c.transition), ...(c.effects ?? []).flatMap(inputs)]), ...(p.multicams ?? []).flatMap((g) => g.sources.map((s) => s.media)), p.canvas?.bgImage];
   return new Set(names.filter((n): n is string => !!n));
 }
 
 /** Longest transition allowed between a clip and the one before it (0: nothing touches its start). */
 export function maxTransitionDur(p: Project, c: Clip): number {
   const prev = prevAdjacent(p, c);
-  return prev ? Math.min(clipDur(prev), clipDur(c)) : 0;
+  if (!prev) return 0;
+  const span = transitionSpan({ dur: 1, align: c.transition?.align });
+  if (span.before === 0.5) return Math.min(clipDur(prev), clipDur(c));
+  // Off centre: each side may use what the transition at the clip's other end leaves.
+  const left = clipDur(prev) - transitionSpan(prev.transition).after;
+  const right = clipDur(c) - transitionSpan(nextAdjacent(p, c)?.transition).before;
+  return Math.max(0, Math.min(span.before > 0 ? left / span.before : Infinity, span.after > 0 ? right / span.after : Infinity));
 }
 
 /** Fades can't be longer than their clip (after an edit made it shorter). */
@@ -614,7 +752,7 @@ export function tidyProject(p: Project): Project {
   let ids: Set<string> | null = null;
   let changed = false;
   const clips = p.clips.map((c) => {
-    let n = fitFades(c);
+    let n = tidyRemap(fitFades(c));
     const onFrame = toFrame(c.start, fps);
     if (onFrame !== c.start && Math.abs(onFrame - c.start) < 1e-6) n = { ...n, start: onFrame };
     if (c.transition) {
@@ -654,14 +792,17 @@ export function normalizeProject(raw: Partial<Project> | undefined): Project {
     compounds[id] = { id, name: String(seq.name || 'Compound clip'), tracks: inner.tracks, clips: tidyProject({ canvas, ...inner, markers: [] }).clips };
   }
   const offline = list(raw.offline).map((c) => (oldCurves && Array.isArray(c.curve) && c.curve.length >= 2 ? { ...c, curve: keepCurveLength(c.curve) } : c));
+  const shaders = normalizeShaders(raw.shaders);
   const multicams = list(raw.multicams).filter((g) => Array.isArray(g.sources));
   const markers = list(raw.markers).filter((m) => finite(m.t)).map((m) => ({ ...m, id: m.id || uid('m'), t: Math.max(0, m.t), color: m.color || '#20d0da', note: String(m.note ?? '') }));
   return tidyProject({
     ...(raw.name ? { name: String(raw.name) } : {}), media: [...new Set([...(Array.isArray(raw.media) ? raw.media.map(String) : []), ...usedMedia({ ...raw, clips, compounds, offline, multicams, canvas })])],
     canvas, tracks, clips, markers, masterVolume: num(raw.masterVolume, 0), timing: TIMING,
+    ...(isObj(raw.softClip) ? { softClip: { on: !!raw.softClip.on, drive: num(raw.softClip.drive, 0, 0, 24), ceiling: num(raw.softClip.ceiling, -1, -24, 0) } } : {}),
     ...(Object.keys(compounds).length ? { compounds } : {}),
     ...(offline.length ? { offline } : {}),
     ...(multicams.length ? { multicams } : {}),
+    ...(Object.keys(shaders).length ? { shaders } : {}),
     ...(raw.transcript ? { transcript: { speakers: raw.transcript.speakers ?? [], names: raw.transcript.names ?? [] } } : {}),
     ...(Array.isArray(raw.comments) && raw.comments.length ? { comments: raw.comments } : {}),
     ...(raw.brief ? { brief: String(raw.brief) } : {}),
@@ -669,7 +810,14 @@ export function normalizeProject(raw: Partial<Project> | undefined): Project {
 }
 
 const TRACK_TYPES: TrackType[] = ['media', 'text', 'audio', 'effect'];
-const CLIP_KINDS: ClipKind[] = ['video', 'image', 'text', 'audio', 'sticker', 'effect', 'compound'];
+const CLIP_KINDS: ClipKind[] = ['video', 'image', 'text', 'audio', 'sticker', 'effect', 'compound', 'shader', 'model'];
+
+/** Pieces of a file made elsewhere may use other names (centre, jaw): the same reading as for the assistant's tools. A list that can't be read is left out. */
+function normalizeModel(raw: Partial<ModelLook> | undefined): ModelLook {
+  const m: ModelLook = { ...DEFAULT_MODEL, ...raw };
+  if (m.pieces) try { m.pieces = readPieces(m.pieces); } catch (e) { console.warn(`3D pieces left out: ${(e as Error).message}`); delete m.pieces; }
+  return m;
+}
 
 function normalizeKeyframes(raw: unknown): Record<string, Keyframe[]> {
   if (!isObj(raw)) return {};
@@ -704,11 +852,13 @@ function normalizeTracks(rawTracks: Track[] | undefined, rawClips: Clip[] | unde
     // Same length as when it was saved: see avgSpeed.
     if (curve && oldCurves) curve = keepCurveLength(curve);
     const tr = c.transition;
-    clips.push({
-      ...base, ...c, id, start: num(c.start, 0, 0), in: from, out: to,
+    const ck = isObj(c.clock) ? { at: num(c.clock.at, 0, 0), after: num(c.clock.after, 0, 0), id: String(c.clock.id ?? id) } : undefined;
+    clips.push(tidyRemap({
+      ...base, ...c, id, start: num(c.start, 0, 0), in: from, out: to, ...(c.clock !== undefined ? { clock: ck } : {}),
       x: num(c.x, 0.5), y: num(c.y, 0.5), scale: num(c.scale, 100), rotation: num(c.rotation, 0), opacity: num(c.opacity, 100, 0, 100), volume: num(c.volume, 100, 0),
       speed: finite(c.speed) && c.speed > 0 ? c.speed : 1, curve, fadeIn: num(c.fadeIn, 0, 0), fadeOut: num(c.fadeOut, 0, 0),
       transition: isObj(tr) && tr.id && finite(tr.dur) && tr.dur > 0 ? tr : null,
+      ...(c.kind === 'model' ? { model: normalizeModel(c.model) } : {}),
       text: c.kind === 'text' ? { ...DEFAULT_TEXT, ...c.text } : undefined,
       crop: { ...DEFAULT_CROP, ...c.crop }, mask: { ...DEFAULT_MASK, ...c.mask }, chroma: { ...DEFAULT_CHROMA, ...c.chroma },
       adjust: {
@@ -717,7 +867,7 @@ function normalizeTracks(rawTracks: Track[] | undefined, rawClips: Clip[] | unde
       },
       audio: { ...DEFAULT_CLIP_AUDIO, ...c.audio, duck: { ...DEFAULT_DUCK, ...c.audio?.duck }, fx: list(c.audio?.fx) },
       kf: normalizeKeyframes(c.kf), anim: isObj(c.anim) ? c.anim : {}, effects: list(c.effects),
-    });
+    }));
   }
   return separateOverlaps(tracks, clips, fps);
 }

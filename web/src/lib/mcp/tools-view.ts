@@ -7,7 +7,7 @@ import { renderFrame } from '../../components/viewer/snapshot';
 import { arr, defineTools, fail, int, num, obj, str, ToolResult } from './registry';
 import { stamp } from './describe';
 
-async function b64(blob: Blob): Promise<string> {
+export async function b64(blob: Blob): Promise<string> {
   const buf = new Uint8Array(await blob.arrayBuffer());
   let s = '';
   for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode(...buf.subarray(i, i + 0x8000));

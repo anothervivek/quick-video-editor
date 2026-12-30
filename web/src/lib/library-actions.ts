@@ -4,9 +4,11 @@
 import { MediaItem, api, uploadFile } from './api';
 import { editor, labelNext, refreshMedia, setProject, toast } from './editor';
 import { addMedia, select } from './actions';
-import { Clip, Project, clipDur, clipEnd, collides, insertTrack, newClip, newTrack, prevAdjacent } from './project';
-import { defaultParams, effectById } from './effects';
-import { DEFAULT_TRANSITION_DUR, transitionById } from './transitions';
+import { Clip, Project, clipDur, clipEnd, collides, insertTrack, newClip, newTrack, prevAdjacent, remapped } from './project';
+import { DEFAULT_TRANSITION_DUR } from './transitions';
+import { defaultsOf, effectDef, transitionDef } from './shader-defs';
+import { withTransition } from './timeline-actions';
+import { dropKeyframes } from './anim';
 
 // ---------------------------------------------------------------- transitions
 
@@ -66,7 +68,7 @@ function fitDur(cut: Cut, want: number) {
 
 export function setTransition(cut: Cut, id: string) {
   const dur = fitDur(cut, cut.to.transition?.dur ?? DEFAULT_TRANSITION_DUR);
-  setProject((p) => ({ ...p, clips: p.clips.map((c) => (c.id === cut.to.id ? { ...c, transition: { id, dur } } : c)) }));
+  setProject((p) => ({ ...p, clips: p.clips.map((c) => (c.id === cut.to.id ? withTransition(p, c, id, dur) : c)) }));
 }
 
 /** Apply a transition where the user most likely means it (see targetCut). */
@@ -76,7 +78,7 @@ export function applyTransition(id: string) {
   if (!cut) return toast('Place two clips side by side on a track, then add a transition between them');
   setTransition(cut, id);
   editor.set({ selectedTransition: cut.to.id, selection: [] });
-  toast(`${transitionById(id)?.name ?? 'Transition'} added at ${cut.t.toFixed(1)} s`);
+  toast(`${transitionDef(editor.get().project, id)?.name ?? 'Transition'} added at ${cut.t.toFixed(1)} s`);
 }
 
 /** Apply a transition to every cut (main track first; all video and text tracks). */
@@ -84,8 +86,8 @@ export function applyTransitionToAll(id: string) {
   const cuts = cutsOf(editor.get().project);
   if (!cuts.length) return toast('There are no cuts yet: place clips side by side on a track');
   const durs = new Map(cuts.map((k) => [k.to.id, fitDur(k, k.to.transition?.dur ?? DEFAULT_TRANSITION_DUR)]));
-  setProject((p) => ({ ...p, clips: p.clips.map((c) => (durs.has(c.id) ? { ...c, transition: { id, dur: durs.get(c.id)! } } : c)) }));
-  toast(`${transitionById(id)?.name ?? 'Transition'} added to ${cuts.length} cut${cuts.length > 1 ? 's' : ''}`);
+  setProject((p) => ({ ...p, clips: p.clips.map((c) => (durs.has(c.id) ? withTransition(p, c, id, durs.get(c.id)!) : c)) }));
+  toast(`${transitionDef(editor.get().project, id)?.name ?? 'Transition'} added to ${cuts.length} cut${cuts.length > 1 ? 's' : ''}`);
 }
 
 /** Apply a transition at the cut nearest to timeline time `t` on `track` (drops on the timeline). */
@@ -100,17 +102,17 @@ export function applyTransitionNear(id: string, track: string | null, t: number)
 
 /** Remove every transition. */
 export function clearTransitions() {
-  setProject((p) => ({ ...p, clips: p.clips.map((c) => (c.transition ? { ...c, transition: null } : c)) }));
+  setProject((p) => ({ ...p, clips: p.clips.map((c) => (c.transition ? { ...c, transition: null, kf: dropKeyframes(c.kf, 'transition') } : c)) }));
 }
 
 // ---------------------------------------------------------------- effects on clips
 
 /** Put another effect in an effect layer. */
 export function swapLayerEffect(clipId: string, effectId: string) {
-  const def = effectById(effectId);
+  const def = effectDef(editor.get().project, effectId);
   if (!def || editor.get().project.clips.find((c) => c.id === clipId)?.effect?.id === effectId) return;
   labelNext(`Effect layer: ${def.name}`);
-  setProject((p) => ({ ...p, clips: p.clips.map((c) => (c.id === clipId ? { ...c, effect: { id: effectId, params: defaultParams(def) } } : c)) }));
+  setProject((p) => ({ ...p, clips: p.clips.map((c) => (c.id === clipId ? { ...c, effect: { id: effectId, params: defaultsOf(def) }, kf: dropKeyframes(c.kf, 'effect') } : c)) }));
 }
 
 /** Set the params of an effect layer, e.g. a one-tap style. */
@@ -204,6 +206,7 @@ export async function extractClipAudio(clipId: string) {
   if (!c0 || c0.kind !== 'video' || !c0.media) return toast('Pick a video clip on the timeline');
   const media = editor.get().media.find((m) => m.name === c0.media);
   if (media && !media.hasAudio) return toast('This video has no sound');
+  if (remapped(c0)) return toast('A clip with a time remap has no sound of its own');
   let item: MediaItem;
   try {
     item = await postJson<MediaItem>(`/api/media/${encodeURIComponent(c0.media)}/extract-audio`);
@@ -220,7 +223,7 @@ export async function extractClipAudio(clipId: string) {
     if (!track) { const t = newTrack('audio', p); p = insertTrack(p, t); track = t.id; }
     const audio = newClip('audio', track, start, item.duration, {
       media: item.name, in: c.in, out: c.out, speed: c.speed, curve: c.curve, reverse: c.reverse, preservePitch: c.preservePitch,
-      volume: c.volume, fadeIn: c.fadeIn, fadeOut: c.fadeOut, kf: c.kf.volume ? { volume: c.kf.volume } : {}, audio: c.audio, linkedTo: c.id,
+      volume: c.volume, fadeIn: c.fadeIn, fadeOut: c.fadeOut, kf: Object.fromEntries(Object.entries(c.kf).filter(([k]) => k === 'volume' || k.startsWith('audio.'))), audio: c.audio, linkedTo: c.id,
     });
     newId = audio.id;
     const clips = p.clips.map((x) => {

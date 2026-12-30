@@ -11,9 +11,9 @@ import { ALPHA_FORMATS, OutputOptions, VideoFormat, exportRange, outputLayout } 
 import { NLE_FORMATS, NleFormat, sendToEditingApp } from '../lib/nle';
 import { enqueueExport, enqueueStems, useQueue } from '../lib/exportQueue';
 import { chaptersFrom, chaptersProblem, chaptersText } from '../lib/chapters';
-import { pendingStab } from '../lib/stabilize';
-import { pendingReverse } from '../lib/reverse';
-import { pendingSmooth, useSmoothMap } from '../lib/ai/smooth';
+import { copiesOf } from '../lib/copies';
+import { decodeList } from '../lib/inputs';
+import { useSmoothMap } from '../lib/ai/smooth';
 import { Segmented, Switch, fmtTime } from './Controls';
 import { CloseButton, Dialog } from './Dialog';
 import { BITRATE_LABEL, Bitrate, ExportPreset, FORMAT_LABEL, PRESETS, presetFps, presetSize, shapeMismatch } from './export/presets';
@@ -54,12 +54,11 @@ export function ExportModal() {
   const project = useEditor((s) => s.project);
   const media = useEditor((s) => s.media);
   const selection = useEditor((s) => s.selection);
-  const stab = useEditor((s) => s.stab);
-  const rev = useEditor((s) => s.rev);
+  useEditor((s) => s.stab);
+  useEditor((s) => s.rev);
   const queued = useQueue((s) => s.items);
   useSmoothMap();
-  const waiting = [...pendingStab(project.clips, stab), ...pendingReverse(project.clips, rev), ...pendingSmooth(project.clips)];
-  const stabPct = waiting.length ? Math.round((waiting.reduce((a, c) => a + (stab[`${c.media}|${c.stabilize}`]?.progress ?? 0), 0) / waiting.length) * 100) : 100;
+  const waiting = copiesOf(decodeList(project, media).map((x) => x.clip)).filter((x) => x.state !== 'done').length;
   const duration = projectDuration(project);
   const hasEdit = duration > 0;
   const firstName = project.clips.find((c) => c.media)?.media;
@@ -169,7 +168,7 @@ export function ExportModal() {
   // Enter in the name field starts what the main button would.
   const onEnter = kind === 'lut' ? () => { if (!busy && !savedLut) saveLut(); }
     : kind === 'audio' ? () => { if (hasAudio) queueAudio(true); }
-    : kind === 'video' ? () => { if (!waiting.length) queueVideo(true); } : undefined;
+    : kind === 'video' ? () => queueVideo(true) : undefined;
 
   const activeCount = queued.filter((q) => q.status === 'queued' || q.status === 'running').length;
 
@@ -318,16 +317,11 @@ export function ExportModal() {
             {/^(h264|hevc|av1|webm)$/.test(opts.format) ? ` · ${BITRATE_LABEL[(opts.bitrate ?? 'recommended') as Bitrate]}` : ''}
             {project.clips.some((c) => media.find((m) => m.name === c.media)?.hdr) ? ' · HDR sources exported as SDR' : ''}
           </p>
-          {waiting.length > 0 && (
-            <div className="stab-status">
-              <div className="row space"><span>Waiting for stabilization to finish ({waiting.length} clip{waiting.length > 1 ? 's' : ''})…</span><span className="num">{stabPct}%</span></div>
-              <div className="bar"><div style={{ width: `${stabPct}%` }} /></div>
-            </div>
-          )}
+          {waiting > 0 && <p className="hint inline" data-testid="export-waits">{waiting} clip{waiting > 1 ? 's are' : ' is'} still being prepared (reversed, steadied or smooth slow motion). The export starts by itself once {waiting > 1 ? 'they are' : 'it is'} ready.</p>}
           <div className="xp-actions">
             {activeCount > 0 && <span className="dim small">{activeCount} in the queue{added ? ` · ${added} added now` : ''}</span>}
-            <button className="btn" onClick={() => queueVideo(false)} disabled={waiting.length > 0 || rangeBad} title="Queue this and pick another preset or range">Add to queue</button>
-            <button className="btn primary lg" onClick={() => queueVideo(true)} disabled={waiting.length > 0 || rangeBad}>Export video</button>
+            <button className="btn" onClick={() => queueVideo(false)} disabled={rangeBad} title="Queue this and pick another preset or range">Add to queue</button>
+            <button className="btn primary lg" onClick={() => queueVideo(true)} disabled={rangeBad}>Export video</button>
           </div>
         </>
       )}
