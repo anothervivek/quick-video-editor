@@ -135,7 +135,17 @@ test('keys outside the clip move it during a transition', async () => {
 test('the curve editor shows keys outside the clip dimmed, and moves them there', async () => {
   const K = (t, v) => ({ t, v, ease: 'linear' }), { page } = a;
   await run((c) => { C.set(c); __qveDebug.editor.set({ selection: ['c0'] }); }, [['video', 1, 2, { media: 'move.mp4', in: 0, out: 2, kf: { scale: [K(-0.5, 80), K(1, 100), K(2.5, 120)] } }]]);
-  await page.locator('.kf-curve-btn').first().click();
+  // Drawn where it stays from the first moment: a quick click must not miss a point.
+  const places = await page.evaluate(async () => {
+    const out = [], at = () => { const b = document.querySelector('.curve-key')?.getBoundingClientRect(); if (b) out.push([b.x, b.y]); };
+    const seen = new MutationObserver(at);
+    seen.observe(document.body, { childList: true, subtree: true, attributes: true });
+    document.querySelector('.kf-curve-btn').click();
+    for (let i = 0; i < 20; i++) { await new Promise((r) => requestAnimationFrame(r)); at(); }
+    seen.disconnect();
+    return out;
+  });
+  assert.ok(places.length && places.every(([x, y]) => Math.hypot(x - places.at(-1)[0], y - places.at(-1)[1]) < 0.5), `the first point moved: ${JSON.stringify([places[0], places.at(-1)])}`);
   await page.locator('.curve-modal').waitFor();
   assert.deepEqual(await page.locator('.curve-key').evaluateAll((l) => l.map((e) => e.classList.contains('outside'))), [true, false, true]);
   assert.equal(await page.locator('.curve-outside').count(), 2);

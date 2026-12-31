@@ -7,7 +7,8 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
 import { _electron } from 'playwright-core';
 import { FFMPEG } from '../../server/bin.js';
 import { LIMIT } from '../../server/work.js';
@@ -90,7 +91,7 @@ test('the same in a plain browser, which opens six connections to an address', a
 });
 
 /** ffmpeg processes making in-between frames now. */
-const makers = () => (process.platform === 'win32' ? 0 : execFileSync('ps', ['-axo', 'command='], { encoding: 'utf8', maxBuffer: 1 << 26 }).split('\n').filter((l) => /minterpolate|framerate=fps/.test(l) && l.includes(a.data)).length);
+const makers = async () => (process.platform === 'win32' ? 0 : (await promisify(execFile)('ps', ['-axo', 'command='], { encoding: 'utf8', maxBuffer: 1 << 26 })).stdout.split('\n').filter((l) => /minterpolate|framerate=fps/.test(l) && l.includes(a.data)).length);
 /** `n` slowed clips in a row, each with its own part of the file (its own copy). `x`: more for the clips. */
 const slowed = (n, x = {}) => a.page.evaluate(([n, x]) => {
   const q = window.__qveDebug, P = q.project, t = { ...P.newTrack('media', P.EMPTY_PROJECT), id: 'T' };
@@ -101,11 +102,12 @@ const states = () => a.page.evaluate(() => { const q = window.__qveDebug; return
 const until = async (what, ok, ms = 60_000 * SLOW) => { for (const t0 = Date.now(); !await ok(); await new Promise((r) => setTimeout(r, 60))) assert.ok(Date.now() - t0 < ms, 'waited for: ' + what); };
 
 test('twelve slowed clips: few processes at once, the playhead first, an export right away', async () => {
-  let most = 0;
-  const look = setInterval(() => { most = Math.max(most, makers()); }, 60);
+  let most = 0, looking = true, look;
   try {
     await slowed(12);
     await a.page.evaluate(() => window.__qveDebug.actions.seek(10.5));
+    // One look after the other, without holding this test up: `ps` may take longer than the pause between them.
+    look = (async () => { while (looking) { most = Math.max(most, await makers()); await new Promise((r) => setTimeout(r, 60)); } })();
     // A video: queued at once, says what it does, and finishes by itself.
     const t0 = Date.now(), { data } = await a.tool('export', { name: 'slow' });
     const took = Date.now() - t0;
@@ -132,18 +134,18 @@ test('twelve slowed clips: few processes at once, the playhead first, an export 
     // Which was finished when: the first ones had their places before the playhead went to the eleventh.
     const at = all.map((s) => fs.statSync(path.join(a.data, '.cache/smooth', path.basename(s.url))).mtimeMs), place = at.filter((t) => t < at[10]).length;
     assert.ok(place <= LIMIT, `the clip at the playhead was finished as number ${place + 1}`);
-  } finally { clearInterval(look); }
+  } finally { looking = false; await look; }
   if (process.platform !== 'win32') assert.ok(most >= 1 && most <= LIMIT, `${most} processes at once, at most ${LIMIT}`);
 });
 
 test('copies nobody needs any more are stopped, the waiting ones too; coming back starts them again', async () => {
   await slowed(12, { speed: 0.4 });
-  await until('a first process', () => makers() > 0 || process.platform === 'win32');
+  await until('a first process', async () => await makers() > 0 || process.platform === 'win32');
   await slowed(1, { speed: 0.3 });
   await until('only the one', async () => (await states())[0].state === 'done');
-  await until('no process left', () => makers() === 0);
+  await until('no process left', async () => await makers() === 0);
   await a.page.waitForTimeout(1500);
-  assert.equal(makers(), 0, 'nothing of the old edit comes after');
+  assert.equal(await makers(), 0, 'nothing of the old edit comes after');
   await slowed(2, { speed: 0.4 });
   await until('made after all', async () => (await states()).every((s) => s.state === 'done'));
 });
