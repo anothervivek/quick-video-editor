@@ -170,7 +170,7 @@ test('the export window: it starts by itself once the copies are there, and a co
   } finally { fs.renameSync(file + '.away', file); }
   // With the file back the next export tries again.
   const { data } = await a.tool('export', { name: 'back' });
-  assert.match((await a.tool('get_export_status', { job_id: data.job_id, wait_seconds: 60 })).text, /Export done/);
+  assert.match((await a.tool('get_export_status', { job_id: data.job_id, wait_seconds: 60 * SLOW })).text, /Export done/);
 });
 
 test('a reversed clip: its copy is made for the picture, not for sound the server turns around itself', async () => {
@@ -180,6 +180,6 @@ test('a reversed clip: its copy is made for the picture, not for sound the serve
   });
   for (const args of [{ name: 'r1', format: 'wav' }, { name: 'r2' }]) {
     const { data } = await a.tool('export', args);
-    assert.match((await a.tool('get_export_status', { job_id: data.job_id, wait_seconds: 60 })).text, /Export done/, args.name);
+    assert.match((await a.tool('get_export_status', { job_id: data.job_id, wait_seconds: 60 * SLOW })).text, /Export done/, args.name);
   }
 });

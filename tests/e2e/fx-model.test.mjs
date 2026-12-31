@@ -234,7 +234,7 @@ test('preview, still and export show the same picture, also inside a compound cl
   const off = (x, y) => { let s = 0; for (let i = 0; i < x.length; i++) s += Math.abs(x[i] - y[i]); return s / x.length; };
   const png = async (url) => { const f = path.join(a.data, 'shot.png'); fs.writeFileSync(f, Buffer.from(url.split(',')[1], 'base64')); return rgb(['-i', f]); };
   const check = async () => {
-    const file = await a.exportFile({ name: 'model', quality: 'high' }), out = rgb(['-ss', '1', '-i', file]);
+    const file = await a.exportFile({ name: 'model', quality: 'high', to: 1.5 }), out = rgb(['-ss', '1', '-i', file]);
     fs.rmSync(file);
     await page.evaluate(() => window.__qveDebug.actions.seek(1)); await settled(page, 500);
     const seen = await png(await page.evaluate(() => new Promise((done) => {
@@ -248,10 +248,12 @@ test('preview, still and export show the same picture, also inside a compound cl
     const blank = Buffer.alloc(out.length); for (let i = 0; i < blank.length; i += 3) { blank[i] = 0x20; blank[i + 1] = 0x40; blank[i + 2] = 0x60; }
     assert.ok(off(out, blank) > 8, 'the model is in the export');
   };
-  await check();
-  await page.evaluate((id) => { const q = window.__qveDebug; q.setProject((p) => ({ ...p, compounds: { c1: { id: 'c1', name: 'In', tracks: p.tracks, clips: p.clips } }, tracks: p.tracks, clips: [{ ...q.project.newClip('compound', p.clips[0].track, 0, 5, { nest: 'c1' }) }] })); }, id);
-  await check();
-  await a.tool('undo');
+  const before = await a.project();
+  try {
+    await check();
+    await page.evaluate((id) => { const q = window.__qveDebug; q.setProject((p) => ({ ...p, compounds: { c1: { id: 'c1', name: 'In', tracks: p.tracks, clips: p.clips } }, tracks: p.tracks, clips: [{ ...q.project.newClip('compound', p.clips[0].track, 0, 5, { nest: 'c1' }) }] })); }, id);
+    await check();
+  } finally { await page.evaluate((p) => window.__qveDebug.editor.set({ project: p }), before); }
 });
 
 test('inside a compound clip the model keeps turning through both transitions', async () => {
@@ -273,7 +275,7 @@ test('inside a compound clip the model keeps turning through both transitions', 
   const times = [1.6, 1.9, 2.3, 3, 3.8, 4.2, 4.4];
   const look = async () => {
     const out = [];
-    const file = await a.exportFile({ name: 'turn', quality: 'high' });
+    const file = await a.exportFile({ name: 'turn', quality: 'high', to: 4.6 });
     for (const t of times) {
       const exported = execFileSync(FFMPEG, ['-v', 'error', '-ss', String(t - 0.01), '-i', file, '-frames:v', '1', '-vf', small, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']);
       await page.evaluate((t) => window.__qveDebug.actions.seek(t), t); await settled(page, 300);

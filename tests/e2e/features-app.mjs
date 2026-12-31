@@ -7,7 +7,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { FFMPEG } from '../../server/bin.js';
-import { launch } from './app.mjs';
+import { launch, SLOW } from './app.mjs';
 import { MEDIA } from './media.mjs';
 
 /** A plain file where the models folder goes: every model download fails before it starts, so tests never fetch one. */
@@ -56,7 +56,7 @@ export async function start({ make = {}, media = [], seed, ...o } = {}) {
   /** Export with the export queue and wait; returns the file's path. */
   const exportFile = async (args) => {
     const { data } = await tool('export', { name: 'test', ...args });
-    const s = await tool('get_export_status', { job_id: data.job_id, wait_seconds: 90 });
+    const s = await tool('get_export_status', { job_id: data.job_id, wait_seconds: 90 * SLOW });
     const it = JSON.parse(s.text.slice(s.text.indexOf('{')));
     assert.equal(it.status, 'done', s.text);
     return path.join(a.data, 'exports', path.basename(it.file));
