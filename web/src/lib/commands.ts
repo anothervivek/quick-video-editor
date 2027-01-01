@@ -20,6 +20,7 @@ import { breakCompound, closeCompound, makeCompound, openCompound } from './comp
 import { app as appState, openSettings } from './appState';
 import { TIGHTEN_LEVELS, tightenSpeech } from './transcript/transcript';
 import { LOOKS } from './color/looks';
+import { myShaders } from './fx/library';
 
 export type CommandCategory = 'Action' | 'Tool' | 'Edit' | 'Effect' | 'Filter' | 'Transition' | 'Template' | 'Text' | 'Sticker' | 'Panel' | 'App';
 
@@ -90,6 +91,7 @@ export function allCommands(): Command[] {
   add({ id: 'app:shortcuts', label: 'Customize keyboard shortcuts', category: 'App', run: () => openSettings('shortcuts') });
   add({ id: 'app:about', label: 'About Quick Video Editor', category: 'App', run: () => openSettings('about') });
   add({ id: 'app:tour', label: 'Take the tour', category: 'App', hint: 'help intro', run: () => appState.set({ homeOpen: false, tourOpen: true }) });
+  add({ id: 'app:shaderlab', label: 'Shader Lab…', category: 'App', hint: 'custom effect transition generator scene glsl code', run: () => { import('./fx/lab').then((m) => m.openLab()); } });
   add({ id: 'app:export', label: 'Export…', category: 'App', keys: keyLabel('export'), hint: 'render save video', run: () => editor.set({ exportOpen: true }) });
 
   for (const p of PANELS) add({ id: 'panel:' + p.tab, label: `Show ${p.label} panel`, category: 'Panel', hint: 'library', run: () => editor.set({ leftTab: p.tab }) });
@@ -105,6 +107,10 @@ export function allCommands(): Command[] {
     });
   }
   for (const t of TRANSITIONS) add({ id: 'transition:' + t.id, label: `Transition: ${t.name}`, category: 'Transition', hint: t.category, run: () => applyTransition(t.id) });
+  for (const d of Object.values({ ...myShaders.get().map, ...editor.get().project.shaders })) {
+    const word = d.kind === 'transition' ? 'Transition' : d.kind === 'effect' ? 'Effect' : 'Scene';
+    add({ id: 'shader:' + d.id, label: `${word}: ${d.name}`, category: d.kind === 'transition' ? 'Transition' : 'Effect', hint: 'mine custom shader', run: () => { import('./fx/lab').then((m) => m.placeShader(d)); } });
+  }
   for (const t of TEMPLATES) add({ id: 'template:' + t.id, label: `Template: ${t.name}`, category: 'Template', hint: `${t.group} text title`, run: () => { insertTemplate(t.id); } });
   for (const t of TEXT_PRESETS) add({ id: 'text:' + t.id, label: `Text: ${t.label}`, category: 'Text', run: () => addText(t.id) });
   for (const t of TITLES) add({ id: 'text:' + t.id, label: `Title: ${t.name}`, category: 'Text', run: () => addText(t.id) });

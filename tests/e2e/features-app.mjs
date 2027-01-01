@@ -5,8 +5,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { FFMPEG } from '../../server/bin.js';
-import { launch } from './app.mjs';
+import { launch, SLOW } from './app.mjs';
 import { MEDIA } from './media.mjs';
 
 /** A plain file where the models folder goes: every model download fails before it starts, so tests never fetch one. */
@@ -19,8 +20,13 @@ export async function start({ make = {}, media = [], seed, ...o } = {}) {
     seed: (data) => {
       noModels(data);
       for (const [name, args] of Object.entries(make)) {
-        const file = path.join(MEDIA, 'features-' + name);
-        if (!fs.existsSync(file)) execFileSync(FFMPEG, ['-y', '-v', 'error', ...args, file]);
+        // Kept under what they are made of: two tests may use one name for different files, and a changed recipe makes a new file.
+        const file = path.join(MEDIA, `made-${createHash('sha1').update(JSON.stringify(args)).digest('hex').slice(0, 12)}-${name}`);
+        if (!fs.existsSync(file)) {
+          const tmp = path.join(MEDIA, `tmp-${process.pid}-${name}`);
+          execFileSync(FFMPEG, ['-y', '-v', 'error', ...args, tmp]);
+          fs.renameSync(tmp, file);
+        }
         fs.copyFileSync(file, path.join(data, 'media', name));
       }
       seed?.(data);
@@ -50,7 +56,7 @@ export async function start({ make = {}, media = [], seed, ...o } = {}) {
   /** Export with the export queue and wait; returns the file's path. */
   const exportFile = async (args) => {
     const { data } = await tool('export', { name: 'test', ...args });
-    const s = await tool('get_export_status', { job_id: data.job_id, wait_seconds: 90 });
+    const s = await tool('get_export_status', { job_id: data.job_id, wait_seconds: 90 * SLOW });
     const it = JSON.parse(s.text.slice(s.text.indexOf('{')));
     assert.equal(it.status, 'done', s.text);
     return path.join(a.data, 'exports', path.basename(it.file));

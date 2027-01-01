@@ -1,18 +1,19 @@
 // Audio tools: gain, loudness, the effect rack and presets, roles, ducking,
 // voice effects, music and sound effects. Same functions as the audio panel.
 
-import { editor, refreshMedia, setProject } from '../editor';
+import { addToProject, editor, refreshMedia, setProject } from '../editor';
 import { addMedia } from '../actions';
-import { Clip, clipDur, clipEnd } from '../project';
+import { Clip, Project, clipDur, clipEnd, insertTrack, newClip, newTrack } from '../project';
 import { hasSound } from '../audio/mix';
+import { muffle, pauseSong } from '../audio/moves';
 import { setGain, normalizeClips, setRole } from '../audio/actions';
-import { AUDIO_PRESETS, FX_LIST, VOICE_IDS, addFx, applyPreset, fxDef, setAudio } from '../audio/fx';
+import { AUDIO_PRESETS, FX_LIST, VOICE_IDS, addFx, applyPreset, fxDef, setAudio, setMaster, setSoftClip } from '../audio/fx';
 import { listSfx, useSfx } from '../library-actions';
 import { mainTrack } from '../timeline-actions';
 import { DEFAULT_RATE, langBase, ttsGenerate, ttsVoices, voiceStatus } from '../tts';
 import { WAIT_DEFAULT, startJob, waitJob } from './jobs';
-import { bool, defineTools, fail, ids, must, num, obj, reply, str, text } from './registry';
-import { clipSummary, findClips, unlocked } from './describe';
+import { Args, arr, bool, defineTools, fail, ids, must, num, obj, reply, str, text } from './registry';
+import { clipSummary, findClip, findClips, unlocked } from './describe';
 
 const P = () => editor.get().project;
 const summaries = (list: string[]) => list.map((id) => P().clips.find((c) => c.id === id)).filter(Boolean).map((c) => clipSummary(c as Clip));
@@ -28,7 +29,116 @@ function sound(idList?: string[]): Clip[] {
 const roles = ['dialogue', 'music', 'sfx', 'ambience', 'auto'] as const;
 const soundIds = ids('Clips with sound (videos with audio, audio clips). Default: every clip with sound.');
 
+/** A time argument in seconds, or in beats of the project's tempo. */
+function moment(v: number, unit?: string): number {
+  if (unit !== 'beats') return v;
+  const b = P().canvas.beat;
+  if (!b?.bpm) fail('This project has no tempo yet, so beats mean nothing: give seconds, or set the tempo first');
+  return b!.offset + (v * 60) / b!.bpm;
+}
+const unitArg = str('What the times count: seconds (default) or beats of the project\'s tempo', ['seconds', 'beats']);
+const oneSound = (id: string) => { const c = findClip(id); if (!hasSound(c)) fail(`${id} has no sound`); return c; };
+
+/** The sounds on empty audio tracks, as few as their overlaps need; new ones where there are none. */
+function placeSounds(p0: Project, list: Clip[]): { p: Project; ids: string[] } {
+  let p = p0;
+  const ids: string[] = [];
+  const ends = new Map<string, number>(); // new tracks fill up in order
+  const own: string[] = [];
+  for (const clip of [...list].sort((a, b) => a.start - b.start)) {
+    const free = (id: string) => clip.start >= (ends.get(id) ?? 0) - 1e-6;
+    let track = own.find(free);
+    if (!track) {
+      const old = p.tracks.find((t) => t.type === 'audio' && !t.locked && !own.includes(t.id) && !p.clips.some((c) => c.track === t.id));
+      if (old) track = old.id;
+      else { const t = newTrack('audio', p); p = insertTrack(p, t); track = t.id; }
+      own.push(track!);
+    }
+    ends.set(track!, clipEnd(clip));
+    ids.push(clip.id);
+    p = { ...p, clips: [...p.clips, { ...clip, track: track! }] };
+  }
+  return { p, ids };
+}
+
 defineTools([
+  {
+    name: 'muffle_audio', title: 'Muffle the sound', label: () => 'Muffling the sound',
+    input: obj({
+      clip_id: str('Clip with sound'), from: num('Where it goes muffled (timeline)', { min: 0 }), to: num('Where it is fully open again (timeline)', { min: 0 }),
+      cutoff: num('Low-pass cutoff in Hz (default 400; 260 = under water, 900 = next room)', { min: 40, max: 12000 }),
+      fade: num('Seconds the filter takes to close after `from` and to open before `to` (default 0.12)', { min: 0.005, max: 10 }), unit: unitArg,
+    }, ['clip_id', 'from', 'to']),
+    description: 'Drop a song (or any sound) to a muffled low-pass for a moment and open it up again exactly at `to`. Writes cutoff keyframes on a Filter in the clip\'s rack, so it can be edited; call it again for more places in the same clip.',
+    run: (a) => {
+      const c = oneSound(a.clip_id);
+      const from = moment(a.from, a.unit), to = moment(a.to, a.unit);
+      if (to <= from) fail('`to` must be after `from`');
+      if (to <= c.start || from >= clipEnd(c)) fail(`That is outside the clip (${c.start.toFixed(2)}..${clipEnd(c).toFixed(2)} s)`);
+      muffle(c.id, from, to, a.cutoff ?? 400, a.fade ?? 0.12);
+      const now = findClip(c.id), path = Object.keys(now.kf).find((k) => k.startsWith('audio.fx.') && k.endsWith('.cutoff'));
+      return reply(`Muffled ${from.toFixed(3)}..${to.toFixed(3)} s`, { property: path, keyframes: path ? now.kf[path] : [] });
+    },
+  },
+  {
+    name: 'pause_song', title: 'Stop the song for a while', label: () => 'Stopping the song',
+    input: obj({
+      clip_id: str('The song'), at: num('Where it stops (timeline)', { min: 0 }), beats: num('How long, in beats', { min: 0.25, max: 256 }), seconds: num('How long, in seconds (instead of beats)', { min: 0.02, max: 600 }),
+      resume_in_time: bool('Make the gap a whole number of beats so the song returns on the beat (default true)'), unit: unitArg,
+    }, ['clip_id', 'at']),
+    description: 'Stop a song at a moment and let it go on where it stopped, after some beats of silence: the clip is split and the rest (and what follows on its track) moves later. Beats come from the project\'s tempo, or are measured from the song. Returns the exact gap and both clip ids.',
+    run: async (a) => {
+      const c = oneSound(a.clip_id);
+      if ((a.beats === undefined) === (a.seconds === undefined)) fail('Give beats or seconds');
+      const at = moment(a.at, a.unit);
+      if (at <= c.start + 0.02 || at >= clipEnd(c) - 0.02) fail(`The song can only stop inside its clip (${c.start.toFixed(2)}..${clipEnd(c).toFixed(2)} s)`);
+      const r = await pauseSong(c.id, at, a.beats !== undefined ? { beats: a.beats } : { seconds: a.seconds }, a.resume_in_time ?? true).catch((e: Error) => fail(e.message));
+      return reply(`Stopped for ${r!.gap.toFixed(3)} s${r!.beats ? ` (${r!.beats} beats)` : ''}`, { gap: r!.gap, beats: r!.beats, resumes_at: at + r!.gap, clips: summaries([r!.left, r!.right]) });
+    },
+  },
+  {
+    name: 'add_sounds', title: 'Add many sounds', label: (a) => `Adding ${a.sounds?.length ?? 0} sounds`,
+    input: obj({
+      sounds: arr(obj({
+        media: str('Audio media name (import_media brings files in)'), start: num('Timeline time, exact (not rounded to a frame)', { min: 0 }), volume: num('Volume %', { min: 0, max: 400 }), pan: num('-100..100', { min: -100, max: 100 }),
+        gain: num('dB on top', { min: -60, max: 24 }), source_in: num('Start this far into the file, s', { min: 0 }), duration: num('Use only this much, s', { min: 0.01 }), fade_in: num('s', { min: 0 }), fade_out: num('s', { min: 0 }),
+      }, ['media', 'start']), 'The sounds', { min: 1, max: 1000 }),
+      role: str('What they are to the mixer (default sfx)', roles), unit: unitArg,
+    }, ['sounds']),
+    description: 'Place up to 1000 sounds (hits, whooshes, ticks) in one step and one undo. Each starts exactly at its time, to the sample; overlapping ones are spread over as many audio tracks as they need. Far faster than add_to_timeline one by one.',
+    run: (a) => {
+      const media = new Map(editor.get().media.map((m) => [m.name, m]));
+      const role = a.role ?? 'sfx';
+      const list = a.sounds.map((s: Args) => {
+        const m = media.get(s.media);
+        if (!m) fail(`No media named "${s.media}" (list_media / import_media)`);
+        if (m!.kind !== 'audio' || m!.error) fail(`${s.media} is not a sound that can be used`);
+        const from = Math.min(s.source_in ?? 0, Math.max(0, m!.duration - 0.01));
+        const dur = Math.min(m!.duration - from, s.duration ?? Infinity);
+        const c = newClip('audio', '', Math.max(0, moment(s.start, a.unit)), dur, { media: m!.name, in: from, out: from + dur, volume: s.volume ?? 100, fadeIn: Math.min(s.fade_in ?? 0, dur / 2), fadeOut: Math.min(s.fade_out ?? 0, dur / 2) });
+        return { ...c, audio: { ...c.audio, role, pan: s.pan ?? 0, gain: s.gain ?? 0 } };
+      });
+      let ids: string[] = [];
+      setProject((p) => { const r = placeSounds(p, list); ids = r.ids; return r.p; });
+      addToProject([...new Set(a.sounds.map((s: Args) => s.media as string))] as string[]);
+      const used = new Set(P().clips.filter((c) => ids.includes(c.id)).map((c) => c.track));
+      return reply(`Added ${ids.length} sounds on ${used.size} tracks`, { clip_ids: list.map((c: Clip) => c.id), tracks: [...used] });
+    },
+  },
+  {
+    name: 'set_master_audio', title: 'Master sound', label: () => 'Master sound',
+    input: obj({
+      volume: num('Master fader, dB (-60 = silent)', { min: -60, max: 12 }), soft_clip: bool('Round off the peaks of the whole mix (tanh) instead of cutting them'),
+      drive: num('dB the mix is pushed into the soft clip (default 0)', { min: 0, max: 24 }), ceiling: num('Loudest peak that comes out, dBFS (default -1)', { min: -24, max: 0 }),
+    }),
+    description: 'The sound of the whole mix: master volume and a soft clip at the very end.',
+    run: (a) => {
+      if (a.volume !== undefined) setMaster(a.volume);
+      if (a.soft_clip !== undefined || a.drive !== undefined || a.ceiling !== undefined) setSoftClip({ on: a.soft_clip ?? true, ...(a.drive !== undefined ? { drive: a.drive } : {}), ...(a.ceiling !== undefined ? { ceiling: a.ceiling } : {}) });
+      const p = P();
+      return reply('Master sound', { volume: p.masterVolume ?? 0, soft_clip: p.softClip ?? { on: false } });
+    },
+  },
   {
     name: 'list_voices', title: 'List voices', readOnly: true, label: () => 'Looking at the voices',
     input: obj({ language: str('Language code (default "en")') }),
@@ -82,7 +192,7 @@ defineTools([
   {
     name: 'add_audio_effect', title: 'Add an audio effect', label: (a) => `Adding ${fxDef(a.effect_id)?.name ?? 'audio effect'}`,
     input: obj({ clip_ids: soundIds, effect_id: str(`Effect id from list_audio_effects (${FX_LIST.map((f) => f.id).join(', ')})`), params: obj({}, [], 'Effect params by key; others keep defaults. For eq you can pass an EQ preset\'s params.', true) }, ['effect_id']),
-    description: 'Add an effect to the clips\' audio rack: click remover, equalizer, low/high cut, compressor, limiter, noise gate, de-esser, de-hum, noise reduction, voice isolation, reverb, echo, pitch shift, stereo tools. Heard in the preview and the export.',
+    description: 'Add an effect to the clips\' audio rack: click remover, equalizer, low/high cut, filter (low-pass, high-pass or band-pass sweep), compressor, limiter, noise gate, de-esser, de-hum, noise reduction, voice isolation, reverb, echo, drive (soft clip to distortion), pitch shift, stereo tools. Heard in the preview and the export. Many params can move over time: set_keyframes with property audio.fx.<index>.params.<key>.',
     run: (a) => {
       if (!fxDef(a.effect_id)) fail(`No audio effect "${a.effect_id}" (list_audio_effects: ${FX_LIST.map((f) => f.id).join(', ')})`);
       const params = fxDef(a.effect_id)!.params;
@@ -112,14 +222,14 @@ defineTools([
   },
   {
     name: 'set_ducking', title: 'Duck music under speech', label: () => 'Ducking music',
-    input: obj({ clip_ids: ids('Music or ambience clips'), on: bool('Turn ducking on (default true)'), amount: num('How much quieter under speech, dB (default 12)', { min: 1, max: 40 }), attack: num('Fade down time s (default 0.4)', { min: 0.05, max: 3 }), release: num('Fade back up time s (default 0.8)', { min: 0.05, max: 5 }) }, ['clip_ids']),
-    description: 'Make music or ambience automatically get quieter while someone speaks (dialogue clips), and come back up in the gaps. Sets the role to music if it was auto.',
+    input: obj({ clip_ids: ids('Music or ambience clips'), on: bool('Turn ducking on (default true)'), under: str('What it dips under: dialogue (default), sfx (each hit as it starts: the pump of a dance track), both', ['dialogue', 'sfx', 'both']), amount: num('How much quieter, dB (default 12)', { min: 1, max: 40 }), attack: num('Fade down time s (default 0.4; hits want 0.01)', { min: 0.005, max: 3 }), release: num('Fade back up time s (default 0.8)', { min: 0.05, max: 5 }) }, ['clip_ids']),
+    description: 'Make music or ambience automatically get quieter while someone speaks (dialogue clips) or when a hit lands (sfx clips), and come back up in the gaps. Sets the role to music if it was auto.',
     run: (a) => {
       const c = sound(a.clip_ids);
       const on = a.on ?? true;
       setAudio(c.map((x) => x.id), (au) => ({
         ...au, role: on && (au.role === 'auto' || au.role === 'dialogue') ? 'music' : au.role,
-        duck: { ...au.duck, on, ...(a.amount ? { amount: a.amount } : {}), ...(a.attack ? { attack: a.attack } : {}), ...(a.release ? { release: a.release } : {}) },
+        duck: { ...au.duck, on, ...(a.under ? { under: a.under } : {}), ...(a.amount ? { amount: a.amount } : {}), ...(a.attack ? { attack: a.attack } : {}), ...(a.release ? { release: a.release } : {}) },
       }));
       return text(`Ducking ${on ? 'on' : 'off'} for ${c.length} clip(s)`);
     },

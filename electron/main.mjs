@@ -23,9 +23,20 @@ if (isWin) app.setAppUserModelId('co.quickvideoeditor.app');
 // PCs without a usable graphics card (virtual machines) can still draw the preview, slowly. Chromium calls
 // this unsafe because of unknown websites; this window only ever shows our own page.
 if (!isMac) app.commandLine.appendSwitch('enable-unsafe-swiftshader');
+// Chromium opens six connections to one address. With that many videos on screen an export's own frames could never
+// be sent. For every port of this computer; in a browser the page uses more ports instead (web/src/lib/lanes.ts).
+app.commandLine.appendSwitch('ignore-connections-limit', 'localhost,127.0.0.1');
+
+// A build under another name (npm run dist:fx) sits beside the real app: its own files, port and MCP address.
+const NAME = app.getName();
+const beside = app.isPackaged && NAME !== 'Quick Video Editor';
+if (beside) {
+  process.env.QVE_BESIDE = '1';
+  process.env.QVE_MCP_DISCOVERY ||= path.join(app.getPath('userData'), 'mcp.json');
+}
 
 // Windows often keeps Documents in OneDrive, which would upload every clip and lock files while it does.
-process.env.QVE_DATA ||= path.join(app.getPath(isWin ? 'videos' : 'documents'), 'Quick Video Editor');
+process.env.QVE_DATA ||= path.join(app.getPath(isWin ? 'videos' : 'documents'), NAME);
 process.env.QVE_SEED_LUTS ||= app.isPackaged ? path.join(process.resourcesPath, 'luts-examples') : path.join(ROOT, 'luts', 'Examples');
 
 let win = null;
@@ -48,7 +59,7 @@ const feedbackUrl = () => `mailto:${FEEDBACK_EMAIL}?subject=${encodeURIComponent
 function setAboutPanel() {
   // Used only where our own About window isn't (e.g. the Dock's app menu on some systems).
   app.setAboutPanelOptions({
-    applicationName: 'Quick Video Editor',
+    applicationName: NAME,
     applicationVersion: app.getVersion(),
     version: '',
     credits: `Made with ❤️ by @anothervivek · ${FEEDBACK_EMAIL}`,
@@ -76,7 +87,7 @@ const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 async function showAbout() {
   if (aboutWin) { aboutWin.show(); aboutWin.focus(); return; }
   const icon = appIconDataUrl();
-  const html = `<!doctype html><html><head><meta charset="utf-8"><title>About Quick Video Editor</title>
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>About ${esc(NAME)}</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <style>
   html, body { margin: 0; height: 100%; background: #17171a; color: #ececf1; font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; -webkit-user-select: none; cursor: default; }
@@ -93,7 +104,7 @@ async function showAbout() {
   .foot { margin-top: auto; color: #6f6f78; font-size: 11px; }
 </style></head><body>
   ${icon ? `<img src="${icon}" alt="">` : ''}
-  <h1>Quick Video Editor</h1>
+  <h1>${esc(NAME)}</h1>
   <div class="ver">Version ${esc(app.getVersion())}</div>
   <hr>
   <div class="made">Made with ❤️ by <a href="${SITE_URL}">@anothervivek</a></div>
@@ -107,7 +118,7 @@ async function showAbout() {
 </body></html>`;
   aboutWin = new BrowserWindow({
     width: 340, height: 376, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
-    title: 'About Quick Video Editor', ...titleBar(32), backgroundColor: '#17171a', show: false,
+    title: `About ${NAME}`, ...titleBar(32), backgroundColor: '#17171a', show: false,
     parent: undefined, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
   });
   aboutWin.setMenuBarVisibility(false);
@@ -128,7 +139,7 @@ function buildMenu() {
     ...(isMac ? [{
       label: app.name,
       submenu: [
-        { label: 'About Quick Video Editor', click: () => showAbout() },
+        { label: `About ${NAME}`, click: () => showAbout() },
         { label: 'Check for Updates…', click: send('checkUpdates()') },
         { type: 'separator' },
         { label: 'Settings…', accelerator: 'CmdOrCtrl+,', ...editorKey, click: send('settings()') },
@@ -180,6 +191,8 @@ function buildMenu() {
     {
       label: 'View',
       submenu: [
+        { label: 'Shader Lab…', click: send('shaderLab()') },
+        { type: 'separator' },
         { role: 'reload' },
         { role: 'toggleDevTools' },
         { type: 'separator' },
@@ -197,7 +210,7 @@ function buildMenu() {
         { label: 'Visit anothervivek.com', click: () => openExternalSafe(SITE_URL) },
         { type: 'separator' },
         { label: 'Check for Updates…', click: send('checkUpdates()') },
-        ...(isMac ? [] : [{ label: 'About Quick Video Editor', click: () => showAbout() }]),
+        ...(isMac ? [] : [{ label: `About ${NAME}`, click: () => showAbout() }]),
       ],
     },
   ]));
@@ -241,7 +254,7 @@ function createWindow() {
   const { fills, ...size } = windowSize(screen.getPrimaryDisplay().workArea);
   win = new BrowserWindow({
     ...size,
-    title: 'Quick Video Editor',
+    title: NAME,
     backgroundColor: '#141416',
     ...titleBar(),
     ...(isMac ? { trafficLightPosition: { x: 16, y: 14 } } : { icon: ICON }),
@@ -375,7 +388,7 @@ app.whenReady().then(async () => {
       else if (win.isMinimized()) win.restore();
     };
     try {
-      ({ url: serverUrl } = await startServer({ port: Number(process.env.PORT) || 5318, dev, onNeedWindow }));
+      ({ url: serverUrl } = await startServer({ port: Number(process.env.PORT) || (beside ? 5319 : 5318), dev, onNeedWindow }));
     } catch (err) {
       if (err?.syscall !== 'listen') throw err; // taken, or (Windows) reserved by the system
       ({ url: serverUrl } = await startServer({ port: 0, dev, onNeedWindow }));
@@ -383,7 +396,7 @@ app.whenReady().then(async () => {
   } catch (err) {
     const blocked = ['EPERM', 'EACCES'].includes(err?.code)
       ? `The folder ${process.env.QVE_DATA} can’t be written to.${isWin ? ' If Windows Security’s “Controlled folder access” is on, allow Quick Video Editor there.' : ''}\n\n` : '';
-    dialog.showErrorBox('Quick Video Editor could not start', blocked + String(err?.stack || err));
+    dialog.showErrorBox(`${NAME} could not start`, blocked + String(err?.stack || err));
     app.quit();
     return;
   }

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, FileSearch, FileVideo, FolderSearch, Link2, Music, Image as ImageIcon } from 'lucide-react';
+import { Box, Check, FileSearch, FileVideo, FolderSearch, Link2, Music, Image as ImageIcon } from 'lucide-react';
 import { toast, useEditor } from '../../lib/editor';
 import {
   Candidate, MissingMedia, ScanResult, missingMedia, pickFolder, relinkFromFile, relinkFromPath, relinkMedia, relinkUi, scanMissing,
@@ -121,13 +121,13 @@ export function RelinkDialog() {
           </div>
         </>
       )}
-      <input ref={input} type="file" hidden accept="video/*,image/*,audio/*,.mov,.mkv" onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ''; }} />
+      <input ref={input} type="file" hidden accept="video/*,image/*,audio/*,.mov,.mkv,.glb" onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ''; }} />
     </Dialog>
   );
 }
 
 function MissingRow({ m, candidates, chosen, onChoose, onPickFile }: { m: MissingMedia; candidates: Candidate[]; chosen: Candidate | null; onChoose: (c: Candidate | null) => void; onPickFile: () => void }) {
-  const icon = m.kind === 'audio' ? <Music size={15} /> : m.kind === 'image' ? <ImageIcon size={15} /> : <FileVideo size={15} />;
+  const icon = m.kind === 'audio' ? <Music size={15} /> : m.kind === 'image' ? <ImageIcon size={15} /> : m.kind === 'model' ? <Box size={15} /> : <FileVideo size={15} />;
   const key = (c: Candidate) => c.path ?? c.media ?? c.file;
   return (
     <div className="relink-row">

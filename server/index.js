@@ -10,12 +10,12 @@ import { keepCacheSmall, touchServed } from './cache.js';
 import { warmEncoders } from './encoders.js';
 import { guard } from './security.js';
 import { listLuts, watchLuts, LUT_EXT } from './luts.js';
-import { listMedia, projectsUsing, thumbnail, filmstrip, ensurePreview, trashMedia, waveform, registerProxies, MEDIA_EXT, STRIP_FRAMES } from './media.js';
+import { listMedia, projectsUsing, thumbnail, saveThumbnail, filmstrip, ensurePreview, trashMedia, waveform, registerProxies, MEDIA_EXT, STRIP_FRAMES } from './media.js';
 import { startExport } from './export.js';
 import { getJob, cancelJob } from './jobs.js';
 import { startStabilize, stabilizeStatus } from './stabilize.js';
 import { startReverse, reverseStatus } from './reverse.js';
-import { startAudioFx, audioFxStatus, measureAudio, speechRanges, finePeaks } from './audiofx.js';
+import { startAudioFx, audioFxStatus, measureAudio, speechRanges, finePeaks, soundSamples } from './audiofx.js';
 import { streamFrames } from './frames.js';
 import { startRenderExport, postFrames, finishRender } from './render-export.js';
 import { installedFonts } from './fonts.js';
@@ -31,12 +31,16 @@ import { extractAudio, saveRecording } from './extract.js';
 import { registerVision } from './vision.js';
 import { registerVoices } from './voices.js';
 import { registerUpscale } from './upscale.js';
+import { registerMattes } from './mattes.js';
+import { registerPreviews } from './previews.js';
+import { registerBestCutout } from './cutout-best.js';
 import { registerCapcut } from './capcut.js';
 import { registerUpdate } from './update.js';
 import { registerRecordings } from './recordings.js';
 import { registerVersions } from './versions.js';
 import { syncMedia } from './sync.js';
 import { registerReview } from './review.js';
+import { registerShaders } from './shaders.js';
 import { registerMcp } from './mcp/index.js';
 
 // A forgotten promise somewhere must not end the app with an unsaved edit.
@@ -52,7 +56,17 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1',
 
   const app = express();
   app.disable('x-powered-by');
-  const server = http.createServer(app);
+  // Sound settings with many keyframes travel in the address (audiofx.js).
+  const server = http.createServer({ maxHeaderSize: 1 << 20 }, app);
+  // More ports for a page in a browser (security.js): { ports } with at least `n` of them.
+  const lanes = [];
+  app.get('/api/lanes', (req, res, next) => Promise.all(Array.from({ length: Math.max(1, Math.min(40, Number(req.query.n) || 1)) }, (_, i) => (lanes[i] ??= new Promise((resolve, reject) => {
+    const extra = http.createServer({ maxHeaderSize: 1 << 20 }, app);
+    Object.assign(extra, { requestTimeout: 0, pagePort: server.address().port });
+    extra.once('error', (err) => { lanes[i] = undefined; reject(err); });
+    extra.listen(0, host, () => resolve(extra));
+  })))).then((all) => res.json({ ports: all.map((s) => s.address().port) }), next));
+  server.on('close', () => { for (const l of lanes) l?.then((s) => { s.closeAllConnections(); s.close(); }, () => {}); });
   server.requestTimeout = 0; // importing a huge file from a slow disk may take longer than Node's 5 minutes
   app.use(guard);
 
@@ -98,7 +112,11 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1',
     res.json({ name: path.basename(dest) });
   }));
 
-  app.get('/api/media/:name/thumb', h(async (req, res) => res.sendFile(await thumbnail(req.params.name))));
+  app.get('/api/media/:name/thumb', h(async (req, res) => {
+    const file = await thumbnail(req.params.name);
+    if (file) res.sendFile(file); else res.status(204).end(); // a 3D model nobody drew yet
+  }));
+  app.put('/api/media/:name/thumb', express.raw({ type: 'image/jpeg', limit: '2mb' }), h(async (req, res) => { await saveThumbnail(req.params.name, req.body); res.json({ ok: true }); }));
   app.get('/api/media/:name/filmstrip', h(async (req, res) => res.sendFile(await filmstrip(req.params.name))));
   app.get('/api/media/:name/waveform', h(async (req, res) => res.json(await waveform(req.params.name))));
   app.post('/api/media/:name/prepare', h(async (req, res) => res.json({ url: await ensurePreview(req.params.name) })));
@@ -126,6 +144,7 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1',
   app.post('/api/media/:name/afx', h(async (req, res) => res.json(await startAudioFx(req.params.name, req.query))));
   app.get('/api/media/:name/loudness', h(async (req, res) => res.json(await measureAudio(req.params.name, req.query))));
   app.get('/api/media/:name/speech', h(async (req, res) => res.json(await speechRanges(req.params.name, req.query))));
+  app.get('/api/media/:name/sound', h((req, res) => soundSamples(req.params.name, req.query, res)));
   app.get('/api/media/:name/peaks', h(async (req, res) => res.json(await finePeaks(req.params.name, req.query.rate))));
 
   // ---------- Sound effects, extracted audio, voiceover ----------
@@ -156,6 +175,7 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1',
   app.post('/api/sync', express.json({ limit: '1mb' }), h(async (req, res) => res.json(await syncMedia(req.body))));
   // Edit check (black frames) and "Send to editing app" timelines (review.js).
   registerReview(app, h, express);
+  registerShaders(app, h, express);
   const wasmDir = mediapipeWasmDir();
   if (wasmDir) app.use('/ai/mediapipe/wasm', express.static(wasmDir, { maxAge: '1d', fallthrough: false }));
 
@@ -163,6 +183,9 @@ export async function startServer({ port = 5317, dev = true, host = '127.0.0.1',
   registerVision(app, h);
   registerVoices(app, h);
   registerUpscale(app, h);
+  registerMattes(app, h);
+  registerPreviews(app, h);
+  registerBestCutout(app, h);
   registerCapcut(app, h);
   registerUpdate(app, h);
 

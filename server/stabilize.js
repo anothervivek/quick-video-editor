@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DIRS } from './paths.js';
 import { FFMPEG, spawnTool } from './bin.js';
+import { FIRST, work } from './work.js';
 import { probe, mediaPath, inputColor, evenCrop } from './media.js';
 import { copyArgs } from './encoders.js';
 import { rename } from './files.js';
@@ -46,20 +47,18 @@ export async function stabilizedPath(name, level) {
 }
 
 /** Run ffmpeg, reporting progress (0..1) through the clip's duration. */
-function ffmpeg(args, duration, onProgress) {
-  return new Promise((resolve, reject) => {
-    // Run inside the cache folder so vid.stab's file names need no escaping.
-    const proc = spawnTool(FFMPEG, ['-hide_banner', '-nostats', '-progress', 'pipe:1', ...args], { cwd: stabDir() });
-    let stderr = '';
-    proc.stderr.on('data', (d) => { stderr = (stderr + d).slice(-4000); });
-    proc.stdout.on('data', (d) => {
-      const m = String(d).match(/out_time_us=(\d+)/g);
-      if (m && duration > 0) onProgress(Math.min(1, Number(m[m.length - 1].split('=')[1]) / 1e6 / duration));
-    });
-    proc.on('error', reject);
-    proc.on('close', (code) => (code === 0 ? resolve() : reject(new Error(stderr.trim().split('\n').slice(-3).join(' | ') || `ffmpeg exited ${code}`))));
+const ffmpeg = (args, duration, onProgress) => work(() => new Promise((resolve, reject) => {
+  // Run inside the cache folder so vid.stab's file names need no escaping.
+  const proc = spawnTool(FFMPEG, ['-hide_banner', '-nostats', '-progress', 'pipe:1', ...args], { cwd: stabDir() });
+  let stderr = '';
+  proc.stderr.on('data', (d) => { stderr = (stderr + d).slice(-4000); });
+  proc.stdout.on('data', (d) => {
+    const m = String(d).match(/out_time_us=(\d+)/g);
+    if (m && duration > 0) onProgress(Math.min(1, Number(m[m.length - 1].split('=')[1]) / 1e6 / duration));
   });
-}
+  proc.on('error', reject);
+  proc.on('close', (code) => (code === 0 ? resolve() : reject(new Error(stderr.trim().split('\n').slice(-3).join(' | ') || `ffmpeg exited ${code}`))));
+}), FIRST);
 
 /** Same RGB the preview proxies and the exporter use, as 8-bit BT.709 for vid.stab. */
 function toRec709(info) {

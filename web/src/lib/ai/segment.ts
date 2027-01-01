@@ -20,8 +20,9 @@ import type { Renderer } from '../renderer';
 import type { Clip } from '../project';
 import { elementFor, invalidate, setMatteProvider } from '../engine';
 import { api } from '../api';
-import { toast } from '../editor';
-import { setExportSegmenter } from '../matte';
+import { editor, toast } from '../editor';
+import type { BakeJob, Mask } from './bake';
+import { analysisSize, readFrames } from './frames';
 import { aiApi } from './api';
 
 /** Longest side of the image the model sees (the model itself is 256x256). */
@@ -108,6 +109,34 @@ function segmentSource(seg: ImageSegmenter, src: CanvasImageSource, w: number, h
   smallCtx.drawImage(src, 0, 0, sw, sh);
   const mask = segmentSmall(seg, sw, sh);
   return mask ? { mask, w: sw, h: sh } : null;
+}
+
+/** For finished cutouts (bake.ts): the model's confidence for every frame, 0..255. */
+export async function bakePerson(_c: Clip, job: BakeJob) {
+  const seg = await loadSegmenter();
+  if (!seg) throw new Error('The model could not be loaded');
+  const item = editor.get().media.find((m) => m.name === job.media)!, { w, h } = analysisSize(item.width, item.height, SEG_SIZE);
+  for (const run of job.runs) {
+    const stop = new AbortController();
+    try {
+      await readFrames({ media: job.media, from: run.from / job.fps, dur: run.count / job.fps, fps: job.fps, w, h, stab: job.stab }, async (i, rgba) => {
+        if (i >= run.count) return;
+        await job.check();
+        if (small.width !== w || small.height !== h) { small.width = w; small.height = h; }
+        smallCtx.putImageData(new ImageData(new Uint8ClampedArray(rgba), w, h), 0, 0);
+        let m: Mask | null = null;
+        seg.segment(small, (result) => {
+          const masks = result.confidenceMasks;
+          if (!masks?.length) return;
+          const f = masks[masks.length > 1 ? 1 : 0].getAsFloat32Array(), data = new Uint8Array(w * h);
+          for (let k = 0; k < data.length; k++) data[k] = Math.max(0, Math.min(255, Math.round(f[k] * 255)));
+          m = { data, w, h };
+        });
+        await job.put(run.from + i, m);
+        if (i % 4 === 3) await new Promise((r) => setTimeout(r, 0));
+      }, stop.signal);
+    } finally { stop.abort(); }
+  }
 }
 
 // ---------------------------------------------------------------- export
@@ -207,5 +236,4 @@ export function installMatteProvider() {
   if (installed) return;
   installed = true;
   setMatteProvider(previewMatte);
-  setExportSegmenter(segmentFrame);
 }

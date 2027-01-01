@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DIRS } from './paths.js';
 
-const DERIVED = ['thumbs', 'strips', 'proxy', 'proxy-lo', 'waves', 'stab', 'rev', 'smooth', 'afx', 'captions'];
+const DERIVED = ['thumbs', 'strips', 'proxy', 'proxy-lo', 'waves', 'stab', 'rev', 'smooth', 'afx', 'captions', 'matte', 'render'];
 const GB = 1024 ** 3;
 const MAX = 20 * GB;
 const DAY = 86_400_000;

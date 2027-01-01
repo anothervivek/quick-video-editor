@@ -5,7 +5,7 @@
 // gain envelopes for server/audio.js.
 
 import { editor } from '../editor';
-import { Clip, Project, Track, avgSpeed, clipDur, clipEnd, fadeAt } from '../project';
+import { Clip, Project, Track, avgSpeed, clipDur, clipEnd, fadeAt, soundless } from '../project';
 import { keyframeValue, localTimeOf } from '../anim';
 import { audioOf, roleOf } from './fx';
 import { loudness, speech } from './analysis';
@@ -32,7 +32,7 @@ export const masterGain = (p: Project) => fader(p.masterVolume ?? 0);
 
 /** Can this clip make sound at all? */
 export function hasSound(c: Clip): boolean {
-  if (!c.media || c.freeze) return false;
+  if (!c.media || soundless(c)) return false;
   if (c.kind === 'audio') return true;
   return c.kind === 'video' && !!editor.get().media.find((m) => m.name === c.media)?.hasAudio;
 }
@@ -79,8 +79,20 @@ function speechSpans(c: Clip, exact?: { ranges: Span[] } | null): Span[] | null 
   return out;
 }
 
+const HIT = 0.12; // s of a hit that hold the music down; the release brings it back
+
+/** What a clip ducks under: speech, hits (sound effects), or both. */
+const under = (m: Clip, what: 'dialogue' | 'sfx') => { const u = audioOf(m).duck?.under ?? 'dialogue'; return u === 'both' || u === what; };
+
+/** The clips whose start a music / ambience clip ducks under. */
+export function hitsFor(p: Project, m: Clip): Clip[] {
+  if (!under(m, 'sfx')) return [];
+  return p.clips.filter((c) => c.id !== m.id && roleOf(c) === 'sfx' && clipAudible(p, c) && c.start < clipEnd(m) && clipEnd(c) > m.start);
+}
+
 /** The clips whose speech a music / ambience clip ducks under. */
 export function dialogueFor(p: Project, m: Clip): Clip[] {
+  if (!under(m, 'dialogue')) return [];
   const s = m.start, e = clipEnd(m);
   return p.clips.filter((c) => c.id !== m.id && roleOf(c) === 'dialogue' && clipAudible(p, c) && c.start < e && clipEnd(c) > s);
 }
@@ -110,8 +122,9 @@ export function duckEnvelope(p: Project, m: Clip, spansOf: (c: Clip) => Span[] |
   if (role === 'dialogue') return null;
   const spans: Span[] = [];
   for (const c of dialogueFor(p, m)) spans.push(...(spansOf(c) ?? []));
+  for (const c of hitsFor(p, m)) spans.push({ t0: c.start, t1: Math.min(clipEnd(c), c.start + HIT) });
   if (!spans.length) return null;
-  const atk = Math.max(0.02, d.attack), rel = Math.max(0.02, d.release);
+  const atk = Math.max(under(m, 'sfx') ? 0.005 : 0.02, d.attack), rel = Math.max(0.02, d.release);
   const low = dbToGain(-d.amount);
   const pts: { t: number; v: number }[] = [];
   for (const s of merge(spans, atk + rel)) {
@@ -146,7 +159,7 @@ export function envelopeAt(env: Envelope, t: number): number {
 }
 
 /** How many dialogue clips and speech passages a clip ducks under (for the Audio tab). */
-export function duckSummary(p: Project, m: Clip): { clips: number; passages: number; analyzing: boolean } {
+export function duckSummary(p: Project, m: Clip): { clips: number; passages: number; hits: number; analyzing: boolean } {
   const ds = dialogueFor(p, m);
   let passages = 0, analyzing = false;
   for (const c of ds) {
@@ -154,7 +167,7 @@ export function duckSummary(p: Project, m: Clip): { clips: number; passages: num
     if (sp === null) analyzing = true;
     else passages += sp.length;
   }
-  return { clips: ds.length, passages, analyzing };
+  return { clips: ds.length, passages, hits: hitsFor(p, m).length, analyzing };
 }
 
 // ---------------------------------------------------------------- per clip
@@ -189,6 +202,16 @@ export function previewLevels(p: Project, c: Clip, t: number): { gain: number; l
   return { gain: clipGainAt(p, c, local) * fadeAt(c, t), l: cl * tl, r: cr * trr };
 }
 
+// ---------------------------------------------------------------- master
+
+/** The master's soft clip as [gain in, curve, gain out]: out = ceiling * tanh(drive * in / ceiling), as in server/audio.js. */
+export function softClipOf(p: Project): { pre: number; post: number } | null {
+  const m = p.softClip;
+  if (!m?.on) return null;
+  const c = dbToGain(Math.min(0, Math.max(-24, m.ceiling)));
+  return { pre: dbToGain(Math.min(24, Math.max(0, m.drive))) / c, post: c };
+}
+
 // ---------------------------------------------------------------- export
 
 interface Key { t: number; v: number }
@@ -208,6 +231,21 @@ function sample(f: (t: number) => number, dur: number, extra: number[], step = 1
   out.push(all[all.length - 1]);
   const flat = out.every((k) => Math.abs(k.v - out[0].v) < 1e-4);
   return (flat ? [out[0]] : out).map((k) => ({ t: +k.t.toFixed(4), v: +k.v.toFixed(5) }));
+}
+
+/** Moments (clip-local) where a clip's level or pan may bend: keyframes, ducking, fades. */
+function bends(c: Clip, env: Envelope | null): number[] {
+  const dur = clipDur(c);
+  return [...(c.kf?.volume ?? []).map((k) => k.t), ...(c.kf?.['audio.pan'] ?? []).map((k) => k.t), ...(env?.pts ?? []).map((k) => k.t - c.start), c.fadeIn, dur - c.fadeOut];
+}
+
+/** What the preview schedules for a clip between two timeline moments: level and channel gains, t from `t0`. */
+export function previewKeys(p: Project, c: Clip, t0: number, t1: number): { gain: Key[]; l: Key[]; r: Key[] } {
+  // The clip's end belongs to it here (a fade ends there).
+  const at = (t: number) => previewLevels(p, c, Math.min(t0 + t, clipEnd(c) - 1e-6));
+  const env = audioOf(c).duck?.on ? duckEnvelope(p, c) : null;
+  const breaks = bends(c, env).map((t) => t + c.start - t0);
+  return { gain: sample((t) => at(t).gain, t1 - t0, breaks), l: sample((t) => at(t).l, t1 - t0, breaks), r: sample((t) => at(t).r, t1 - t0, breaks) };
 }
 
 /** Keys cut to [head, head + dur] and shifted to start at 0 (values at the cut points interpolated). */

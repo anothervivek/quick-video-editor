@@ -1,7 +1,7 @@
 import { useProjectMedia, useEditor, setProject } from '../../lib/editor';
 import { api } from '../../lib/api';
 import { Canvas } from '../../lib/project';
-import { ColorField, Section, Segmented, Slider } from '../Controls';
+import { ColorField, Section, Segmented, Slider, Switch } from '../Controls';
 import { ImageOff } from 'lucide-react';
 
 const MODES: { value: Canvas['bgMode']; label: string }[] = [
@@ -44,6 +44,10 @@ export function BackgroundControls() {
           <p className="hint row"><ImageOff size={14} /> Import a photo to use it as the background.</p>
         )
       )}
+      <div className="row space" title="Colors brighter than white are kept while layers and effects are put together, and cut only in the finished picture. For glows and light effects.">
+        <span>Keep bright light</span>
+        <Switch label="Keep bright light" checked={!!canvas.hdr} onChange={(hdr) => set({ hdr })} />
+      </div>
     </>
   );
 }

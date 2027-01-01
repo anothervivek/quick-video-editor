@@ -15,7 +15,7 @@ export interface FrameRequest {
 
 export function framesUrl(r: FrameRequest): string {
   const q: Record<string, string> = {
-    media: r.media, from: r.from.toFixed(4), dur: Math.max(1 / r.fps, r.dur).toFixed(4), fps: String(r.fps), w: String(r.w), h: String(r.h),
+    media: r.media, from: r.from.toFixed(6), dur: Math.max(1 / r.fps, r.dur).toFixed(4), fps: String(r.fps), w: String(r.w), h: String(r.h),
   };
   if (r.stab && r.stab !== 'off') q.stab = r.stab;
   return '/api/frames?' + new URLSearchParams(q).toString();

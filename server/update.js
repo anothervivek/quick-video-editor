@@ -61,7 +61,7 @@ async function look() {
 const state = () => ({ current: appVersion(), latest: found?.latest ?? null, newer: !!found?.newer, notes: found?.notes ?? '', url: RELEASES_URL, size: found?.asset?.size ?? 0, phase: job.phase, progress: job.progress, error: job.error ?? checkError });
 
 async function status(now) {
-  const auto = readSettings().autoUpdate !== false && (native()?.packaged || process.env.QVE_UPDATE_API);
+  const auto = readSettings().autoUpdate !== false && ((native()?.packaged && !process.env.QVE_BESIDE) || process.env.QVE_UPDATE_API);
   if (now || (auto && Date.now() - looked > EVERY)) {
     looked = Date.now();
     checking ??= look().then(() => { checkError = null; }, (e) => { checkError = e.name === 'TimeoutError' || /fetch failed/.test(e.message) ? 'No answer from GitHub. Check the internet connection' : e.message; }).finally(() => { checking = null; });

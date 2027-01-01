@@ -3,23 +3,26 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { DATA, DIRS } from './paths.js';
 import { FFMPEG, FFPROBE, spawnTool, run } from './bin.js';
+import { FIRST, work } from './work.js';
 import { copyArgs } from './encoders.js';
 import { rename, writeAtomic } from './files.js';
 import { trashFile } from './native.js';
 import { touch, touchServed } from './cache.js';
+import { checkGlb } from './glb.js';
 
 export { run } from './bin.js';
 
 export const VIDEO_EXT = new Set(['.mp4', '.mov', '.m4v', '.mkv', '.webm', '.avi', '.mts', '.mxf']);
 export const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp']);
 export const AUDIO_EXT = new Set(['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.flac', '.aif', '.aiff', '.opus']);
-export const MEDIA_EXT = new Set([...VIDEO_EXT, ...IMAGE_EXT, ...AUDIO_EXT]);
+export const MODEL_EXT = new Set(['.glb']);
+export const MEDIA_EXT = new Set([...VIDEO_EXT, ...IMAGE_EXT, ...AUDIO_EXT, ...MODEL_EXT]);
 const BROWSER_AUDIO = new Set(['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.flac', '.opus']);
 
-/** 'video' | 'image' | 'audio', from the file extension. */
+/** 'video' | 'image' | 'audio' | 'model', from the file extension. */
 export function mediaKind(name) {
   const ext = path.extname(name).toLowerCase();
-  return IMAGE_EXT.has(ext) ? 'image' : AUDIO_EXT.has(ext) ? 'audio' : 'video';
+  return IMAGE_EXT.has(ext) ? 'image' : AUDIO_EXT.has(ext) ? 'audio' : MODEL_EXT.has(ext) ? 'model' : 'video';
 }
 const BROWSER_CODECS = new Set(['h264', 'hevc', 'vp8', 'vp9', 'av1']);
 const HDR_TRANSFERS = new Set(['arib-std-b67', 'smpte2084']);
@@ -30,9 +33,14 @@ function parseRate(rate) {
   return d ? n / d : n;
 }
 
+const sha = (s) => crypto.createHash('sha1').update(s).digest('hex').slice(0, 16);
+/** What a file is found by: its place in the data folder, not where that folder is, so a moved or copied folder keeps its copies. */
 function cacheKey(file, stat) {
-  return crypto.createHash('sha1').update(`${file}|${stat.size}|${stat.mtimeMs}`).digest('hex').slice(0, 16);
+  const inside = path.relative(DATA, file);
+  return sha(`${inside.startsWith('..') || path.isAbsolute(inside) ? file : inside.split(path.sep).join('/')}|${stat.size}|${Math.floor(stat.mtimeMs / 1000)}`);
 }
+/** The key up to 0.9.0. Copies made under it are still good: `info.key` names them, `info.id` finds the info. */
+const oldKey = (file, stat) => sha(`${file}|${stat.size}|${stat.mtimeMs}`);
 
 /** Run at most `n` of the given jobs at once. */
 function limiter(n) {
@@ -48,6 +56,7 @@ function limiter(n) {
   };
 }
 const probeSlot = limiter(6); // a folder with hundreds of new files must not start hundreds of ffprobes
+const quick = limiter(4); // pictures and waves for the library and the timeline: short, so they don't wait behind the copies (work.js)
 
 // What ffprobe said is kept between runs, so opening a big library costs nothing.
 const PROBE_FILE = path.join(DIRS.cache, 'probe.json');
@@ -60,7 +69,7 @@ function loadProbes() {
   probeCache = new Map();
   try {
     const saved = JSON.parse(fs.readFileSync(PROBE_FILE, 'utf8'));
-    if (saved.version === PROBE_VERSION) for (const info of saved.items) probeCache.set(info.key, info);
+    if (saved.version === PROBE_VERSION) for (const info of saved.items) probeCache.set(info.id ?? info.key, info);
   } catch { /* first run, or unreadable: probe again */ }
   return probeCache;
 }
@@ -73,20 +82,33 @@ function saveProbes() {
   }, 1500).unref();
 }
 
-/** ffprobe a file and return the facts the editor needs. Cached by path, size and mtime. */
+/** ffprobe a file and return the facts the editor needs. Cached by name, size and date. */
 export async function probe(file) {
   const stat = fs.statSync(file);
   const key = cacheKey(file, stat);
   const cache = loadProbes();
   if (!cache.has(key)) {
+    const known = cache.get(oldKey(file, stat));
+    if (known && !known.id) {
+      cache.delete(known.key);
+      cache.set(key, { ...known, id: key });
+      saveProbes();
+      return cache.get(key);
+    }
     const job = probeSlot(() => probeFile(file, stat, key));
     cache.set(key, job);
-    job.then((info) => { cache.set(key, info); saveProbes(); }, () => cache.delete(key));
+    job.then((info) => { info.id = key; cache.set(key, info); saveProbes(); }, () => cache.delete(key));
   }
   return cache.get(key);
 }
 
 async function probeFile(file, stat, key) {
+  if (mediaKind(file) === 'model') {
+    return {
+      key, kind: 'model', size: stat.size, duration: 0, width: 0, height: 0, fps: 0, codec: 'glb', pixFmt: null, colorSpace: null, colorRange: null,
+      colorTransfer: null, hasAudio: false, audioChannels: 0, hdr: false, needsProxy: false, ...await checkGlb(file, stat.size),
+    };
+  }
   const { stdout } = await run(FFPROBE, ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', file]);
   const json = JSON.parse(stdout);
   const v = json.streams.find((s) => s.codec_type === 'video' && s.disposition?.attached_pic !== 1);
@@ -247,7 +269,8 @@ export async function thumbnail(name) {
   const info = await probe(file);
   if (info.kind === 'audio') throw Object.assign(new Error('Audio has no thumbnail'), { status: 404 });
   const out = path.join(DIRS.cache, 'thumbs', info.key + '.jpg');
-  const still = (tmp, input, vf) => run(FFMPEG, ['-v', 'error', '-y', ...input, '-i', file, '-frames:v', '1', '-vf', vf, '-q:v', '4', tmp]);
+  if (info.kind === 'model') return fs.existsSync(out) ? (touch(out), out) : null; // drawn by the page (saveThumbnail)
+  const still = (tmp, input, vf) => quick(() => run(FFMPEG, ['-v', 'error', '-y', ...input, '-i', file, '-frames:v', '1', '-vf', vf, '-q:v', '4', tmp]));
   if (info.kind === 'image') {
     // No -ss here: seeking in a JPEG skips its only frame. Long, thin pictures stay a sane size.
     const k = Math.min(320 / info.width, 640 / info.height);
@@ -264,6 +287,16 @@ export async function thumbnail(name) {
   });
 }
 
+/** Keep the picture the page drew of a 3D model (a JPEG). */
+export async function saveThumbnail(name, jpeg) {
+  const info = await probe(mediaPath(name));
+  if (info.kind !== 'model') throw Object.assign(new Error('Only 3D models get their thumbnail this way'), { status: 400 });
+  if (!Buffer.isBuffer(jpeg) || jpeg.length < 4 || jpeg.readUInt16BE(0) !== 0xffd8) throw Object.assign(new Error('Not a JPEG'), { status: 400 });
+  const dir = path.join(DIRS.cache, 'thumbs');
+  fs.mkdirSync(dir, { recursive: true });
+  await writeAtomic(path.join(dir, info.key + '.jpg'), jpeg);
+}
+
 export const STRIP_FRAMES = 30;
 
 /** One JPEG holding STRIP_FRAMES evenly spaced frames side by side, for the timeline. */
@@ -274,11 +307,11 @@ export async function filmstrip(name) {
   const out = path.join(DIRS.cache, 'strips', info.key + '.jpg');
   const fps = (STRIP_FRAMES / Math.max(info.duration, 0.1)).toFixed(6);
   const fast = info.duration > 60 ? ['-skip_frame', 'nokey'] : [];
-  return once(out, (tmp) => run(FFMPEG, [
+  return once(out, (tmp) => quick(() => run(FFMPEG, [
     '-v', 'error', '-y', ...fast, '-i', file,
     '-vf', `fps=${fps},scale=-2:90,tile=${STRIP_FRAMES}x1`,
     '-frames:v', '1', '-q:v', '5', tmp,
-  ]));
+  ])));
 }
 
 /**
@@ -292,19 +325,22 @@ export async function ensurePreview(name) {
   if (!info.needsProxy) return `/media/${encodeURIComponent(name)}`;
   if (info.kind === 'audio') {
     const out = path.join(DIRS.cache, 'proxy', info.key + '.m4a');
-    await once(out, (tmp) => run(FFMPEG, ['-v', 'error', '-y', '-i', file, '-vn', '-c:a', 'aac', '-b:a', '192k', '-f', 'mp4', tmp]));
+    await once(out, (tmp) => work(() => run(FFMPEG, ['-v', 'error', '-y', '-i', file, '-vn', '-c:a', 'aac', '-b:a', '192k', '-f', 'mp4', tmp]), FIRST));
     return `/cache/proxy/${info.key}.m4a`;
   }
   const out = path.join(DIRS.cache, 'proxy', info.key + '.mp4');
   const { matrix, range } = inputColor(info);
-  await once(out, async (tmp) => run(FFMPEG, [
+  await once(out, async (tmp) => {
+    const enc = await copyArgs({ w: info.width, h: info.height, rate: 20e6 });
+    return work(() => run(FFMPEG, [
     '-v', 'error', '-y', '-i', file,
     '-vf', `scale=in_color_matrix=${matrix}:in_range=${range}:flags=accurate_rnd+full_chroma_int,format=gbrp16le,` +
       'scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv420p' + evenCrop(info),
-    ...await copyArgs({ w: info.width, h: info.height, rate: 20e6 }),
+    ...enc,
     '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv',
     '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', tmp,
-  ]));
+    ]), FIRST);
+  });
   return `/cache/proxy/${info.key}.mp4`;
 }
 
@@ -343,7 +379,7 @@ export async function waveform(name) {
   if (!info.hasAudio) return { rate: WAVE_RATE, peaks: [] };
   const out = path.join(DIRS.cache, 'waves', info.key + '.json');
   await once(out, async (tmp) => {
-    const peaks = (await readPeaks(file, WAVE_RATE)).map((p) => Math.round((p / 32768) * 1000) / 1000);
+    const peaks = (await quick(() => readPeaks(file, WAVE_RATE))).map((p) => Math.round((p / 32768) * 1000) / 1000);
     fs.writeFileSync(tmp, JSON.stringify({ rate: WAVE_RATE, peaks }));
   });
   return JSON.parse(fs.readFileSync(out, 'utf8'));
@@ -407,7 +443,7 @@ export async function startProxy(name, sizeParam) {
     '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv',
     '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', tmp,
   ];
-  new Promise((resolve, reject) => {
+  work(() => new Promise((resolve, reject) => {
     const proc = spawnTool(FFMPEG, args);
     let stderr = '';
     proc.stderr.on('data', (d) => { stderr = (stderr + d).slice(-4000); });
@@ -417,7 +453,7 @@ export async function startProxy(name, sizeParam) {
     });
     proc.on('error', reject);
     proc.on('close', (code) => (code === 0 ? resolve() : reject(new Error(stderr.trim().split('\n').slice(-3).join(' | ') || `ffmpeg exited ${code}`))));
-  })
+  }))
     .then(() => rename(tmp, out))
     .then(() => { proxyJobs.delete(id); })
     .catch((err) => {

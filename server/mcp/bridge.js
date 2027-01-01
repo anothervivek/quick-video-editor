@@ -100,8 +100,8 @@ export function createBridge({ onNeedWindow, onManifest } = {}) {
       fresh = true;
       if (changed) {
         try { fs.writeFileSync(MANIFEST_FILE(), JSON.stringify(next)); } catch { /* cache only */ }
-        onManifest?.(next);
       }
+      onManifest?.(changed);
       res.json({ ok: true });
     });
 

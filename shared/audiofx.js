@@ -8,15 +8,23 @@
 //
 // Effects: {id, on, params}. Only enabled effects that change the sound end up
 // in the spec; normalizeSpec() makes equal settings produce equal keys.
+//
+// Params marked `anim` can move: a spec effect then has auto: {key: [[t, v], ...]},
+// t in seconds of the file the chain reads (the source, or its reversed copy).
+// Two points at the same t are a jump. Frequencies run on a log scale.
+// ffmpeg gets new values every AUTO_STEP samples (asendcmd), so a moving filter
+// has the same sound in the copy the preview plays and the export cuts.
 
 const RATE = 48000;
+const AUTO_STEP = 64; // samples between two values of a moving param (1.3 ms)
+const AUTO_MAX = 4000; // points per param
 
 const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const r3 = (v) => Math.round(v * 1000) / 1000;
 const f6 = (v) => num(v).toFixed(6);
 
-/** @typedef {{key: string, label: string, min: number, max: number, step?: number, def: number, unit?: string, hint?: string, options?: {value: number, label: string}[]}} Param */
+/** @typedef {{key: string, label: string, min: number, max: number, step?: number, def: number, unit?: string, hint?: string, anim?: boolean, log?: boolean, options?: {value: number, label: string}[]}} Param */
 /** @typedef {{id: string, name: string, group: string, hint: string, params: Param[]}} EffectDef */
 
 // ---------------------------------------------------------------- equalizer bands
@@ -32,19 +40,28 @@ export const EQ_BANDS = [
 ];
 
 const eqParams = EQ_BANDS.flatMap((b) => [
-  { key: `f${b.n}`, label: `${b.label} frequency`, min: 20, max: 20000, def: b.f, unit: 'Hz' },
-  { key: `g${b.n}`, label: `${b.label} gain`, min: -18, max: 18, step: 0.1, def: 0, unit: 'dB' },
-  { key: `q${b.n}`, label: `${b.label} width (Q)`, min: 0.2, max: 12, step: 0.01, def: b.type === 'bell' ? 1 : 0.71 },
+  { key: `f${b.n}`, label: `${b.label} frequency`, min: 20, max: 20000, def: b.f, unit: 'Hz', anim: true, log: true },
+  { key: `g${b.n}`, label: `${b.label} gain`, min: -18, max: 18, step: 0.1, def: 0, unit: 'dB', anim: true },
+  { key: `q${b.n}`, label: `${b.label} width (Q)`, min: 0.2, max: 12, step: 0.01, def: b.type === 'bell' ? 1 : 0.71, anim: true },
 ]);
 
 /** @type {Record<string, EffectDef>} */
 export const AUDIO_EFFECTS = {
   eq: { id: 'eq', name: 'Equalizer', group: 'Tone', hint: 'Shape the tone with six bands; drag the points', params: eqParams },
+  filter: {
+    id: 'filter', name: 'Filter', group: 'Tone', hint: 'Low-pass, high-pass or band-pass with a cutoff you can move over time',
+    params: [
+      { key: 'type', label: 'Keep', min: 0, max: 2, def: 0, options: [{ value: 0, label: 'Lows' }, { value: 1, label: 'Highs' }, { value: 2, label: 'Band' }] },
+      { key: 'cutoff', label: 'Cutoff', min: 20, max: 20000, def: 1000, unit: 'Hz', anim: true, log: true },
+      { key: 'q', label: 'Resonance', min: 0.5, max: 12, step: 0.01, def: 0.71, anim: true },
+      { key: 'slope', label: 'Slope', min: 12, max: 24, step: 12, def: 24, unit: 'dB/oct', options: [{ value: 12, label: 'Gentle' }, { value: 24, label: 'Steep' }] },
+    ],
+  },
   cut: {
     id: 'cut', name: 'Low / high cut', group: 'Tone', hint: 'Remove rumble below and hiss above a frequency',
     params: [
-      { key: 'hp', label: 'Low cut', min: 0, max: 1000, def: 80, unit: 'Hz', hint: '0 = off' },
-      { key: 'lp', label: 'High cut', min: 0, max: 20000, step: 10, def: 0, unit: 'Hz', hint: '0 = off' },
+      { key: 'hp', label: 'Low cut', min: 0, max: 1000, def: 80, unit: 'Hz', hint: '0 = off', anim: true, log: true },
+      { key: 'lp', label: 'High cut', min: 0, max: 20000, step: 10, def: 0, unit: 'Hz', hint: '0 = off', anim: true, log: true },
       { key: 'slope', label: 'Slope', min: 12, max: 24, step: 12, def: 24, unit: 'dB/oct', options: [{ value: 12, label: 'Gentle' }, { value: 24, label: 'Steep' }] },
     ],
   },
@@ -112,7 +129,7 @@ export const AUDIO_EFFECTS = {
     id: 'reverb', name: 'Reverb', group: 'Space', hint: 'Places the sound in a room',
     params: [
       { key: 'size', label: 'Room size', min: 0.2, max: 6, step: 0.05, def: 1.4, unit: 's' },
-      { key: 'mix', label: 'Amount', min: 0, max: 100, def: 25, unit: '%' },
+      { key: 'mix', label: 'Amount', min: 0, max: 100, def: 25, unit: '%', anim: true },
       { key: 'predelay', label: 'Pre-delay', min: 0, max: 120, def: 15, unit: 'ms' },
       { key: 'tone', label: 'Brightness', min: 0, max: 100, def: 55, unit: '%' },
     ],
@@ -122,7 +139,15 @@ export const AUDIO_EFFECTS = {
     params: [
       { key: 'time', label: 'Time', min: 20, max: 1500, def: 320, unit: 'ms' },
       { key: 'feedback', label: 'Repeats', min: 0, max: 90, def: 35, unit: '%' },
-      { key: 'mix', label: 'Amount', min: 0, max: 100, def: 35, unit: '%' },
+      { key: 'mix', label: 'Amount', min: 0, max: 100, def: 35, unit: '%', anim: true },
+    ],
+  },
+  drive: {
+    id: 'drive', name: 'Drive', group: 'Creative', hint: 'Soft clipping: warmth, then distortion',
+    params: [
+      { key: 'drive', label: 'Drive', min: 0, max: 40, step: 0.5, def: 12, unit: 'dB', anim: true },
+      { key: 'mix', label: 'Amount', min: 0, max: 100, def: 100, unit: '%', anim: true },
+      { key: 'level', label: 'Level', min: -24, max: 12, step: 0.5, def: 0, unit: 'dB', anim: true },
     ],
   },
   pitch: {
@@ -132,14 +157,14 @@ export const AUDIO_EFFECTS = {
   stereo: {
     id: 'stereo', name: 'Stereo', group: 'Space', hint: 'Width, mono, channel swap, one-sided mics',
     params: [
-      { key: 'width', label: 'Width', min: 0, max: 200, def: 100, unit: '%', hint: '0 = mono' },
+      { key: 'width', label: 'Width', min: 0, max: 200, def: 100, unit: '%', hint: '0 = mono', anim: true },
       { key: 'source', label: 'Use', min: 0, max: 2, def: 0, options: [{ value: 0, label: 'Both' }, { value: 1, label: 'Left only' }, { value: 2, label: 'Right only' }] },
       { key: 'swap', label: 'Swap left and right', min: 0, max: 1, def: 0 },
     ],
   },
 };
 
-export const EFFECT_ORDER = ['declick', 'isolate', 'denoise', 'dehum', 'cut', 'gate', 'eq', 'deess', 'comp', 'pitch', 'delay', 'reverb', 'stereo', 'limit'];
+export const EFFECT_ORDER = ['declick', 'isolate', 'denoise', 'dehum', 'cut', 'gate', 'eq', 'deess', 'comp', 'drive', 'filter', 'pitch', 'delay', 'reverb', 'stereo', 'limit'];
 
 /** Default params of an effect. */
 export function defaultFxParams(id) {
@@ -161,10 +186,59 @@ function cleanParams(id, params) {
   return out;
 }
 
+/** The definition of a param that may move over time, or null. */
+export const animParam = (id, key) => AUDIO_EFFECTS[id]?.params.find((p) => p.key === key && p.anim) ?? null;
+
+/** Keyframe path of a rack param: audio.fx.<index>.params.<key>. */
+export const FX_PATH = /^audio\.fx\.(\d+)\.params\.(\w+)$/;
+
+/** Low / high cut: 0 (off) is where the filter is wide open, so it can move from and to "off". */
+const open = (id, key, v) => (id !== 'cut' ? v : key === 'lp' ? (v <= 0 ? 20000 : v) : key === 'hp' ? Math.max(20, v) : v);
+
+/** Value of a moving param at t (points [[t, v], ...], sorted; the later of two points at t counts). */
+export function autoAt(pts, t, log) {
+  if (t < pts[0][0]) return pts[0][1];
+  let lo = 0, hi = pts.length;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (pts[mid][0] <= t) lo = mid; else hi = mid; }
+  const a = pts[lo], b = pts[lo + 1];
+  if (!b) return a[1];
+  return mixValue(a[1], b[1], (t - a[0]) / (b[0] - a[0]), log);
+}
+
+/** Between two values: a straight line, or for frequencies equal steps in octaves. */
+export const mixValue = (a, b, k, log) => (log ? Math.exp(Math.log(Math.max(20, a)) + (Math.log(Math.max(20, b)) - Math.log(Math.max(20, a))) * k) : a + (b - a) * k);
+
+/** Checked automation of an effect: {key: points}. A param that never changes is left to `params`. */
+function cleanAuto(id, raw, params) {
+  if (!raw || typeof raw !== 'object') return null;
+  const out = {};
+  for (const p of AUDIO_EFFECTS[id].params) {
+    if (!p.anim || !Array.isArray(raw[p.key])) continue;
+    const pts = raw[p.key]
+      .filter((k) => Array.isArray(k) && Number.isFinite(Number(k[0])) && Number.isFinite(Number(k[1]))).slice(0, AUTO_MAX)
+      .map(([t, v]) => [Math.round(Number(t) * 1e5) / 1e5, r3(open(id, p.key, clamp(Number(v), p.min, p.max)))])
+      .sort((a, b) => a[0] - b[0]);
+    if (!pts.length) continue;
+    params[p.key] = pts[0][1];
+    if (pts.some((k) => k[1] !== pts[0][1])) out[p.key] = pts;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/** One effect of a spec, or null when it changes nothing. */
+function cleanEffect(id, rawParams, rawAuto) {
+  const params = cleanParams(id, rawParams);
+  const auto = cleanAuto(id, rawAuto, params);
+  if (auto) return { id, params, auto };
+  return audible(id, params) ? { id, params } : null;
+}
+
 /** Does an effect with these params change the sound at all? */
 function audible(id, p) {
   switch (id) {
     case 'eq': return EQ_BANDS.some((b) => Math.abs(p[`g${b.n}`]) >= 0.05);
+    case 'filter': return !(p.type === 0 && p.cutoff >= 20000) && !(p.type === 1 && p.cutoff <= 20);
+    case 'drive': return p.mix > 0 || p.level !== 0;
     case 'cut': return p.hp >= 20 || (p.lp > 0 && p.lp < 20000);
     case 'comp': return p.ratio > 1.01 || p.makeup > 0;
     case 'limit': return true;
@@ -185,16 +259,17 @@ function audible(id, p) {
 /**
  * The canonical processing spec of a clip's audio settings, or null when the
  * clip plays its own sound. `a` is ClipAudio (web/src/lib/project.ts).
+ * `auto(index)`: the moving params of rack effect `index`, {key: points}, or null.
  */
-export function specOf(a, voices) {
+export function specOf(a, voices, auto) {
   if (!a) return null;
   const fx = [];
   const rack = Array.isArray(a.fx) ? a.fx : [];
   if (a.denoise && !rack.some((e) => e && e.id === 'denoise' && e.on !== false)) fx.push({ id: 'denoise', params: cleanParams('denoise', CLASSIC_DENOISE) });
-  for (const e of rack) {
+  for (const [i, e] of rack.entries()) {
     if (!e || e.on === false || !AUDIO_EFFECTS[e.id]) continue;
-    const params = cleanParams(e.id, e.params);
-    if (audible(e.id, params)) fx.push({ id: e.id, params });
+    const clean = cleanEffect(e.id, e.params, auto?.(i));
+    if (clean) fx.push(clean);
   }
   const voice = a.voice && a.voice !== 'none' && (!voices || voices[a.voice]) ? String(a.voice) : null;
   if (!fx.length && !voice) return null;
@@ -207,8 +282,8 @@ export function normalizeSpec(raw, voices) {
   const fx = [];
   for (const e of Array.isArray(raw.fx) ? raw.fx : []) {
     if (!e || !AUDIO_EFFECTS[e.id]) continue;
-    const params = cleanParams(e.id, e.params);
-    if (audible(e.id, params)) fx.push({ id: e.id, params });
+    const clean = cleanEffect(e.id, e.params, e.auto);
+    if (clean) fx.push(clean);
   }
   const voice = raw.voice && voices?.[raw.voice] && raw.voice !== 'none' ? String(raw.voice) : null;
   if (!fx.length && !voice) return null;
@@ -251,26 +326,93 @@ export function graphPath(p) {
   return `'${opt.replace(/'/g, "'\\''")}'`;
 }
 
-/** Plain filters for one effect (everything except reverb, which needs a second input). */
-function simpleFilters(id, p, ctx) {
+const uses = (e, key) => !!e.auto?.[key];
+/** Value of a param of a spec effect at t (seconds of the file the chain reads). */
+const valueOf = (e, key, t) => (e.auto?.[key] ? autoAt(e.auto[key], t, !!animParam(e.id, key)?.log) : e.params[key]);
+
+/**
+ * A filter with its options, moving when `keys` of the effect do: `opts(get)` gives
+ * [[option, command, value], ...] at one moment. A moving one gets a name and a list of
+ * commands (ctx.commands), read just before it so it works on the file's own time.
+ */
+function moving(e, keys, name, opts, fixed, ctx) {
+  const auto = keys.some((k) => uses(e, k));
+  const at = (t) => opts((k) => valueOf(e, k, t));
+  const step = AUTO_STEP / RATE;
+  const from = ctx.from ?? 0;
+  const first = at(from + step / 2);
+  const line = (tag) => `${name}${tag}=${[...first.map(([o, , v]) => `${o}=${f6(v)}`), ...fixed].join(':')}`;
+  if (!auto) return [line('')];
+  const id = `m${ctx.n = (ctx.n ?? 0) + 1}`;
+  const last = first.map(([, , v]) => v);
+  // Only the stretches where something moves are looked at.
+  const pts = keys.flatMap((k) => e.auto?.[k] ?? []).map((k) => k[0] - from);
+  const i0 = Math.max(0, Math.floor(Math.min(...pts) / step) - 1), i1 = Math.min(Math.ceil((ctx.len ?? 1e9) / step), Math.ceil(Math.max(...pts) / step) + 1);
+  const cmds = [];
+  for (let i = i0; i <= i1; i++) {
+    const now = [];
+    for (const [j, [, cmd, v]] of at(from + (i + 0.5) * step).entries()) {
+      // Steps below what can be heard are saved up.
+      if (Math.abs(v - last[j]) <= 0.0015 * Math.max(Math.abs(last[j]), 1e-3) && i < i1) continue;
+      if (v === last[j]) continue;
+      last[j] = v;
+      // A named filter is "m1" up to ffmpeg 6.0 (our Macs) and "lowpass@m1" after it (our Windows); the other name reaches nobody.
+      now.push(`${id} ${cmd} ${f6(v)}`, `${name}@${id} ${cmd} ${f6(v)}`);
+    }
+    if (now.length) cmds.push(`${f6(Math.max(0, i * step - 2e-6))} ${now.join(', ')};`);
+  }
+  if (!cmds.length) return [line('')];
+  return [`asetnsamples=n=${AUTO_STEP}:p=0`, `asendcmd=f=${graphPath(ctx.commands(cmds.join('\n') + '\n'))}`, line(`@${id}`)];
+}
+
+/** How much of a filter is heard near its open end: it is out of the way completely at 20 kHz / 20 Hz. */
+const lpMix = (f) => clamp(Math.log(20000 / f) / Math.log(20000 / 16000), 0, 1);
+const hpMix = (f) => clamp(Math.log(f / 20) / Math.log(30 / 20), 0, 1);
+/** Moving biquads use the form that stays clean while its settings change. */
+const BIQUAD = ['t=q', 'a=zdf'];
+
+function filterEffect(e, ctx) {
+  const { type, slope } = e.params;
+  const steep = slope >= 24;
+  // Two Butterworth halves; resonance lifts the second.
+  const qs = steep && type !== 2 ? [() => 0.5412, (q) => 1.3066 * (q / 0.71)] : steep ? [(q) => q, (q) => q] : [(q) => q];
+  const name = ['lowpass', 'highpass', 'bandpass'][type] ?? 'lowpass';
+  return qs.flatMap((q) => moving(e, ['cutoff', 'q'], name, (get) => {
+    const f = get('cutoff');
+    return [['f', 'f', Math.min(f, 23000)], ['w', 'w', Math.max(0.1, q(get('q')))], ['m', 'm', type === 0 ? lpMix(f) : type === 1 ? hpMix(f) : 1]];
+  }, BIQUAD, ctx));
+}
+
+/** Plain filters for one effect (everything except those with a dry and a wet path, see chainGraph). */
+function simpleFilters(e, ctx) {
+  const { id, params: p } = e;
   switch (id) {
     case 'eq': {
       const out = [];
       for (const b of EQ_BANDS) {
+        const keys = [`f${b.n}`, `g${b.n}`, `q${b.n}`];
+        const type = b.type === 'bell' ? 'equalizer' : b.type;
+        if (keys.some((k) => uses(e, k))) {
+          out.push(...moving(e, keys, type, (get) => [['f', 'f', clamp(get(keys[0]), 20, 20000)], ['w', 'w', get(keys[2])], ['g', 'g', get(keys[1])]], BIQUAD, ctx));
+          continue;
+        }
         const g = p[`g${b.n}`];
         if (Math.abs(g) < 0.05) continue;
-        const f = clamp(p[`f${b.n}`], 20, 20000), q = p[`q${b.n}`];
-        if (b.type === 'bell') out.push(`equalizer=f=${f}:t=q:w=${q}:g=${g}`);
-        else out.push(`${b.type}=f=${f}:t=q:w=${q}:g=${g}`);
+        out.push(`${type}=f=${clamp(p[`f${b.n}`], 20, 20000)}:t=q:w=${p[`q${b.n}`]}:g=${g}`);
       }
       return out;
     }
+    case 'filter':
+      return filterEffect(e, ctx);
     case 'cut': {
       const out = [];
       const n = p.slope >= 24 ? 2 : 1;
+      const w = ['w', 'w', 0.707];
       for (let i = 0; i < n; i++) {
-        if (p.hp >= 20) out.push(`highpass=f=${p.hp}:t=q:w=0.707`);
-        if (p.lp > 0 && p.lp < 20000) out.push(`lowpass=f=${Math.max(200, p.lp)}:t=q:w=0.707`);
+        if (uses(e, 'hp')) out.push(...moving(e, ['hp'], 'highpass', (get) => [['f', 'f', get('hp')], w, ['m', 'm', hpMix(get('hp'))]], BIQUAD, ctx));
+        else if (p.hp >= 20) out.push(`highpass=f=${p.hp}:t=q:w=0.707`);
+        if (uses(e, 'lp')) out.push(...moving(e, ['lp'], 'lowpass', (get) => [['f', 'f', Math.max(200, get('lp'))], w, ['m', 'm', lpMix(get('lp'))]], BIQUAD, ctx));
+        else if (p.lp > 0 && p.lp < 20000) out.push(`lowpass=f=${Math.max(200, p.lp)}:t=q:w=0.707`);
       }
       return out;
     }
@@ -299,14 +441,15 @@ function simpleFilters(id, p, ctx) {
       return [`arnndn=m=${graphPath(ctx.model)}:mix=${f6(p.amount / 100)}`];
     case 'delay': {
       const taps = [], decays = [];
-      const mix = p.mix / 100, fb = p.feedback / 100;
+      // Moving amount: only the repeats, at full level (chainGraph mixes them in).
+      const mix = uses(e, 'mix') ? 1 : p.mix / 100, fb = p.feedback / 100;
       for (let k = 1; k <= 12; k++) {
         const d = mix * Math.pow(fb, k - 1);
         if (k > 1 && d < 0.01) break;
         taps.push(Math.round(p.time * k));
         decays.push(r3(d));
       }
-      return [`aecho=1:1:${taps.join('|')}:${decays.join('|')}`];
+      return [`aecho=${uses(e, 'mix') ? '0.000001' : 1}:1:${taps.join('|')}:${decays.join('|')}`];
     }
     case 'pitch':
       return pitchFilters(Math.pow(2, p.semitones / 12));
@@ -314,7 +457,8 @@ function simpleFilters(id, p, ctx) {
       const out = [];
       if (p.source === 1) out.push('pan=stereo|c0=c0|c1=c0');
       else if (p.source === 2) out.push('pan=stereo|c0=c1|c1=c1');
-      if (p.width !== 100) out.push(`extrastereo=m=${f6(p.width / 100)}:c=0`);
+      if (uses(e, 'width')) out.push(...moving(e, ['width'], 'extrastereo', (get) => [['m', 'm', get('width') / 100]], ['c=0'], ctx));
+      else if (p.width !== 100) out.push(`extrastereo=m=${f6(p.width / 100)}:c=0`);
       if (p.swap) out.push('pan=stereo|c0=c1|c1=c0');
       return out;
     }
@@ -325,7 +469,8 @@ function simpleFilters(id, p, ctx) {
 
 /**
  * The processing chain as filter_complex statements, from `inLabel` to
- * `outLabel`. ctx: {voices, model (RNNoise file), ir(params) -> input label}.
+ * `outLabel`. ctx: {voices, model (RNNoise file), ir(params) -> input label,
+ * from, len (the part of the file that is read), commands(text) -> file (moving params)}.
  */
 export function chainGraph(spec, inLabel, outLabel, ctx) {
   const stmts = [];
@@ -340,26 +485,39 @@ export function chainGraph(spec, inLabel, outLabel, ctx) {
     cur = next;
     filters = [];
   };
+  /** Mix a changed copy of the sound with the untouched one; the gains follow the effect's `keys`. */
+  const blend = (e, keys, wetPath, dry, wet) => {
+    flush();
+    const [d, w, dd, ww, out] = Array.from({ length: 5 }, label);
+    const gain = (fn) => moving(e, keys, 'volume', (get) => [['volume', 'volume', fn(get)]], [], ctx).join(',');
+    stmts.push(`${cur}asplit=2${d}${w}`);
+    stmts.push(`${w}${wetPath},${gain(wet)}${ww}`);
+    stmts.push(`${d}${gain(dry)}${dd}`);
+    stmts.push(`${dd}${ww}amix=inputs=2:normalize=0:duration=first${out}`);
+    cur = out;
+  };
+  const bent = (get) => (get('mix') / 100) * (Math.PI / 2);
   for (const e of spec?.fx ?? []) {
     if (e.id === 'reverb') {
-      flush();
-      const ir = ctx.ir(e.params);
-      const d = label(), w = label(), wr = label(), dd = label(), ww = label(), out = label();
-      const m = e.params.mix / 100;
-      stmts.push(`${cur}asplit=2${d}${w}`);
-      stmts.push(`${w}${ir}afir=gtype=none:dry=1:wet=1:irfmt=input:maxir=8${wr}`);
-      stmts.push(`${d}volume=${f6(Math.cos((m * Math.PI) / 2))}${dd}`);
-      stmts.push(`${wr}volume=${f6(Math.sin((m * Math.PI) / 2))}${ww}`);
-      stmts.push(`${dd}${ww}amix=inputs=2:normalize=0:duration=first${out}`);
-      cur = out;
+      // The room hears everything; only its level moves, so a tail rings on.
+      blend(e, ['mix'], `${ctx.ir(e.params)}afir=gtype=none:dry=1:wet=1:irfmt=input:maxir=8`, (get) => Math.cos(bent(get)), (get) => Math.sin(bent(get)));
+    } else if (e.id === 'delay' && uses(e, 'mix')) {
+      blend(e, ['mix'], simpleFilters(e, ctx).join(','), () => 1, (get) => get('mix') / 100);
+    } else if (e.id === 'drive') {
+      // tanh, scaled so a full-scale peak stays one: quiet parts come up, loud ones round off.
+      const pre = moving(e, ['drive'], 'volume', (get) => [['volume', 'volume', lin(get('drive'))]], [], ctx).join(',');
+      blend(e, ['drive', 'mix', 'level'], `${pre},asoftclip=type=tanh`,
+        (get) => (1 - get('mix') / 100) * lin(get('level')),
+        (get) => (get('mix') / 100) * lin(get('level')) / Math.tanh(lin(get('drive'))));
     } else {
-      filters.push(...simpleFilters(e.id, e.params, ctx));
+      filters.push(...simpleFilters(e, ctx));
       // Filters that change the channel layout or rate: bring it back to 48 kHz stereo.
       if (e.id === 'isolate' || e.id === 'pitch') filters.push(`aresample=${RATE}`, 'aformat=sample_fmts=fltp:channel_layouts=stereo');
     }
   }
   if (spec?.voice && ctx.voices?.[spec.voice]) filters.push(...ctx.voices[spec.voice].filters);
-  filters.push('anull');
+  // Small blocks were only for the moving params.
+  filters.push(ctx.n ? 'asetnsamples=n=1024:p=0' : 'anull');
   stmts.push(`${cur}${filters.join(',')}${outLabel}`);
   return stmts;
 }
@@ -423,6 +581,15 @@ export function cutResponse(params, freqs) {
     if (p.lp > 0 && p.lp < 20000) db += n * biquadDb('lowpass', Math.max(200, p.lp), 0.707, 0, f);
     return db;
   });
+}
+
+/** The same for the Filter effect, at its resting cutoff or the one given. */
+export function filterResponse(params, freqs) {
+  const p = cleanParams('filter', params);
+  if (!audible('filter', p) || p.type === 2) return freqs.map(() => 0);
+  const type = p.type === 1 ? 'highpass' : 'lowpass';
+  const qs = p.slope >= 24 ? [0.5412, 1.3066 * (p.q / 0.71)] : [p.q];
+  return freqs.map((f) => qs.reduce((db, q) => db + biquadDb(type, p.cutoff, q, 0, f), 0));
 }
 
 // ---------------------------------------------------------------- presets

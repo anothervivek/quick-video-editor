@@ -19,20 +19,21 @@ import { createStore, useStore } from '../store';
 import { editor, toast, updateProject } from '../editor';
 import type { Clip, CutoutPoint, ObjectCutout } from '../project';
 import type { Renderer } from '../renderer';
-import { sourceTimeAt } from '../anim';
+import { sourceSpan, sourceTimeAt } from '../anim';
 import { elementFor, invalidate, isPlaying } from '../engine';
 import { api } from '../api';
 import { updateClip } from '../actions';
 import { stabUrl } from '../stabilize';
 import { cutoutOn } from '../matte';
+import { BakeJob, Mask, allClips, lookAgain, retryBake } from './bake';
 import { loadInteractiveSegmenter, pixelCanvas } from './vision';
-import { analysisSize, readFrames, toGray } from './frames';
-import { BoxTracker, resample } from './match';
+import { analysisSize, readFrames } from './frames';
+import { Track, follow, trackAt } from './follow';
+import { resample } from './match';
 
-/** Longest side of frames given to the segmenter, of stored masks, of tracking frames. */
+/** Longest side of frames given to the segmenter, of stored masks. */
 const SEG_SIDE = 512;
 const MASK_SIDE = 320;
-const TRACK_SIDE = 384;
 /** Segmented sample frames per second of source. */
 const SAMPLE_FPS = 5;
 
@@ -94,21 +95,6 @@ function segmentInput(s: InteractiveSegmenter, pts: { x: number; y: number; add:
 
 // ---------------------------------------------------------------- track + clicks over time
 
-type Track = NonNullable<ObjectCutout['track']>;
-
-/** Object center (source coords) and scale at source time t, from the track (holds at the ends). */
-export function trackAt(track: Track | undefined, t: number): { cx: number; cy: number; s: number } | null {
-  if (!track?.length) return null;
-  if (t <= track[0].t) return { cx: track[0].p[0], cy: track[0].p[1], s: track[0].p[2] };
-  const last = track[track.length - 1];
-  if (t >= last.t) return { cx: last.p[0], cy: last.p[1], s: last.p[2] };
-  let lo = 0, hi = track.length - 1;
-  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (track[mid].t <= t) lo = mid; else hi = mid; }
-  const a = track[lo], b = track[hi];
-  const k = (t - a.t) / Math.max(1e-6, b.t - a.t);
-  return { cx: a.p[0] + (b.p[0] - a.p[0]) * k, cy: a.p[1] + (b.p[1] - a.p[1]) * k, s: a.p[2] + (b.p[2] - a.p[2]) * k };
-}
-
 /** Where a click lands at source time t (moved with the object). */
 export function pointAt(cut: ObjectCutout, p: CutoutPoint, t: number): { x: number; y: number; add: boolean } {
   const a = trackAt(cut.track, p.t), b = trackAt(cut.track, t);
@@ -121,7 +107,7 @@ export const pointsAt = (cut: ObjectCutout, t: number) => cut.points.map((p) => 
 
 /** Source span the analysis covers (whole half-seconds around the clip). */
 function spanOf(c: Clip, dur: number) {
-  const a = Math.min(c.in, c.out), b = Math.max(c.in, c.out);
+  const { from: a, to: b } = sourceSpan(c);
   return { from: Math.max(0, Math.floor((a - 0.1) * 2) / 2), to: Math.min(dur || b + 0.5, Math.ceil((b + 0.1) * 2) / 2) };
 }
 
@@ -156,8 +142,8 @@ const EDGE = new Uint8Array(256).map((_, i) => {
   return Math.round(x * x * (3 - 2 * x) * 255);
 });
 
-/** The matte at source time t from the analysis (RGBA, red = keep), or null. */
-function maskFromSamples(c: Clip, t: number): { mask: Uint8Array; w: number; h: number } | null {
+/** The matte at source time t from the analysis (gray, white = keep), or null. */
+function grayFromSamples(c: Clip, t: number): Mask | null {
   const S = sampleCache.get(c.cutout?.trackKey ?? '');
   const cut = c.cutout;
   if (!S || !cut || !S.times.length) return null;
@@ -175,7 +161,7 @@ function maskFromSamples(c: Clip, t: number): { mask: Uint8Array; w: number; h: 
     return { m, at };
   };
   const A = warp(i), B = k > 0 ? warp(j) : null;
-  const out = new Uint8Array(w * h * 4);
+  const out = new Uint8Array(w * h);
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const u = (x + 0.5) / w, v = (y + 0.5) / h;
@@ -190,12 +176,15 @@ function maskFromSamples(c: Clip, t: number): { mask: Uint8Array; w: number; h: 
         if (now && B.at) { const r = B.at.s / Math.max(1e-6, now.s); su = B.at.cx + (u - now.cx) * r; sv = B.at.cy + (v - now.cy) * r; }
         vb = bilinear(B.m, w, h, su * w - 0.5, sv * h - 0.5);
       }
-      const val = EDGE[Math.round(B ? va * (1 - k) + vb * k : va)];
-      const o = (y * w + x) * 4;
-      out[o] = val; out[o + 1] = val; out[o + 2] = val; out[o + 3] = 255;
+      out[y * w + x] = Math.round(B ? va * (1 - k) + vb * k : va);
     }
   }
-  return { mask: out, w, h };
+  return { data: out, w, h };
+}
+/** The same as RGBA for the renderer (red = keep). */
+function maskFromSamples(c: Clip, t: number): { mask: Uint8Array; w: number; h: number } | null {
+  const m = grayFromSamples(c, t);
+  return m && { mask: rgbaOf(m), w: m.w, h: m.h };
 }
 
 const rgbaOf = (m: { data: Uint8Array; w: number; h: number }) => {
@@ -220,7 +209,8 @@ export function analyzeCutout(clipId: string): Promise<boolean> {
   return p;
 }
 
-const latest = (id: string) => editor.get().project.clips.find((x) => x.id === id);
+/** The clip as it is now, inside compound clips too (there the player's clips are called "compound>clip"). */
+const latest = (id: string) => { const own = id.slice(id.lastIndexOf('>') + 1); return allClips(editor.get().project).find((x) => x.id === own); };
 
 async function analyze(clipId: string): Promise<boolean> {
   let c = latest(clipId);
@@ -270,31 +260,9 @@ async function analyze(clipId: string): Promise<boolean> {
       w: bw, h: bh,
     };
 
-    // 2. Track that box through every frame of the span (gray frames at TRACK_SIDE).
-    const tr = analysisSize(item.width, item.height, TRACK_SIDE);
-    const frames: Uint8Array[] = [];
-    const total = Math.max(1, Math.round((span.to - span.from) * fps));
-    await readFrames({ media: c.media!, from: span.from, dur: span.to - span.from, fps, w: tr.w, h: tr.h, stab }, async (i, rgba) => {
-      frames.push(toGray(rgba, tr.w, tr.h));
-      if (i % 15 === 0) { setJob(clipId, { phase: 'track', progress: 0.5 * (i / total) }); await sleep(0); }
-    });
-    if (stale()) return false;
-    const n = frames.length;
-    const a = Math.max(0, Math.min(n - 1, Math.round((anchorT - span.from) * fps)));
-    const pts: [number, number, number][] = new Array(n);
-    const bx = { cx: box.cx * tr.w, cy: box.cy * tr.h, w: Math.max(16, box.w * tr.w), h: Math.max(16, box.h * tr.h) };
-    pts[a] = [bx.cx, bx.cy, 1];
-    for (const dir of [1, -1]) {
-      const tracker = new BoxTracker({ w: tr.w, h: tr.h, d: Float32Array.from(frames[a]) }, bx, true);
-      for (let f = a + dir, step = 0; f >= 0 && f < n; f += dir, step++) {
-        const r = tracker.step({ w: tr.w, h: tr.h, d: Float32Array.from(frames[f]) });
-        pts[f] = [r.cx, r.cy, r.s];
-        if (step % 10 === 0) { setJob(clipId, { phase: 'track', progress: 0.5 + 0.5 * (Math.abs(f - a) / n) }); await sleep(0); }
-      }
-    }
-    frames.length = 0;
-    const track: Track = pts.map((q, f) => ({ t: span.from + f / fps, p: [q[0] / tr.w, q[1] / tr.h, q[2]] }));
-    smoothTrack(track);
+    // 2. Track that box through every frame of the span.
+    const track = await follow({ media: c.media!, width: item.width, height: item.height, stab, from: span.from, to: span.to, fps, at: anchorT, box, stale, progress: (p) => setJob(clipId, { phase: 'track', progress: p }) });
+    if (!track) return false;
     // Keep the clicks themselves exact: shift the track so it passes through the anchor box center.
     if (stale()) return false;
 
@@ -338,21 +306,16 @@ async function analyze(clipId: string): Promise<boolean> {
 
 /** Save the track in the clip (not an undo step: it's derived from the clicks). */
 function commitTrack(clipId: string, key: string, track: Track) {
-  updateProject((p) => ({
-    ...p,
-    clips: p.clips.map((x) => (x.id === clipId && x.cutout ? { ...x, cutout: { ...x.cutout, track: track.length ? track : undefined, trackKey: key } } : x)),
-  }));
+  const own = clipId.slice(clipId.lastIndexOf('>') + 1);
+  patchClips((x) => (x.id === own && x.cutout ? { ...x, cutout: { ...x.cutout, track: track.length ? track : undefined, trackKey: key } } : x));
 }
-
-/** Zero-phase smoothing of the tracked center/scale (removes 1-frame jitter, keeps timing). */
-function smoothTrack(track: Track) {
-  for (let ch = 0; ch < 3; ch++) {
-    const v = track.map((s) => s.p[ch]);
-    const a = 0.5;
-    for (let i = 1; i < v.length; i++) v[i] = v[i - 1] + (v[i] - v[i - 1]) * a;
-    for (let i = v.length - 2; i >= 0; i--) v[i] = v[i + 1] + (v[i] - v[i + 1]) * a;
-    track.forEach((s, i) => { s.p[ch] = v[i]; });
-  }
+/** Change clips wherever they are, inside compound clips too, without an undo step. */
+export function patchClips(fn: (c: Clip) => Clip) {
+  const all = (clips: Clip[]) => { const next = clips.map(fn); return next.some((c, i) => c !== clips[i]) ? next : clips; };
+  updateProject((p) => {
+    const inner = Object.entries(p.compounds ?? {}).map(([k, v]) => { const clips = all(v.clips); return [k, clips === v.clips ? v : { ...v, clips }] as const; });
+    return { ...p, clips: all(p.clips), ...(inner.some(([k, v]) => v !== p.compounds![k]) ? { compounds: Object.fromEntries(inner) } : {}) };
+  });
 }
 
 /** Box of a mask (0..1 coords), or a default box in the middle. */
@@ -524,24 +487,47 @@ export function startPicking(clipId: string) {
 export function stopPicking() {
   const id = picking.get().clip;
   picking.set({ clip: null, mask: null, busy: false });
-  if (id) { const c = latest(id); if (c && cutoutOn(c)) analyzeCutout(id); }
+  if (id) { const c = latest(id); if (c && cutoutOn(c) && c.kind === 'image') analyzeCutout(id); }
+  lookAgain(); // the clip's masks are made now
   invalidate();
 }
 
-// Start (or redo) the analysis whenever a clip's clicks/span change, except while it is being picked.
+// Videos are analyzed when their finished cutout is made (bake.ts). Photos need one mask only: whenever the clicks change, except while picking.
 let lastClips: unknown = null;
 editor.subscribe(() => {
   const s = editor.get();
   if (s.project.clips === lastClips) return;
   lastClips = s.project.clips;
-  for (const c of s.project.clips) {
-    if (!cutoutOn(c) || picking.get().clip === c.id || running.has(c.id) || jobs.get().map[c.id]?.error) continue;
+  for (const c of allClips(s.project)) {
+    if (c.kind !== 'image' || !cutoutOn(c) || picking.get().clip === c.id || running.has(c.id) || jobs.get().map[c.id]?.error) continue;
     if (!ready(c)) analyzeCutout(c.id);
   }
 });
 
+/** The finished cutout has a name of its own for every selection. */
+export function objectKind(c: Clip): string {
+  if (picking.get().clip === c.id) return '';
+  let a = 0x811c9dc5, b = 5381;
+  for (const ch of cutoutKey(c)) { const n = ch.charCodeAt(0); a = Math.imul(a ^ n, 16777619) >>> 0; b = (Math.imul(b, 33) + n) >>> 0; }
+  return `object-${a.toString(16)}${b.toString(16)}`;
+}
+
+export async function bakeObject(c: Clip, job: BakeJob) {
+  if (!ready(c) && !await analyzeCutout(c.id)) {
+    const error = jobs.get().map[c.id]?.error;
+    throw new Error(error ?? 'unwanted'); // changed meanwhile: it starts again with the new clicks
+  }
+  const now = latest(c.id);
+  if (!now) throw new Error('unwanted');
+  for (const run of job.runs) for (let i = 0; i < run.count; i++) {
+    await job.put(run.from + i, grayFromSamples(now, (run.from + i) / job.fps));
+    if (i % 8 === 7) { await job.check(); await sleep(0); }
+  }
+}
+
 /** Forget a failed analysis so it can run again. */
 export function retryCutout(clipId: string) {
   setJob(clipId, undefined);
-  analyzeCutout(clipId);
+  const c = latest(clipId);
+  if (c?.kind === 'video') retryBake(c); else analyzeCutout(clipId);
 }

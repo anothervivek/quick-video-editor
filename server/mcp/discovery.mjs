@@ -35,12 +35,33 @@ export function readDiscovery() {
   }
 }
 
-export function writeDiscovery(info) {
-  const file = discoveryFile();
+function writePrivate(file, text) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = file + '.' + process.pid + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(info, null, 2), { mode: 0o600 });
+  fs.writeFileSync(tmp, text, { mode: 0o600 });
   fs.renameSync(tmp, file);
+}
+
+export function writeDiscovery(info) { writePrivate(discoveryFile(), JSON.stringify(info, null, 2)); }
+
+// What the editor says about itself: { app, answers: { initialize, 'tools/list', … } }, in
+// mcp-about.json beside the file above. It stays when the editor quits, so an assistant that
+// only asks which tools there are gets its answer without the editor opening.
+export const aboutFile = () => discoveryFile().replace(/(\.json)?$/, '-about.json');
+
+export function readAbout() {
+  try {
+    const about = JSON.parse(fs.readFileSync(aboutFile(), 'utf8'));
+    return about?.answers?.initialize && about.answers['tools/list'] ? about : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeAbout(about) {
+  const text = JSON.stringify(about);
+  try { if (fs.readFileSync(aboutFile(), 'utf8') === text) return; } catch { /* not there yet */ }
+  writePrivate(aboutFile(), text);
 }
 
 /** Remove the file if it still describes this process. */

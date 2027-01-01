@@ -15,18 +15,23 @@ import { editor, setProject, useEditor } from '../../lib/editor';
 import { seek } from '../../lib/actions';
 import { EASE_BEZIER, keyBezier, keyframeValue } from '../../lib/anim';
 import { Bezier, Clip, Ease, Keyframe, clipDur } from '../../lib/project';
+import { insertKey, mediaLength, remapOff, withTimeKeys } from '../../lib/time-remap';
 import { useDialog } from '../focus';
-import { localTime, patchPath } from './keyframes';
+import { patchPath } from './keyframes';
 import './CurveEditor.css';
+import { BAR, beatStep, beatsIn } from '../../lib/fx/beats';
+import { snapBeats } from '../../lib/fx/beat-view';
 
 // ---------------------------------------------------------------- property names and units
 
 const NAMES: Record<string, string> = {
-  x: 'Position X', y: 'Position Y', scale: 'Scale', rotation: 'Rotation', opacity: 'Opacity', volume: 'Volume',
+  x: 'Position X', y: 'Position Y', scale: 'Scale', rotation: 'Rotation', opacity: 'Opacity', volume: 'Volume', time: 'Source time',
   'mask.cx': 'Mask X', 'mask.cy': 'Mask Y', 'mask.w': 'Mask width', 'mask.h': 'Mask height', 'mask.rot': 'Mask rotation',
   'mask.feather': 'Mask feather', 'mask.round': 'Mask corners',
 };
 export function propName(path: string): string {
+  const band = /^audio\.fx\.\d+\.params\.([fgq])(\d)$/.exec(path); // the equalizer's
+  if (band) return `Band ${band[2]} ${{ f: 'frequency', g: 'gain', q: 'width' }[band[1]]}`;
   if (NAMES[path]) return NAMES[path];
   const last = path.split('.').pop() ?? path;
   return last.charAt(0).toUpperCase() + last.slice(1).replace(/([A-Z])/g, ' $1').toLowerCase();
@@ -34,7 +39,7 @@ export function propName(path: string): string {
 /** Fractions of the canvas / layer are shown as %. */
 const PCT = new Set(['x', 'y', 'mask.cx', 'mask.cy', 'mask.w', 'mask.h']);
 const viewK = (path: string) => (PCT.has(path) ? 100 : 1);
-const unit = (path: string) => (PCT.has(path) || path === 'scale' || path === 'opacity' || path === 'volume' ? '%' : path.endsWith('rotation') || path.endsWith('.rot') ? '°' : '');
+const unit = (path: string) => (PCT.has(path) || path === 'scale' || path === 'opacity' || path === 'volume' ? '%' : path.endsWith('rotation') || path.endsWith('.rot') ? '°' : path === 'time' ? ' s' : '');
 
 const COLORS = ['#20d0da', '#ffb340', '#ff6b9a', '#8ad46b', '#b58cff', '#5ab0ff', '#ffd60a', '#ff8a5c'];
 
@@ -89,6 +94,13 @@ function fitValues(keys: Keyframe[]): [number, number] {
   return [lo - pad, hi + pad];
 }
 
+/** The clip, and the keys before its start and after its end (they count in its transitions, and come back when it is made longer). */
+function spanOf(c: Clip | undefined, keys: Keyframe[]) {
+  const d = c ? clipDur(c) : 1;
+  const a = Math.min(0, keys[0]?.t ?? 0), b = Math.max(d, keys[keys.length - 1]?.t ?? 0);
+  return { a, b, t0: a - (b - a) * 0.04, t1: b + (b - a) * 0.04 };
+}
+
 // ---------------------------------------------------------------- editor
 
 type Drag =
@@ -101,6 +113,7 @@ export function CurveEditor({ clipId, paths, title, onClose }: { clipId: string;
   const clip = useEditor((s) => s.project.clips.find((c) => c.id === clipId));
   const time = useEditor((s) => s.time);
   const fps = useEditor((s) => s.project.canvas.fps) || 30;
+  const beat = useEditor((s) => s.project.canvas.beat);
   const keyed = clip ? paths.filter((p) => (clip.kf?.[p]?.length ?? 0) > 0) : [];
   const [path, setPath] = useState(() => keyed[0] ?? paths[0]);
   const active = keyed.includes(path) ? path : keyed[0] ?? path;
@@ -109,7 +122,7 @@ export function CurveEditor({ clipId, paths, title, onClose }: { clipId: string;
   const [sel, setSel] = useState<number[]>([]);
   const [snap, setSnap] = useState(() => localStorage.getItem('qve.curve.snap') !== '0');
   const [size, setSize] = useState({ w: 720, h: 360 });
-  const [view, setView] = useState<View>(() => ({ t0: -dur * 0.04, t1: dur * 1.04, ...vr(fitValues(keys)) }));
+  const [view, setView] = useState<View>(() => { const { t0, t1 } = spanOf(clip, keys); return { t0, t1, ...vr(fitValues(keys)) }; });
   const [hover, setHover] = useState<string | null>(null);
   const drag = useRef<Drag | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -127,7 +140,9 @@ export function CurveEditor({ clipId, paths, title, onClose }: { clipId: string;
   useLayoutEffect(() => {
     const el = boxRef.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setSize({ w: Math.max(200, el.clientWidth), h: Math.max(160, el.clientHeight) }));
+    const measure = () => setSize({ w: Math.max(200, el.clientWidth), h: Math.max(160, el.clientHeight) });
+    measure(); // before it is first seen: the points must not move away from a quick click
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
@@ -150,13 +165,14 @@ export function CurveEditor({ clipId, paths, title, onClose }: { clipId: string;
   const Y = (v: number) => PAD.t + (1 - (v - view.v0) / (view.v1 - view.v0)) * gh;
   const T = (x: number) => view.t0 + ((x - PAD.l) / gw) * (view.t1 - view.t0);
   const V = (y: number) => view.v0 + (1 - (y - PAD.t) / gh) * (view.v1 - view.v0);
-  const local = clip ? localTime(clip, time) : 0;
+  const local = clip ? time - clip.start : 0;
+  const span = spanOf(clip, keys);
 
   function fit() {
     const c = editor.get().project.clips.find((x) => x.id === clipId);
     const ks = c?.kf?.[active] ?? [];
-    const d = c ? clipDur(c) : 1;
-    setView({ t0: -d * 0.04, t1: d * 1.04, ...vr(fitValues(ks)) });
+    const { t0, t1 } = spanOf(c, ks);
+    setView({ t0, t1, ...vr(fitValues(ks)) });
   }
 
   // ---- writes
@@ -166,6 +182,7 @@ export function CurveEditor({ clipId, paths, title, onClose }: { clipId: string;
       ...p,
       clips: p.clips.map((c) => {
         if (c.id !== clipId) return c;
+        if (active === 'time') return withTimeKeys(c, next.map((q) => ({ ...q, v: Math.max(0, Math.min(mediaLength(c), q.v)) })));
         const kf = { ...c.kf };
         if (next.length) kf[active] = next;
         else delete kf[active];
@@ -179,6 +196,10 @@ export function CurveEditor({ clipId, paths, title, onClose }: { clipId: string;
     const ks = c.kf?.[active] ?? [];
     const next = ks.filter((_, i) => !ids.includes(i));
     if (!next.length) {
+      if (active === 'time') { // back to a constant speed
+        setProject((p) => ({ ...p, clips: p.clips.map((x) => (x.id === clipId ? remapOff(x, mediaLength(x)) : x)) }));
+        return onClose();
+      }
       // The last keyframe gone: its value stays as the property's base value.
       const v = ks[ks.length - 1]?.v ?? 0;
       const kf = { ...c.kf };
@@ -202,7 +223,7 @@ export function CurveEditor({ clipId, paths, title, onClose }: { clipId: string;
     let out = Math.round(t / frame) * frame;
     if (!snap) return out;
     const tol = ((view.t1 - view.t0) / gw) * 7;
-    const targets = [local, 0, dur, ...keys.filter((_, i) => !ignore.includes(i)).map((x) => x.t)];
+    const targets = [local, 0, dur, ...snapBeats(editor.get().project, clip!.start + view.t0, clip!.start + view.t1).map((b) => b - clip!.start), ...keys.filter((_, i) => !ignore.includes(i)).map((x) => x.t)];
     for (const s of targets) if (Math.abs(s - t) < tol) { out = s; break; }
     return out;
   };
@@ -240,7 +261,7 @@ export function CurveEditor({ clipId, paths, title, onClose }: { clipId: string;
     const p = point(e);
     if (p.y > H - PAD.b) {
       drag.current = { kind: 'scrub' };
-      if (clip) seek(clip.start + Math.max(0, Math.min(dur, T(p.x))));
+      if (clip) seek(Math.max(0, clip.start + Math.max(span.a, Math.min(span.b, T(p.x)))));
     } else {
       if (!e.shiftKey) setSel([]);
       drag.current = { kind: 'pan', px: p.x, py: p.y, view };
@@ -257,7 +278,7 @@ export function CurveEditor({ clipId, paths, title, onClose }: { clipId: string;
       const dv = ((p.y - d.py) / gh) * (d.view.v1 - d.view.v0);
       setView({ t0: d.view.t0 - dt, t1: d.view.t1 - dt, v0: d.view.v0 + dv, v1: d.view.v1 + dv });
     } else if (d.kind === 'scrub') {
-      if (clip) seek(clip.start + Math.max(0, Math.min(dur, T(p.x))));
+      if (clip) seek(Math.max(0, clip.start + Math.max(span.a, Math.min(span.b, T(p.x)))));
     } else if (d.kind === 'key') {
       let dx = p.x - d.px, dy = p.y - d.py;
       if (e.shiftKey) {
@@ -273,15 +294,15 @@ export function CurveEditor({ clipId, paths, title, onClose }: { clipId: string;
       const nv = dy === 0 ? a.v : snapV(a.v + dv, d.ids);
       let st = nt - a.t;
       const sv = nv - a.v;
-      // Keys keep their order: moved keys stay between their unmoved neighbours (a frame apart) and inside the clip.
+      // Keys keep their order: moved keys stay between their unmoved neighbours (a frame apart) and inside the clip, or as far outside as they were.
       let lo = -Infinity, hi = Infinity;
       for (const i of d.ids) {
         const t = d.start[i].t;
         let L = -1, R = -1;
         for (let j = i - 1; j >= 0; j--) if (!d.ids.includes(j)) { L = j; break; }
         for (let j = i + 1; j < d.start.length; j++) if (!d.ids.includes(j)) { R = j; break; }
-        lo = Math.max(lo, (L >= 0 ? d.start[L].t + frame : 0) - t);
-        hi = Math.min(hi, (R >= 0 ? d.start[R].t - frame : dur) - t);
+        lo = Math.max(lo, (L >= 0 ? d.start[L].t + frame : Math.min(0, t)) - t);
+        hi = Math.min(hi, (R >= 0 ? d.start[R].t - frame : Math.max(dur, t)) - t);
       }
       st = Math.max(lo, Math.min(hi, st));
       const next = d.start.map((kk, i) => (d.ids.includes(i) ? { ...kk, t: +(kk.t + st).toFixed(4), v: kk.v + sv } : kk));
@@ -322,13 +343,14 @@ export function CurveEditor({ clipId, paths, title, onClose }: { clipId: string;
   const onDouble = (e: React.MouseEvent) => {
     const p = point(e);
     if (p.y > H - PAD.b || !clip) return;
-    const t = Math.max(0, Math.min(dur, snapT(T(p.x), [])));
+    const t = Math.max(span.a, Math.min(span.b, snapT(T(p.x), [])));
     if (keys.some((x) => Math.abs(x.t - t) < frame / 2)) return;
     // Near the curve: a key on the curve (shape kept); elsewhere: where you clicked.
     const onCurve = keys.length ? keyframeValue(keys, t) : V(p.y);
     const v = Math.abs(Y(onCurve) - p.y) < 10 ? onCurve : snapV(V(p.y), []);
     const prev = [...keys].reverse().find((x) => x.t < t);
-    const next = [...keys, { t, v, ease: prev?.ease === 'hold' ? 'hold' as const : 'inout' as const }].sort((a, b) => a.t - b.t);
+    // Source time runs on through a key put on its line.
+    const next = active === 'time' && v === onCurve ? insertKey(keys, t) : [...keys, { t, v, ease: prev?.ease === 'hold' ? 'hold' as const : 'inout' as const }].sort((a, b) => a.t - b.t);
     writeKeys(next);
     setSel([next.findIndex((x) => x.t === t)]);
   };
@@ -359,6 +381,7 @@ export function CurveEditor({ clipId, paths, title, onClose }: { clipId: string;
     return d;
   }, [keys, view, size]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const outside = (t: number) => t < -frame / 2 || t > dur + frame / 2;
   const fmtV = (v: number) => {
     const r = Math.abs(grid.vs * k) < 1 ? 2 : Math.abs(grid.vs * k) < 10 ? 1 : 0;
     return (v * k).toFixed(r);
@@ -414,6 +437,9 @@ export function CurveEditor({ clipId, paths, title, onClose }: { clipId: string;
               {/* clip span */}
               <rect className="curve-span" x={Math.max(PAD.l, X(0))} y={PAD.t} width={Math.max(0, Math.min(W - PAD.r, X(dur)) - Math.max(PAD.l, X(0)))} height={gh} />
               {grid.tl.map((t) => <line key={'t' + t} className="curve-grid" x1={X(t)} x2={X(t)} y1={PAD.t} y2={H - PAD.b} />)}
+              {beat && beatsIn(beat, clip.start + view.t0, clip.start + view.t1, beatStep(beat, gw / (view.t1 - view.t0), 7)).map((b) => (
+                <line key={'b' + b.n} className={'curve-beat' + (b.n % BAR ? '' : ' major')} x1={X(b.t - clip.start)} x2={X(b.t - clip.start)} y1={PAD.t} y2={H - PAD.b} />
+              ))}
               {grid.vl.map((v) => <line key={'v' + v} className={'curve-grid' + (Math.abs(v) < 1e-9 ? ' zero' : '')} x1={PAD.l} x2={W - PAD.r} y1={Y(v)} y2={Y(v)} />)}
               {grid.vl.map((v) => <text key={'vl' + v} className="curve-label" x={PAD.l - 6} y={Y(v) + 3} textAnchor="end">{fmtV(v)}{u}</text>)}
               <rect className="curve-ruler" x={PAD.l} y={H - PAD.b} width={gw} height={PAD.b} />
@@ -442,20 +468,22 @@ export function CurveEditor({ clipId, paths, title, onClose }: { clipId: string;
                 {keys.map((kk, i) => (
                   <rect
                     key={'k' + i}
-                    className={'curve-key' + (sel.includes(i) ? ' on' : '') + (kk.ease === 'hold' ? ' hold' : '')}
+                    className={'curve-key' + (sel.includes(i) ? ' on' : '') + (kk.ease === 'hold' ? ' hold' : '') + (outside(kk.t) ? ' outside' : '')}
                     x={X(kk.t) - 5.5}
                     y={Y(kk.v) - 5.5}
                     width={11}
                     height={11}
                     transform={`rotate(45 ${X(kk.t)} ${Y(kk.v)})`}
                     onPointerDown={(e) => onKeyDown(e, i)}
-                    onPointerEnter={() => setHover(`${(kk.v * k).toFixed(2)}${u} at ${kk.t.toFixed(2)} s`)}
+                    onPointerEnter={() => setHover(`${(kk.v * k).toFixed(2)}${u} at ${kk.t.toFixed(2)} s${outside(kk.t) ? (kk.t < 0 ? ', before the clip' : ', after the clip') : ''}`)}
                     onPointerLeave={() => setHover(null)}
                   />
                 ))}
               </g>
+              {/* outside the clip */}
+              {([[view.t0, 0], [dur, view.t1]] as const).map(([a, b], i) => { const x0 = Math.max(PAD.l, X(a)), x1 = Math.min(W - PAD.r, X(b)); return x1 > x0 && <rect key={'o' + i} className="curve-outside" x={x0} y={PAD.t} width={x1 - x0} height={gh} />; })}
               {/* playhead */}
-              {time >= clip.start && time <= clip.start + dur && (
+              {local >= span.a && local <= span.b && (
                 <g className="curve-head-line">
                   <line x1={X(local)} x2={X(local)} y1={PAD.t} y2={H - PAD.b} />
                   <path d={`M${X(local) - 5},${H - PAD.b} l5,6 l5,-6z`} />
@@ -481,7 +509,7 @@ export function CurveEditor({ clipId, paths, title, onClose }: { clipId: string;
             {selKey && (
               <div className="curve-fields">
                 <label>Time <input type="number" step={frame} value={+selKey.t.toFixed(3)} onChange={(e) => {
-                  const t = Math.max(0, Math.min(dur, Number(e.target.value)));
+                  const t = Number(e.target.value);
                   if (!Number.isFinite(t) || keys.some((x, i) => i !== sel[0] && Math.abs(x.t - t) < frame / 2)) return;
                   const next = keys.map((x, i) => (i === sel[0] ? { ...x, t } : x)).sort((a, b) => a.t - b.t);
                   writeKeys(next, `curve:${clipId}:t`);

@@ -9,15 +9,19 @@ import { api, ExportJob, MediaItem } from './api';
 import { editor, ensureLuts, getLut, rootProject } from './editor';
 import { GradeParams, bakeGrade, finishUniforms } from './grade';
 import {
-  Clip, Project, clipDur, hasSource, projectDuration, visibleAt,
+  Clip, Project, clipDur, fpsOf, hasSource, projectDuration, visibleAt, remapped,
 } from './project';
 import { TIE, sourceTimeAt } from './anim';
 import { ensureFonts } from './fonts';
-import { SourceProvider, Timed, composeFrame, timing } from './compose';
-import { ReadLayout, Renderer, YuvFrame } from './renderer';
+import { SourceProvider, Timed, composeFrame, runupFrames, timing } from './compose';
+import { decodeList, drawnClips, holdAt, inputUse } from './inputs';
+import { prepareSources } from './sources';
+import { ReadLayout, Renderer } from './renderer';
 import { loadSticker } from './stickers';
-import { exportSegmenter, needsMatte } from './matte';
+import { exportSegmenter, matteReady, needsMatte } from './matte';
 import { smoothSource } from './ai/smooth';
+import { copiesReady } from './copies';
+import { FrameStream, RemapReader, lastFrame, readRate } from './frame-stream';
 import { flattenProject } from './compound';
 
 export type VideoFormat = 'h264' | 'hevc' | 'av1' | 'prores' | 'prores4444' | 'webm' | 'png' | 'gif';
@@ -37,6 +41,8 @@ export interface OutputOptions {
   size?: { w: number; h: number };
   /** Only this part of the timeline (seconds). */
   range?: { from: number; to: number };
+  /** A rendered preview (lib/prerender.ts): goes to the cache, not to the exports. */
+  preview?: object;
 }
 
 /** The edit as it was when an export was queued: later edits don't change it. */
@@ -93,113 +99,17 @@ export const audioClips = (snap: ExportSnapshot = snapshotEdit(), range?: { from
 
 // ---------------------------------------------------------------- source frames
 
-const AHEAD_BYTES = 64 << 20; // decoded frames kept ready per clip
+interface ClipSource { x?: Timed; stream: FrameStream | RemapReader; reversed: boolean; mediaDur: number }
 
-/**
- * Reads raw frames for one clip from GET /api/frames, forward only, and keeps
- * a few decoded ahead (bounded by AHEAD_BYTES), so decoding, drawing and
- * encoding overlap instead of waiting for each other.
- */
-class FrameStream {
-  private reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
-  private readonly abort = new AbortController();
-  private free: Uint8Array[] = [];
-  private ready: Uint8Array[] = [];
-  private made = 0;
-  private index = -1;
-  private ended = false;
-  private error: Error | null = null;
-  private wake: (() => void) | null = null; // the side that waits: `at` for a frame, or the reader for a free buffer
-  /** The frame `at` stopped on, and its format (null = RGBA). */
-  frame: Uint8Array | null = null;
-  yuv: YuvFrame | null = null;
-
-  constructor(readonly url: string, readonly from: number, readonly fps: number, readonly w: number, readonly h: number) {
-    this.run().catch((err) => { this.error = err as Error; }).finally(() => { this.ended = true; this.poke(); });
-  }
-
-  private poke() {
-    this.wake?.();
-    this.wake = null;
-  }
-
-  private async run() {
-    const res = await fetch(this.url, { signal: this.abort.signal });
-    if (!res.ok || !res.body) {
-      const body = await res.json().catch(() => ({}));
-      throw new Error(body.error || `Couldn't read video frames (${res.status})`);
-    }
-    const format = res.headers.get('X-Pixel-Format') ?? 'rgba';
-    const [matrix, range] = (res.headers.get('X-Color') ?? '').split(' ');
-    if (format !== 'rgba') this.yuv = { format: format as YuvFrame['format'], matrix, full: range === 'pc' };
-    const bytes = Number(res.headers.get('X-Frame-Bytes')) || this.w * this.h * 4;
-    const most = 1 + Math.max(1, Math.min(8, Math.floor(AHEAD_BYTES / bytes))); // the one in use, and the ones ahead
-    this.reader = res.body.getReader();
-    let buf: Uint8Array | null = null, filled = 0;
-    for (;;) {
-      const { value, done } = await this.reader.read();
-      if (done) return;
-      for (let o = 0; o < value.length;) {
-        if (!buf) {
-          while (!this.free.length && this.made >= most) {
-            await new Promise<void>((r) => { this.wake = r; });
-            if (this.abort.signal.aborted) return;
-          }
-          buf = this.free.pop() ?? (this.made++, new Uint8Array(bytes));
-          filled = 0;
-        }
-        const take = Math.min(value.length - o, bytes - filled);
-        buf.set(take === value.length ? value : value.subarray(o, o + take), filled);
-        o += take;
-        filled += take;
-        if (filled === bytes) { this.ready.push(buf); buf = null; this.poke(); }
-      }
-    }
-  }
-
-  /**
-   * Move to the frame at stream time t (seconds since `from`'s source position);
-   * past the end the last frame holds. Says whether `frame` is a new one, the
-   * same as before, or missing (an empty stream).
-   */
-  async at(t: number): Promise<'new' | 'same' | 'none'> {
-    const want = Math.max(0, Math.round((t - this.from) * this.fps + TIE));
-    const was = this.index;
-    while (this.index < want) {
-      const next = this.ready.shift();
-      if (next) {
-        if (this.frame) this.free.push(this.frame);
-        this.frame = next;
-        this.index++;
-        this.poke();
-      } else if (this.ended) {
-        if (this.error) throw this.error;
-        break;
-      } else await new Promise<void>((r) => { this.wake = r; });
-    }
-    return !this.frame ? 'none' : this.index !== was ? 'new' : 'same';
-  }
-
-  close() {
-    this.abort.abort();
-    this.reader?.cancel().catch(() => {});
-    this.poke();
-  }
-}
-
-interface ClipSource { stream: FrameStream; reversed: boolean; mediaDur: number }
-
-function streamFor(c: Clip, item: MediaItem, outW: number, outH: number, pads: { before: number; after: number }, startLocal = -Infinity): ClipSource {
+function streamFor(c: Clip, item: MediaItem, outW: number, outH: number, pads: { before: number; after: number }, startLocal: number, copy: ReturnType<typeof smoothSource>, times: () => number[]): ClipSource {
   const mediaDur = item.duration || 0;
   const reversed = c.reverse;
   const toStream = (src: number) => (reversed ? mediaDur - src : src);
   const a = toStream(sourceTimeAt(c, Math.max(-pads.before, Math.min(clipDur(c), startLocal))));
   const b = toStream(sourceTimeAt(c, clipDur(c) + pads.after));
   // Smooth slow motion: read the copy with in-between frames, at its frame rate.
-  const smooth = !reversed && c.kind === 'video' ? smoothSource(c) : null;
-  // 23.976, 29.97 and 59.94 stay exact; other odd rates are averages of phone videos, really the round number.
-  const whole = Math.max(1, Math.round(item.fps || 30)), ntsc = (whole * 1000) / 1001;
-  const fps = smooth ? Math.min(240, smooth.fps) : Math.min(120, Math.abs((item.fps || 30) - ntsc) < 0.01 ? ntsc : whole);
+  const smooth = !reversed && c.kind === 'video' ? copy : null;
+  const fps = readRate(item, smooth);
   // Start on a frame of the file, so each frame read is one of its own and not a second rounding.
   const zero = smooth?.offset ?? 0;
   const from = Math.max(0, zero + (Math.floor((Math.min(a, b) - zero) * fps + TIE) - 1) / fps);
@@ -210,11 +120,13 @@ function streamFor(c: Clip, item: MediaItem, outW: number, outH: number, pads: {
   const k = Math.min(1, reach);
   const w = even(sw * k), h = even(sh * k);
   const q: Record<string, string | number> = { media: c.media!, from: from.toFixed(6), dur: Math.max(1 / fps, to - from).toFixed(4), fps, w, h };
-  // The AI matte needs the pixels themselves; everything else is converted on the GPU.
-  if (!needsMatte(c)) q.yuv = 1;
+  // A cutout that isn't finished needs the pixels themselves; everything else is converted on the GPU.
+  if (!needsMatte(c) || matteReady(c)) q.yuv = 1;
   if (reversed) q.reverse = 1;
   else if (smooth) { q.smooth = smooth.frames; if (smooth.stab) q.stab = smooth.stab; }
   else if (c.kind === 'video' && c.stabilize !== 'off') q.stab = c.stabilize;
+  // Time keyframes go anywhere: the frames are read for the moments this export shows (frame-stream.ts).
+  if (remapped(c)) return { stream: new RemapReader({ query: q, zero, fps, last: lastFrame(mediaDur, zero, fps), w, h }, times()), reversed, mediaDur };
   return { stream: new FrameStream(api.framesUrl(q), from, fps, w, h), reversed, mediaDur };
 }
 
@@ -267,6 +179,11 @@ function checkMedia(s: ExportSnapshot, flat: Project, from: number, to: number, 
     const item = s.media.find((m) => m.name === c.media);
     if (!item || item.error) gone.add(c.media);
   }
+  if (seen.size) {
+    const use = inputUse(s.project, s.media);
+    const read = [...use.videos.filter((x) => x.to > from && x.from < to).map((x) => x.clip.media!), ...use.images];
+    for (const name of read) { const item = s.media.find((m) => m.name === name); if (!item || item.error) gone.add(name); }
+  }
   if (gone.size) throw new Error(`${[...gone].slice(0, 3).map((n) => `“${n}”`).join(', ')}${gone.size > 3 ? ` and ${gone.size - 3} more` : ''} can’t be read. Import ${gone.size > 1 ? 'them' : 'it'} again or delete the clip, then export.`);
 }
 
@@ -291,7 +208,12 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
   // Clips inside compound clips at timeline time; disabled clips left out.
   const flat = flattenProject(p);
   checkMedia(s, flat, from, to, opts);
+  // Reversed, steadied and in-between frames still being made: wait for them, never write the plain ones instead.
+  const during = (hidden: boolean) => decodeList(p, s.media, hidden).filter((x) => x.to > from && x.from < to).map((x) => x.clip);
+  await copiesReady(audioOnly ? [] : during(false), opts.mute ? [] : during(true), (_, label) => onProgress(0, label), signal);
 
+  // Chosen now: the edit may change while this runs.
+  const copies = new Map(decodeList(p, s.media).map((x) => [x.clip, smoothSource(x.clip)]));
   const alpha = ALPHA_FORMATS.has(opts.format) && p.canvas.bgMode === 'transparent';
   const nv12 = NV12_FORMATS.has(opts.format) && !alpha;
 
@@ -299,14 +221,25 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
 
   // Decoders of the clips showing now or in a moment.
   const sources = new Map<string, ClipSource>();
-  const videos = timing(flat).shown.filter((x) => x.clip.kind === 'video' && hasSource(x.clip));
+  // The videos that show and the ones shaders read.
+  const videos = decodeList(p, s.media).filter((x) => x.clip.kind === 'video' && hasSource(x.clip));
+  // Echoes start with the frames before the range: those are drawn, not written.
+  const runup = audioOnly ? 0 : Math.ceil((runupFrames(p, from) * fps) / fpsOf(p));
+  const first = from - runup / fps;
   const open = (x: Timed, t: number): ClipSource => {
     const c = x.clip;
     let src = sources.get(c.id);
+    if (src && src.x !== x) { src.stream.close(); src = undefined; } // the same clip at another time
     if (!src) {
       const item = s.media.find((m) => m.name === c.media)!;
-      const pads = { before: c.start - x.from, after: x.to - x.end };
-      src = streamFor(c, item, L.iw, L.ih, pads, ranged ? Math.max(t, x.from) - c.start - 1 / fps : -Infinity);
+      const pads = x.hold ? { before: 0, after: 0 } : { before: c.start - x.from, after: x.to - x.end };
+      src = streamFor(c, item, L.iw, L.ih, pads, ranged || x.input ? holdAt(Math.max(t, x.from), x.hold) - c.start - 1 / fps : -Infinity, copies.get(c) ?? null, () => {
+        // Every moment this export draws, the frames before its start (for echoes) too.
+        const times: number[] = [];
+        for (let f = -runup; f < Math.max(1, Math.round(duration * fps)); f++) { const at = from + f / fps; if (at >= x.from && at < x.to) times.push(sourceTimeAt(c, holdAt(at, x.hold) - c.start)); }
+        return times;
+      });
+      src.x = x;
       sources.set(c.id, src);
     }
     return src;
@@ -318,11 +251,12 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
     canvas: { w: W, h: H, fps, pix: nv12 ? 'nv12' : 'rgba' },
     duration,
     audio,
-    output: { name: opts.name, format: opts.format, quality: opts.quality, bitrate: opts.bitrate, mute: opts.mute, alpha },
+    softClip: p.softClip,
+    output: { name: opts.name, format: opts.format, quality: opts.quality, bitrate: opts.bitrate, mute: opts.mute, alpha, preview: opts.preview },
   });
-  if (!audioOnly) for (const x of videos) if (from >= x.from && from < x.to) open(x, from);
+  if (!audioOnly) for (const x of videos) if (first >= x.from && first < x.to) open(x, first);
   // Letterboxed: the picture is rendered at its own size and placed in a black frame (startRead).
-  const drawing = audioOnly ? null : Promise.all([ensureLuts(p, s.params), ensureFonts(p)]).then(() => {
+  const drawing = audioOnly ? null : Promise.all([ensureLuts(p, s.params), ensureFonts(p), prepareSources(drawnClips(p, s.media), s.media)]).then(() => {
     const r = new Renderer(new OffscreenCanvas(L.iw, L.ih));
     r.setLut(bakeGrade(s.params, getLut(s.params.lut.id), 64));
     return r;
@@ -373,8 +307,9 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
 
       // Everything that isn't video is loaded up front.
       onProgress(0, 'Preparing');
-      const images = new Set<string>();
-      for (const c of flat.clips) if (c.kind === 'image' && c.media) images.add(c.media);
+      const drawn = drawnClips(p, s.media);
+      const images = new Set<string>(inputUse(p, s.media).images);
+      for (const c of drawn) if (c.kind === 'image' && c.media) images.add(c.media);
       if (p.canvas.bgMode === 'image' && p.canvas.bgImage) images.add(p.canvas.bgImage);
       for (const name of images) {
         check();
@@ -388,7 +323,7 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
         }
         r.upload('img:' + name, img, img.naturalWidth, img.naturalHeight);
         // Photos with an AI matte: segment once.
-        for (const c of flat.clips) {
+        for (const c of drawn) {
           if (c.kind !== 'image' || c.media !== name || !needsMatte(c) || !exportSegmenter) continue;
           const cv = new OffscreenCanvas(img.naturalWidth, img.naturalHeight);
           const ctx = cv.getContext('2d')!;
@@ -398,7 +333,7 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
           if (m) r.uploadRaw('matte:' + c.id, m.mask, m.w, m.h);
         }
       }
-      for (const c of flat.clips) if (c.kind === 'sticker' && c.sticker) {
+      for (const c of drawn) if (c.kind === 'sticker' && c.sticker) {
         const cv = await loadSticker(c.sticker);
         if (cv) r.upload('stk:' + c.sticker, cv, cv.width, cv.height);
       }
@@ -409,7 +344,7 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
         image: (name) => (R.hasTexture('img:' + name) ? 'img:' + name : null),
         matte: (c) => (R.hasTexture('matte:' + c.id) ? 'matte:' + c.id : null),
       };
-      const st = { project: p, media: s.media, getLut };
+      const st = { project: p, media: s.media, getLut, gap: Math.max(1, Math.ceil(fpsOf(p) / fps - 1e-3)) };
       const total = Math.max(1, Math.round(duration * fps));
       const layout: ReadLayout = { w: W, h: H, x: L.ox, y: L.oy, nv12, bar: [0, 0, 0, alpha ? 0 : 1] }; // letterbox bars: black, or clear with alpha
       const frameBytes = nv12 ? (W * H * 3) / 2 : W * H * 4;
@@ -434,7 +369,7 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
       };
 
       const started = performance.now();
-      for (let f = 0; f < total; f++) {
+      for (let f = -runup; f < total; f++) {
         await turn();
         check();
         const t = from + f / fps;
@@ -446,7 +381,7 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
           if (t >= x.to) {
             // Close streams of clips that are over.
             const src = sources.get(c.id);
-            if (src) { src.stream.close(); sources.delete(c.id); r.dropTexture(c.id); r.dropTexture('matte:' + c.id); }
+            if (src?.x === x) { src.stream.close(); sources.delete(c.id); r.dropTexture(c.id); r.dropTexture('matte:' + c.id); }
             continue;
           }
           if (t < x.from) {
@@ -456,21 +391,22 @@ export async function runExport(opts: OutputOptions, onProgress: (p: number, lab
             continue;
           }
           const src = open(x, t);
-          const orig = sourceTimeAt(c, t - c.start);
+          const orig = sourceTimeAt(c, holdAt(t, x.hold) - c.start);
           const got = await src.stream.at(src.reversed ? src.mediaDur - orig : orig).catch((err) => {
             throw canceled ? err : new Error(`“${c.media}”: ${(err as Error).message}`);
           });
           const { frame, yuv, w, h } = src.stream;
           if (got === 'none' || !frame) continue;
           if (got === 'new') { if (yuv) r.uploadYuv(c.id, frame, w, h, yuv); else r.uploadRaw(c.id, frame, w, h); }
-          if (!yuv && needsMatte(c) && exportSegmenter) {
-            const m = await exportSegmenter(frame, w, h, c, t - c.start);
+          if (needsMatte(c) && exportSegmenter) {
+            const m = await exportSegmenter(yuv ? null : frame, w, h, c, holdAt(t, x.hold) - c.start);
             if (m) r.uploadRaw('matte:' + c.id, m.mask, m.w, m.h);
           }
         }
 
         while (r.readsPending >= READS) await collect();
         r.draw(composeFrame(t, st, r, provider), false);
+        if (f < 0) continue;
         r.startRead(layout);
 
         if (f % 5 === 0) {

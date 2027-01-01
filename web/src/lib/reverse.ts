@@ -48,10 +48,6 @@ export function revUrl(c: Clip): string | null {
   return st?.state === 'done' && st.url ? st.url : null;
 }
 
-export function pendingReverse(clips: Clip[], rev: Record<string, StabStatus>): Clip[] {
-  return clips.filter((c) => { const st = revOf(c, rev); return st !== null && st.state !== 'done'; });
-}
-
 let lastClips: Clip[] | null = null;
 editor.subscribe(() => {
   const clips = editor.get().project.clips;

@@ -4,8 +4,8 @@
 
 import { editor, setProject } from '../editor';
 import { select } from '../actions';
-import { Clip, clipEnd, ASPECT_PRESETS, projectDuration } from '../project';
-import { localTimeOf } from '../anim';
+import { Clip, clipEnd, ASPECT_PRESETS, projectDuration, soundless } from '../project';
+import { localTimeOf, sourceSpan } from '../anim';
 import { mainTrack } from '../timeline-actions';
 import {
   CAPTION_STYLES, CaptionOptions, CAPTION_POSITIONS, DEFAULT_CAPTION_OPTIONS, LANGUAGES, captionClips, clearCaptions,
@@ -13,6 +13,8 @@ import {
 } from '../ai/captions';
 import { DEFAULT_SILENCE, cutFillerWords, markBeats, removeSilences, splitScenes } from '../ai/smart';
 import { aiApi } from '../ai/api';
+import { addStroke } from '../ai/brush';
+import { needsMatte } from '../matte';
 import { cancelUpscale, upscaleClip, upscaleIssue } from '../ai/upscale';
 import { cutToBeats, musicFor } from '../audio/beats';
 import { autoReframe, cancelReframe, reframeState } from '../ai/reframe';
@@ -30,14 +32,14 @@ const hasAudio = (c: Clip) => c.kind === 'audio' || (c.kind === 'video' && !!edi
 /** Talking clips to work on: the given ids, or the main track's clips with sound (else every clip with sound). */
 function speechClips(idList?: string[]): Clip[] {
   if (idList) {
-    const c = findClips(idList).filter((x) => x.media && !x.freeze && (x.kind === 'video' || x.kind === 'audio'));
+    const c = findClips(idList).filter((x) => x.media && !soundless(x) && (x.kind === 'video' || x.kind === 'audio'));
     if (!c.length) fail('Those clips have no sound to analyze (video or audio clips only)');
     return c;
   }
   const p = P();
   const main = mainTrack(p);
-  let c = p.clips.filter((x) => x.track === main?.id && x.media && !x.freeze && hasAudio(x));
-  if (!c.length) c = p.clips.filter((x) => x.media && !x.freeze && hasAudio(x));
+  let c = p.clips.filter((x) => x.track === main?.id && x.media && !soundless(x) && hasAudio(x));
+  if (!c.length) c = p.clips.filter((x) => x.media && !soundless(x) && hasAudio(x));
   if (!c.length) fail('No clip with sound on the timeline');
   return c.sort((a, b) => b.start - a.start); // last first: cuts don't move clips still to do
 }
@@ -195,8 +197,9 @@ defineTools([
     run: async (a) => {
       const c = findClip(a.clip_id);
       if (c.kind !== 'video' || !c.media) fail('detect_scenes needs a video clip');
-      const { cuts } = await aiApi.scenes(c.media!, c.in, c.out, a.sensitivity ?? 0.3);
-      const times = cuts.filter((t) => t > c.in + 0.05 && t < c.out - 0.05).map((t) => r3(c.start + localTimeOf(c, t)));
+      const { from, to } = sourceSpan(c);
+      const { cuts } = await aiApi.scenes(c.media!, from, to, a.sensitivity ?? 0.3);
+      const times = cuts.filter((t) => t > from + 0.05 && t < to - 0.05).map((t) => r3(c.start + localTimeOf(c, t)));
       return reply(`${times.length} scene change(s) in ${c.id}`, times);
     },
   },
@@ -237,15 +240,35 @@ defineTools([
   },
   {
     name: 'remove_background', title: 'Remove the background', label: () => 'Removing the background',
-    input: obj({ clip_ids: ids('Video or photo clips with people'), on: bool('true = remove (default), false = restore') }, ['clip_ids']),
-    description: 'Cut people out of their background on-device (portrait segmentation), so lower tracks or the canvas background show behind them. Preview and export both apply it.',
+    input: obj({ clip_ids: ids('Video or photo clips with people'), on: bool('true = remove (default), false = restore'), use: str('hide (default) = lower tracks show behind them, effects = keep the whole picture and only tell effects where the people are', ['hide', 'effects']) }, ['clip_ids']),
+    description: 'Cut people out of their background on-device (portrait segmentation), so lower tracks or the canvas background show behind them. Preview and export both apply it. It is worked out once in the background and kept; edges are set with set_clip_properties matte.',
     run: (a) => {
       const clips = findClips(a.clip_ids).filter((c) => c.kind === 'video' || c.kind === 'image');
       if (!clips.length) fail('Background removal needs video or photo clips');
       const set = new Set(clips.map((c) => c.id));
       const on = a.on ?? true;
-      setProject((p) => ({ ...p, clips: p.clips.map((c) => (set.has(c.id) ? { ...c, removeBg: on } : c)) }));
+      setProject((p) => ({ ...p, clips: p.clips.map((c) => (set.has(c.id) ? { ...c, removeBg: on, ...(a.use ? { matte: { ...c.matte, use: a.use === 'effects' ? 'effects' as const : undefined } } : {}) } : c)) }));
       return text(`${on ? 'Removed' : 'Restored'} the background on ${clips.length} clip(s)`);
+    },
+  },
+  {
+    name: 'fix_cutout', title: 'Fix a cutout by hand', label: () => 'Fixing the cutout',
+    input: obj({
+      clip_id: str('Clip with a cutout'), time: num('Timeline time the points are for (default: the playhead)', { min: 0 }),
+      points: arr({ type: 'array', items: { type: 'number' } }, 'Brush path as [x, y] pairs, 0..1 of the uncropped source picture (0,0 = top left)'),
+      add: bool('true = keep what is painted (default), false = take it away'), size: num('Brush width, share of the longer side (default 0.06)', { min: 0.005, max: 0.5 }), clear: bool('Take off all strokes first'),
+    }, ['clip_id']),
+    description: 'Paint on a cutout at one moment to add a missing part (a hand, an arm) or take away a wrong one. The stroke follows the movement under it.',
+    run: async (a) => {
+      let c = findClip(a.clip_id);
+      if (!needsMatte(c)) fail(`${c.id} has no cutout`);
+      if (a.clear) { setProject((p) => ({ ...p, clips: p.clips.map((x) => (x.id === a.clip_id ? { ...x, matte: { ...x.matte, strokes: undefined } } : x)) })); c = findClip(a.clip_id); }
+      const pts = (a.points ?? []).filter((p: number[]) => p.length === 2 && p.every(Number.isFinite)), t = a.time ?? editor.get().time;
+      if (pts.length) {
+        if (t < c.start || t >= clipEnd(c)) fail(`${c.id} is not shown at ${t} s`);
+        await addStroke(c, t, pts.flat(), (a.size ?? 0.06) / 2, a.add ?? true);
+      } else if (!a.clear) fail('Give points');
+      return text(`${c.id} has ${findClip(c.id).matte?.strokes?.length ?? 0} stroke(s)`);
     },
   },
   {

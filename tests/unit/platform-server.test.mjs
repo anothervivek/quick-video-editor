@@ -170,6 +170,19 @@ test('proxy, reversed, steadied and slowed copies', { timeout: 300_000 }, async 
   assert.equal((await info('proxy', body.url)).codec, 'h264');
 });
 
+test('smooth copies: queued ones say so, and canceling ends running and queued ones', { timeout: 120_000 }, async () => {
+  const url = (i) => `/api/media/clip.mp4/smooth?mode=flow&mult=${2 + i}&from=0&to=2`;
+  const all = [0, 1, 2, 3, 4, 5, 6, 7];
+  const first = await Promise.all(all.map((i) => json('POST', url(i))));
+  assert.ok(first.every((r) => r.body.state === 'running'), JSON.stringify(first));
+  assert.equal((await json('GET', url(7))).body.queued, true);
+  for (const i of all) assert.equal((await json('DELETE', url(i))).body.state, 'none');
+  assert.equal((await json('POST', url(7))).body.state, 'running'); // wanted again while the old one still cleans up
+  assert.ok((await finished(url(7))).url);
+  for (const i of all.slice(0, 7)) assert.equal((await json('GET', url(i))).body.state, 'none');
+  assert.deepEqual(fs.readdirSync(path.join(data, '.cache', 'smooth')).filter((f) => /part/i.test(f)), []);
+});
+
 test('exports: H.264, HEVC, GIF, PNG frames and sound', { timeout: 300_000 }, async () => {
   const canvas = { w: 320, h: 180, fps: 30 };
   const audio = [{ media: 'clip.mp4', in: 0, start: 0, dur: 1, volume: 100, denoise: true }];

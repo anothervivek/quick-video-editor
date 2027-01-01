@@ -110,6 +110,7 @@ test('errors say what is wrong', async () => {
   try { assert.match(await run({ range: { from: 0, to: 1 } }), /landscape\.mp4/); } finally { fs.renameSync(file + '.away', file); }
   // The encoder can't write (full or read-only disk): its own words, not "Upload interrupted".
   if (process.platform !== 'win32') {
+    await gone(); // the export before this one still deletes its half file
     fs.chmodSync(exportsDir, 0o555);
     try { assert.match(await run({ range: { from: 0, to: 1 } }), /Permission denied/); } finally { fs.chmodSync(exportsDir, 0o755); }
   }

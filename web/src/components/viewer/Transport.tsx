@@ -14,6 +14,7 @@ import { ExposureMenu, ExposureOptions, useColorKeys } from '../color/ScopesPane
 import { toggleScopes, useScopePrefs } from '../../lib/color/scopeState';
 import { shortcutLabel } from '../../lib/keymap';
 import { useSettings } from '../../lib/settings';
+import { playStats, usePlayStats } from '../../lib/playstats';
 
 /** A button with a pop-up menu above it; closes on outside click or after a pick. */
 export function Dropdown({ label, title, className, children }: { label: ReactNode; title: string; className?: string; children: (close: () => void) => ReactNode }) {
@@ -134,6 +135,7 @@ function ViewMenu() {
   const grid = useView((s) => s.grid);
   const safe = useView((s) => s.safe);
   const safePlatform = useView((s) => s.safePlatform);
+  const numbers = usePlayStats((s) => s.on);
   const vertical = useEditor((s) => s.project.canvas.h > s.project.canvas.w * 1.2);
   const label = ZOOMS.find((z) => z.value === zoom)?.label ?? 'Fit';
   return (
@@ -153,7 +155,8 @@ function ViewMenu() {
               <button key={q.value} className={quality === q.value ? 'on' : ''} onClick={() => setQuality(q.value)} title={q.hint}>{q.label}</button>
             ))}
           </div>
-          <div className="menu-hint">Lower quality plays heavy edits more smoothly. Export is always full quality.</div>
+          <div className="menu-hint">Auto draws what your screen can show. Export is always full quality.</div>
+          <label className="menu-check"><input type="checkbox" checked={numbers} onChange={(e) => playStats.set({ on: e.target.checked, live: null })} /> Show what slows it down</label>
           <div className="menu-title">Guides</div>
           <label className="menu-check"><input type="checkbox" checked={grid} onChange={(e) => setOverlay('grid', e.target.checked)} /> Rule-of-thirds grid</label>
           <label className="menu-check"><input type="checkbox" checked={safe} onChange={(e) => setOverlay('safe', e.target.checked)} /> Safe zones for social apps</label>

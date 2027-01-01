@@ -13,6 +13,7 @@ import './tools-transcript';
 import './tools-versions';
 import './tools-color';
 import './tools-review';
+import './tools-fx';
 
 export { manifest, runTool, allTools } from './registry';
 export { activity } from './activity';

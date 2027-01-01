@@ -17,10 +17,11 @@ import { writeAtomic } from '../files.js';
 import { MEDIA_EXT } from '../media.js';
 import { createBridge } from './bridge.js';
 import { promptList, getPrompt } from './prompts.js';
-import { appDataDir, discoveryFile, writeDiscovery, clearDiscovery } from './discovery.mjs';
+import { appDataDir, discoveryFile, writeDiscovery, clearDiscovery, writeAbout } from './discovery.mjs';
 import { readSettings, settingsEvents } from '../settings.js';
 
-export const SERVER_NAME = 'quick-video-editor';
+// A build that sits beside the real app (electron/main.mjs) is set up under its own name.
+export const SERVER_NAME = process.env.QVE_BESIDE ? 'quick-video-editor-fx' : 'quick-video-editor';
 
 /** The MCP library takes a fifth of a second to load, so it waits until an assistant connects. */
 let sdk = null;
@@ -38,16 +39,18 @@ const INSTRUCTIONS = `Quick Video Editor is a desktop video editor that is open 
 - Look at your work: render_frame returns the composed frame at a time; render_contact_sheet shows several.
 - Library ids (effects, transitions, text looks, templates, layouts, audio effects, export presets) come from the list_* tools; don't guess them.
 - Long jobs (captions, filler-word cuts, auto reframe, stabilize, export) report progress; if a job is still running when the tool returns, poll get_job_status / get_export_status with the job id.
+- Any look, transition or generated scene the libraries don't have can be written as a shader: read shader_guide, then create_shader. Its params are sliders the user can change and keyframe.
+- Many edits at once: apply_edit runs a list of tool calls as one undo step (all or nothing); set_keyframes_batch takes beat times and sampled curves.
 - Local files are brought in with import_media (absolute paths); they are copied into the editor's media folder.`;
 
 const LEAN_NOTE = `
-- Only the core tools are listed. Many more exist (color, audio mixing, keyframes, transcript editing, multicam, templates, versions, review, projects): find_tools searches them, run_tool runs one.`;
+- Only the core tools are listed. Many more exist (color, audio mixing, keyframes, shaders, comparing with a reference, transcript editing, multicam, templates, versions, review, projects): find_tools searches them, run_tool runs one.`;
 
 /** Tools always listed in lean mode: enough for most edits. */
 const CORE = [
   'describe_timeline', 'get_clip', 'list_media', 'import_media', 'add_to_timeline', 'split_clip', 'trim_clip', 'move_clip',
   'delete_clips', 'set_clip_properties', 'add_text', 'apply_effect', 'apply_transition', 'generate_captions', 'remove_silences',
-  'shorten_pauses', 'render_frame', 'export', 'get_export_status', 'get_job_status', 'seek', 'undo',
+  'shorten_pauses', 'create_shader', 'set_keyframes_batch', 'apply_edit', 'render_frame', 'export', 'get_export_status', 'get_job_status', 'seek', 'undo',
 ];
 
 /** One compact line per tool: name(arg*, arg?) - first sentence. */
@@ -191,12 +194,14 @@ const clientLabel = (info) => {
 export function registerMcp(app, { onNeedWindow } = {}) {
   let token = readToken();
   let port = 0;
+  // Snapshot runs (development aid) don't announce themselves unless told where.
+  const announce = !process.env.QVE_SNAPSHOT || !!process.env.QVE_MCP_DISCOVERY;
   const sessions = new Map(); // id -> { transport, server, client, connectedAt, lastSeen, calls }
   const recent = []; // last tool calls, newest first
 
   const toolsChanged = () => { for (const s of sessions.values()) s.server.sendToolListChanged().catch(() => {}); };
-  const bridge = createBridge({ onNeedWindow, onManifest: toolsChanged });
-  settingsEvents.on('change', (next, prev) => { if ((next.mcpLean !== false) !== (prev.mcpLean !== false)) toolsChanged(); });
+  const bridge = createBridge({ onNeedWindow, onManifest: (changed) => { describe(); if (changed) toolsChanged(); } });
+  settingsEvents.on('change', (next, prev) => { if ((next.mcpLean !== false) !== (prev.mcpLean !== false)) { describe(); toolsChanged(); } });
 
   // ---- request checks
   /** The editor page's own calls (same origin, right host; security.js checks every route already). */
@@ -218,11 +223,11 @@ export function registerMcp(app, { onNeedWindow } = {}) {
   const NATIVE = [{
     name: 'import_media',
     title: 'Import media files',
-    description: 'Copy local video, photo or audio files into the editor\'s media library (the same as File → Import). Paths must be absolute (~ is allowed). Optionally put them on the timeline: videos and photos go one after another at the end of the main video track, audio at `start`. Returns the media names to use with other tools.',
+    description: 'Copy local video, photo, audio or 3D model (.glb) files into the editor\'s media library (the same as File → Import). Paths must be absolute (~ is allowed). Optionally put them on the timeline: videos, photos and 3D models go one after another at the end of the main video track, audio at `start`. Returns the media names to use with other tools.',
     inputSchema: {
       type: 'object',
       properties: {
-        paths: { type: 'array', items: { type: 'string' }, minItems: 1, description: 'Absolute paths of local files (.mp4, .mov, .png, .jpg, .mp3, .wav, .m4a, ...)' },
+        paths: { type: 'array', items: { type: 'string' }, minItems: 1, description: 'Absolute paths of local files (.mp4, .mov, .png, .jpg, .mp3, .wav, .m4a, .glb, ...)' },
         add_to_timeline: { type: 'boolean', description: 'Also add them to the timeline (default false)' },
         start: { type: 'number', minimum: 0, description: 'Timeline time for audio files when add_to_timeline is true (default: playhead)' },
       },
@@ -251,16 +256,27 @@ export function registerMcp(app, { onNeedWindow } = {}) {
     },
   }];
 
-  async function allToolDefs() {
-    const m = (await bridge.freshManifest()) ?? await bridge.waitManifest();
-    const page = (m?.tools ?? []).filter((t) => !NATIVE.some((n) => n.name === t.name));
-    return [...NATIVE.map(({ run, ...t }) => t), ...page];
-  }
+  const toolDefs = (m) => [...NATIVE.map(({ run, ...t }) => t), ...(m?.tools ?? []).filter((t) => !NATIVE.some((n) => n.name === t.name))];
+  const allToolDefs = async () => toolDefs((await bridge.freshManifest()) ?? await bridge.waitManifest());
   const lean = () => readSettings().mcpLean !== false;
-  async function listTools() {
-    const all = await allToolDefs();
-    if (!lean()) return all;
-    return [...all.filter((t) => CORE.includes(t.name)), ...META];
+  const listed = (all) => (lean() ? [...all.filter((t) => CORE.includes(t.name)), ...META] : all);
+
+  const serverInfo = { name: SERVER_NAME, title: 'Quick Video Editor', version: VERSION };
+  const greeting = () => ({ capabilities: { tools: { listChanged: true }, resources: {}, prompts: {} }, instructions: INSTRUCTIONS + (lean() ? LEAN_NOTE : '') });
+
+  /** Leave these answers for the stdio bridge, which gives them while the editor is closed. */
+  function describe() {
+    if (!announce || !bridge.manifest) return;
+    try {
+      writeAbout({ app: VERSION, answers: {
+        initialize: { ...greeting(), serverInfo },
+        'tools/list': { tools: listed(toolDefs(bridge.manifest)) },
+        'prompts/list': { prompts: promptList() },
+        'resources/list': { resources: SAMPLE_RESOURCES },
+      } });
+    } catch (err) {
+      console.error('MCP: could not write what the editor can do:', err.message);
+    }
   }
 
   async function findTools(args) {
@@ -283,13 +299,10 @@ export function registerMcp(app, { onNeedWindow } = {}) {
   }
 
   function makeServer(session, { Server, CallToolRequestSchema, GetPromptRequestSchema, ListPromptsRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema }) {
-    const server = new Server(
-      { name: SERVER_NAME, title: 'Quick Video Editor', version: VERSION },
-      { capabilities: { tools: { listChanged: true }, resources: {}, prompts: {} }, instructions: INSTRUCTIONS + (lean() ? LEAN_NOTE : '') },
-    );
+    const server = new Server(serverInfo, greeting());
     server.oninitialized = () => { session.client = clientLabel(server.getClientVersion()); };
 
-    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: await listTools() }));
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: listed(await allToolDefs()) }));
 
     server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
       const { name, arguments: args = {} } = req.params;
@@ -384,7 +397,7 @@ export function registerMcp(app, { onNeedWindow } = {}) {
       tools: (bridge.manifest?.tools?.length ?? 0) + NATIVE.length,
       lean: lean(),
       tokens: (() => {
-        const all = [...NATIVE.map(({ run, ...t }) => t), ...(bridge.manifest?.tools ?? []).filter((t) => !NATIVE.some((n) => n.name === t.name))];
+        const all = toolDefs(bridge.manifest);
         const est = (list) => Math.round(JSON.stringify(list).length / 3.6);
         return { full: est(all), lean: est([...all.filter((t) => CORE.includes(t.name)), ...META]) };
       })(),
@@ -410,8 +423,6 @@ export function registerMcp(app, { onNeedWindow } = {}) {
   });
 
   // ---- discovery file
-  // Snapshot runs (development aid) don't announce themselves unless told where.
-  const announce = !process.env.QVE_SNAPSHOT || !!process.env.QVE_MCP_DISCOVERY;
   function publish() {
     if (!announce || !port) return;
     try {

@@ -45,7 +45,13 @@ Clip fields beyond the basics (all optional in saved files, filled by `normalize
 
 Track types: `media` (video/image/sticker clips), `text`, `audio`, `effect` (effect clips: adjustment
 layers that apply an effect or adjustment to everything below them).
-Clip kinds: `video`, `image`, `text`, `audio`, `sticker` (built-in art, `sticker: id`), `effect` (`effect: {id, params}`).
+Clip kinds: `video`, `image`, `text`, `audio`, `sticker` (built-in art, `sticker: id`), `effect` (`effect: {id, params}`), `model` (a .glb file, `model: ModelLook`).
+
+3D models: `server/glb.js` checks a file on import, `web/src/lib/model/model.worker.ts` reads it (`glb.ts`) and cuts it into pieces (`chunks.ts`),
+`model/draw.ts` draws it in the Renderer's context (own depth and 4x antialiasing), `lib/model3d.ts` keeps the files and decides what to draw.
+`ModelLook` (project.ts) is the whole look; its optional fields and their values without them are in `MODEL_MORE`. The cut follows seed, `part` (what bends, always cut off)
+and `pieces` (a list of seed points in the file's coordinates instead of the seed); each combination is cut once and kept. Everything else is a uniform, so any number can move.
+Not supported: Draco and meshopt compression, normal maps, animation. The page draws the thumbnail once and stores it with `PUT /api/media/:name/thumb`.
 
 Project: `canvas.bgMode: 'color' | 'blur' | 'image'`, `canvas.bgBlur` (0..100), `canvas.bgImage`, `markers: [{t, color, note}]`.
 
@@ -97,6 +103,13 @@ Project: `canvas.bgMode: 'color' | 'blur' | 'image'`, `canvas.bgBlur` (0..100), 
 - No copied CapCut art, names of their presets, or assets: the UI and presets are ours.
 - `npx tsc --noEmit -p .` must pass; check visually with the Electron snapshot aid
   (`QVE_SNAPSHOT=/abs/out.png QVE_SNAPSHOT_JS='…' PORT=53xx QVE_DATA=/scratch/dir npx electron .`, after `npx vite build`).
+
+## Shader Lab, packs and the beat grid
+
+- `web/src/lib/fx/`: pure helpers (`keyfit` curves to few keyframes, `beats`, `check` definitions, `pack` .qvfx files, `ops` on a project, `values`, `compare`)
+  and the Lab's state (`lab.ts`), its preview (`lab-preview.ts`: a tiny project through the real compositor) and "My shaders" (`library.ts`, `<data>/shaders.json`, server/shaders.js).
+- The Lab (`web/src/components/fx/`) saves a project shader as you type whenever it compiles; text that doesn't is a draft until it does.
+- `canvas.beat` is the tempo. `beat-view.ts` gives edits the beats to snap to (a setting of the window, not the project).
 
 ## App shell (settings, shortcuts, exports, home)
 

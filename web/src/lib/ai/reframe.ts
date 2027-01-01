@@ -13,8 +13,8 @@
 
 import { createStore, useStore } from '../store';
 import { editor, setProject, toast } from '../editor';
-import { Canvas, Clip, DEFAULT_CROP, Keyframe, Project, canvasFor } from '../project';
-import { localTimeOf } from '../anim';
+import { Canvas, Clip, DEFAULT_CROP, Keyframe, Project, canvasFor, clipDur, remapped } from '../project';
+import { localTimeOf, sourceSpan, sourceTimeAt } from '../anim';
 import { stabUrl } from '../stabilize';
 import { api } from '../api';
 import { loadFaceDetector, loadObjectDetector, pixelCanvas } from './vision';
@@ -182,7 +182,7 @@ async function reframeClip(c: Clip, canvas: { w: number; h: number }, opts: Refr
     await handle(0, new Uint8Array(det.ctx.getImageData(0, 0, w, h).data.buffer));
   } else {
     const stab = c.stabilize !== 'off' && stabUrl(c) ? c.stabilize : null;
-    const a = Math.min(c.in, c.out), b = Math.max(c.in, c.out);
+    const { from: a, to: b } = sourceSpan(c);
     const srcFps = Math.min(60, item.fps || 30);
     // Every `step`-th source frame (reading at the source rate keeps each frame's time exact).
     const fps = Math.round(srcFps);
@@ -193,12 +193,21 @@ async function reframeClip(c: Clip, canvas: { w: number; h: number }, opts: Refr
       if (cancelFlag) throw new Error('canceled');
       if (i % step) return;
       const src = a + i / fps;
-      await handle(c.freeze ? 0 : localTimeOf(c, src), rgba);
+      await handle(c.freeze ? 0 : remapped(c) ? src : localTimeOf(c, src), rgba);
       report(Math.min(1, (i / step + 1) / total));
       if ((i / step) % 3 === 0) await new Promise((r) => setTimeout(r, 0));
     }, abort.signal);
   }
   aims.sort((p, q) => p.t - q.t);
+  if (remapped(c) && aims.length) {
+    // Time keyframes show a moment of the source once, twice or never: what was found, along the clip.
+    const seen = aims.splice(0);
+    for (let t = 0, dur = clipDur(c); t <= dur; t += 1 / DETECT_FPS) {
+      const src = sourceTimeAt(c, t);
+      const near = seen.reduce((m, x) => (Math.abs(x.t - src) < Math.abs(m.t - src) ? x : m));
+      aims.push({ ...near, t });
+    }
+  }
   const center = { x: 0.5, y: 0.5 };
   if (!aims.length) aims.push({ t: 0, ...center });
   const path = cameraPath(aims, win.fw, win.fh, opts.follow);

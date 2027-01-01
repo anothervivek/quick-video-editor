@@ -21,6 +21,7 @@ import { addJob, findJob, publicJob } from './jobs.js';
 import { buildAudio } from './audio.js';
 import { videoCodecArgs } from './export.js';
 import { pickEncoder, encoderLabel } from './encoders.js';
+import { previewOutput } from './previews.js';
 
 const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
 const f4 = (v) => num(v).toFixed(4);
@@ -87,7 +88,9 @@ export async function startRenderExport(body) {
   const duration = Math.max(0.05, num(body?.duration));
   if (spec.video && !(W >= 2 && H >= 2 && W <= 8192 && H <= 8192)) throw fail(400, 'Canvas size must be between 2 and 8192');
 
-  const outPath = uniquePath(DIRS.exports, (output.name || 'Edit') + (spec.sequence ? ' frames' : ''), spec.ext);
+  // A rendered preview isn't one of the user's exports: it goes to the cache.
+  const preview = output.preview ? previewOutput(output.preview) : null;
+  const outPath = preview?.part ?? uniquePath(DIRS.exports, (output.name || 'Edit') + (spec.sequence ? ' frames' : ''), spec.ext);
   if (spec.sequence) fs.mkdirSync(outPath, { recursive: true });
   // Keep the alpha channel when the edit has a transparent canvas (else the frames are opaque).
   const alpha = !!spec.alpha && !!output.alpha;
@@ -96,7 +99,7 @@ export async function startRenderExport(body) {
   const expectedFrames = spec.video ? Math.max(1, Math.round(duration * fps)) : 0;
   const withAudio = format !== 'gif' && (!spec.video || !output.mute);
   const audio = withAudio
-    ? await buildAudio(body?.audio, { duration, firstInput: spec.video ? 1 : 0, fill: !spec.video })
+    ? await buildAudio(body?.audio, { duration, firstInput: spec.video ? 1 : 0, fill: !spec.video, softClip: body?.softClip })
     : { inputs: [], filters: [], label: null };
   const encoder = format === 'h264' || format === 'hevc' ? await pickEncoder(format, W, H) : null;
 
@@ -187,7 +190,7 @@ export async function startRenderExport(body) {
         '-map', '[vout]', ...audioMap(aCodec),
         ...videoCodecArgs(format, output.quality, W - (W % 2), H - (H % 2), fps, encoder, output.bitrate),
         '-t', f4(duration), ...BT709,
-        ...(format === 'prores' ? [] : ['-movflags', '+faststart']), outPath],
+        ...(preview ? ['-g', '10'] : []), ...(format === 'prores' ? [] : ['-movflags', '+faststart']), outPath],
     }];
   } else {
     const aCodec = format === 'mp3'
@@ -210,14 +213,19 @@ export async function startRenderExport(body) {
         job._stdin = null;
         stopTimer();
       }
+      if (job.status === 'running') await preview?.done();
       if (job.status === 'running') Object.assign(job, { status: 'done', phase: 'done', progress: 1 });
     } catch (err) {
       if (job.status === 'running') Object.assign(job, { status: 'error', error: job.error || err.message });
     } finally {
       stopTimer();
       job._stdin = null;
-      if (job.status !== 'done') fs.rmSync(outPath, { force: true, recursive: !!spec.sequence }); // a PNG sequence is a folder we made
+      audio.cleanup?.();
       if (job._tmp) fs.rmSync(job._tmp, { recursive: true, force: true });
+      if (job.status !== 'done') {
+        // A PNG sequence is a folder we made. A folder that became read-only keeps the half file.
+        try { fs.rmSync(outPath, { force: true, recursive: !!spec.sequence }); } catch (err) { console.error(`Could not remove ${job.fileName}: ${err.message}`); }
+      }
       if (job.status === 'error') console.error(`Render export ${job.fileName}: ${job.error}`);
     }
   })();

@@ -2,10 +2,10 @@
 // the playhead, and how a gesture turns into clip values (keyframe-aware).
 
 import type { MediaItem } from '../../lib/api';
-import { applyKeyframes, hasKeyframes, withKeyframe } from '../../lib/anim';
+import { applyKeyframes, hasKeyframes, withKeyframe, setPath } from '../../lib/anim';
 import { resolvedBox } from '../../lib/compose';
 import { rawSourceSize } from '../../lib/layout';
-import { Box, Canvas, Clip, Crop, DEFAULT_CROP, Project, clipEnd, layerBox, visibleAt } from '../../lib/project';
+import { Box, Canvas, Clip, Crop, DEFAULT_CROP, DEFAULT_MODEL, Project, clipEnd, layerBox, visibleAt } from '../../lib/project';
 
 export type Pt = { x: number; y: number };
 
@@ -35,7 +35,7 @@ export function bounds(b: Box) {
 }
 
 /** Can this clip be picked and transformed on the canvas? */
-export const isLayer = (c: Clip) => c.kind === 'video' || c.kind === 'image' || c.kind === 'text' || c.kind === 'sticker';
+export const isLayer = (c: Clip) => c.kind === 'video' || c.kind === 'image' || c.kind === 'text' || c.kind === 'sticker' || c.kind === 'model' || c.kind === 'shader';
 
 /** Layers under the playhead (inside their own time span), bottom first. */
 export function layersAt(p: Project, t: number): Clip[] {
@@ -46,13 +46,6 @@ export const boxAt = (c: Clip, t: number, canvas: Canvas, media: MediaItem[]) =>
 
 /** The clip's values at the playhead (keyframes applied). */
 export const valuesAt = (c: Clip, t: number) => applyKeyframes(c, t - c.start);
-
-function setPath<T>(obj: T, path: string, v: number): T {
-  const [head, ...rest] = path.split('.');
-  const o = obj as Record<string, unknown>;
-  if (!rest.length) return { ...o, [head]: v } as T;
-  return { ...o, [head]: setPath((o[head] ?? {}) as object, rest.join('.'), v) } as T;
-}
 
 /**
  * Write numeric clip properties from a canvas gesture. A property that has
@@ -67,6 +60,16 @@ export function writeProps(c: Clip, t: number, fps: number, values: Record<strin
     else out = setPath(out, path, v);
   }
   return kf === c.kf ? out : { ...out, kf };
+}
+
+/** Where a layer can be grabbed: its box, but for a 3D model only the part around the model, not the empty canvas. */
+export function grabBoxAt(c: Clip, t: number, canvas: Canvas, media: MediaItem[]): Box {
+  const b = boxAt(c, t, canvas, media);
+  if (c.kind !== 'model') return b;
+  const m = { ...DEFAULT_MODEL, ...valuesAt(c, t).model };
+  const r = m.dist > 1.05 ? 1 / Math.tan((Math.min(170, Math.max(1, m.fov)) * Math.PI) / 360) / Math.sqrt(m.dist * m.dist - 1) : Infinity; // of half the shorter side
+  const size = Math.min(b.w, b.h) * r;
+  return { ...b, w: Math.min(b.w, size), h: Math.min(b.h, size) };
 }
 
 export const anyKeyframed = (c: Clip, paths: string[]) => paths.some((p) => hasKeyframes(c, p));

@@ -54,8 +54,8 @@ interface KfSliderProps {
 
 /** A Slider for a keyframeable clip property. */
 export function KfSlider({ clip, path, label, min, max, step, defaultValue, format, view, display }: KfSliderProps) {
-  const k = useKeyframed(clip, path);
   const [to, from] = view ?? [(v: number) => v, (n: number) => n];
+  const k = useKeyframed(clip, path, defaultValue === undefined ? 0 : from(defaultValue));
   return (
     <Slider
       label={label}
@@ -87,7 +87,7 @@ export function KeyframeStrip({ clip, paths, title = 'Keyframes' }: { clip: Clip
   for (const p of paths) for (const k of clip.kf?.[p] ?? []) times.set(Math.round(k.t * fps), k.t);
   if (!times.size) return null;
   const sorted = [...times.values()].sort((a, b) => a - b);
-  const local = localTime(clip, time);
+  const local = localTime(clip, time, paths[0]);
   const half = 0.5 / fps;
   const here = paths.flatMap((p) => (clip.kf?.[p] ?? []).filter((k) => Math.abs(k.t - local) < half).map((k) => ({ p, k })));
   const ease = here[0]?.k.ease ?? null;

@@ -16,7 +16,7 @@ const adjustFor = (f: FilterRef, amount = 100): ClipAdjust => ('look' in f ? wit
 
 /** What a filter covers when it lands at time t: the shot there (on `track` if it has one), or 3 s where there is none. */
 export function filterSpan(p: Project, t: number, track?: string | null): { start: number; dur: number } {
-  const at = p.clips.filter((c) => (c.kind === 'video' || c.kind === 'image' || c.kind === 'compound') && t >= c.start - 1e-4 && t < clipEnd(c) - 1e-3);
+  const at = p.clips.filter((c) => (c.kind === 'video' || c.kind === 'image' || c.kind === 'compound' || c.kind === 'shader' || c.kind === 'model') && t >= c.start - 1e-4 && t < clipEnd(c) - 1e-3);
   const order = new Map(p.tracks.map((x, i) => [x.id, i]));
   const shot = at.find((c) => c.track === track) ?? at.sort((a, b) => order.get(b.track)! - order.get(a.track)!)[0];
   return shot ? { start: shot.start, dur: clipDur(shot) } : { start: Math.max(0, t), dur: EFFECT_DURATION };

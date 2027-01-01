@@ -8,13 +8,16 @@ import { useEffect, useRef, useState } from 'react';
 import { Check, Crosshair, Loader2, Minus, Plus, Trash2, Undo2, X } from 'lucide-react';
 import { editor, toast, useEditor } from '../../lib/editor';
 import * as engine from '../../lib/engine';
-import { seek } from '../../lib/actions';
 import { createStore, useStore } from '../../lib/store';
 import { Clip, DEFAULT_CROP, clipEnd } from '../../lib/project';
 import { sourceTimeAt, applyKeyframes } from '../../lib/anim';
 import { resolvedBox } from '../../lib/compose';
 import { canvasToSrc, srcToCanvas } from '../../lib/ai/geometry';
 import { addPoint, picking, pointAt, refreshPickMask, setCutout, stopPicking } from '../../lib/ai/cutout';
+import { addStroke, brushing } from '../../lib/ai/brush';
+import { grayAt } from '../../lib/ai/bake';
+import type { Mask } from '../../lib/ai/bake';
+import { seek, updateClip } from '../../lib/actions';
 import { cancelTracking, trackMotion, trackState, useTrackState } from '../../lib/ai/tracking';
 import { canvasPoint } from './gesture';
 import './VisionOverlay.css';
@@ -50,24 +53,26 @@ const pickingClip = () => useStore(picking, (s) => s.clip);
 /** Everything the vision tools draw over the picture. Render inside the viewer's .frame. */
 export function VisionOverlay({ scale }: { scale: number }) {
   const cutClip = pickingClip();
+  const brushClip = useStore(brushing, (s) => s.clip);
   const track = useTrackPick();
-  useVisionPreview(cutClip, track?.follower ?? null);
+  useVisionPreview(cutClip, track?.follower ?? null, brushClip);
   if (cutClip) return <CutoutPick clipId={cutClip} scale={scale} />;
+  if (brushClip) return <CutoutBrush clipId={brushClip} scale={scale} />;
   if (track) return <TrackBox pick={track} scale={scale} />;
   return null;
 }
 
 /** While a tool is open: show the clip uncut (cutout) or hide the follower (tracking) in the preview. */
-function useVisionPreview(cutClip: string | null, follower: string | null) {
+function useVisionPreview(cutClip: string | null, follower: string | null, brushClip: string | null) {
   useEffect(() => {
-    if (!cutClip && !follower) return;
+    if (!cutClip && !follower && !brushClip) return;
     engine.pause();
     engine.setPreviewOverride((p) => ({
       ...p,
-      clips: p.clips.map((c) => (c.id === cutClip && c.cutout ? { ...c, cutout: { ...c.cutout, on: false } } : c.id === follower ? { ...c, opacity: 25, kf: withoutOpacity(c) } : c)),
+      clips: p.clips.map((c) => (c.id === cutClip && c.cutout ? { ...c, cutout: { ...c.cutout, on: false } } : c.id === brushClip ? { ...c, matte: { ...c.matte, use: 'effects' as const } } : c.id === follower ? { ...c, opacity: 25, kf: withoutOpacity(c) } : c)),
     }));
     return () => engine.setPreviewOverride(null);
-  }, [cutClip, follower]);
+  }, [cutClip, follower, brushClip]);
 }
 
 const withoutOpacity = (c: Clip) => { const kf = { ...c.kf }; delete kf.opacity; return kf; };
@@ -87,6 +92,34 @@ function useBarKeys(onDone: () => void, onCancel: () => void) {
 }
 
 // ---------------------------------------------------------------- cutout picking
+
+/** Tint what a mask keeps (source coords -> the clip's cropped, flipped box). */
+function useTint(tint: React.RefObject<HTMLCanvasElement | null>, mask: { data: Uint8Array; w: number; h: number } | null, clip: Clip | undefined, box: { w: number; h: number } | null, scale: number, time: number) {
+  useEffect(() => {
+    const cv = tint.current;
+    if (!cv || !clip || !box) return;
+    const W = Math.max(1, Math.round(box.w * scale)), H = Math.max(1, Math.round(box.h * scale));
+    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+    const ctx = cv.getContext('2d')!;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    if (!mask) return;
+    const m = document.createElement('canvas');
+    m.width = mask.w; m.height = mask.h;
+    const img = m.getContext('2d')!.createImageData(mask.w, mask.h);
+    for (let i = 0; i < mask.data.length; i++) {
+      const v = mask.data[i];
+      const o = i * 4;
+      img.data[o] = 32; img.data[o + 1] = 208; img.data[o + 2] = 218; img.data[o + 3] = v > 127 ? 120 : v < 48 ? 0 : (v - 48) * 1.5; // faint mask values stay clear
+    }
+    m.getContext('2d')!.putImageData(img, 0, 0);
+    const rc = applyKeyframes(clip, time - clip.start);
+    const cr = rc.crop ?? DEFAULT_CROP;
+    ctx.setTransform(rc.flipH ? -1 : 1, 0, 0, rc.flipV ? -1 : 1, rc.flipH ? W : 0, rc.flipV ? H : 0);
+    ctx.drawImage(m, cr.l * mask.w, cr.t * mask.h, (1 - cr.l - cr.r) * mask.w, (1 - cr.t - cr.b) * mask.h, 0, 0, W, H);
+  }, [mask, clip, box?.w, box?.h, scale, time]); // eslint-disable-line react-hooks/exhaustive-deps
+}
+
 
 function CutoutPick({ clipId, scale }: { clipId: string; scale: number }) {
   const clip = useEditor((s) => s.project.clips.find((c) => c.id === clipId));
@@ -116,30 +149,7 @@ function CutoutPick({ clipId, scale }: { clipId: string; scale: number }) {
   }, [time]);
 
   const box = clip ? resolvedBox(clip, time, canvas, media) : null;
-  // Tint the found object (mask in source coords -> the clip's cropped, flipped box).
-  useEffect(() => {
-    const cv = tint.current;
-    if (!cv || !clip || !box) return;
-    const W = Math.max(1, Math.round(box.w * scale)), H = Math.max(1, Math.round(box.h * scale));
-    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
-    const ctx = cv.getContext('2d')!;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, W, H);
-    if (!mask) return;
-    const m = document.createElement('canvas');
-    m.width = mask.w; m.height = mask.h;
-    const img = m.getContext('2d')!.createImageData(mask.w, mask.h);
-    for (let i = 0; i < mask.data.length; i++) {
-      const v = mask.data[i];
-      const o = i * 4;
-      img.data[o] = 32; img.data[o + 1] = 208; img.data[o + 2] = 218; img.data[o + 3] = v > 127 ? 120 : v < 48 ? 0 : (v - 48) * 1.5; // faint mask values stay clear
-    }
-    m.getContext('2d')!.putImageData(img, 0, 0);
-    const rc = applyKeyframes(clip, time - clip.start);
-    const cr = rc.crop ?? DEFAULT_CROP;
-    ctx.setTransform(rc.flipH ? -1 : 1, 0, 0, rc.flipV ? -1 : 1, rc.flipH ? W : 0, rc.flipV ? H : 0);
-    ctx.drawImage(m, cr.l * mask.w, cr.t * mask.h, (1 - cr.l - cr.r) * mask.w, (1 - cr.t - cr.b) * mask.h, 0, 0, W, H);
-  }, [mask, clip, box?.w, box?.h, scale, time]); // eslint-disable-line react-hooks/exhaustive-deps
+  useTint(tint, mask, clip, box, scale, time);
 
   if (!clip || !box) return null;
   const inClip = time >= clip.start && time < clipEnd(clip);
@@ -184,6 +194,80 @@ function CutoutPick({ clipId, scale }: { clipId: string; scale: number }) {
         <button className="btn ghost sm" onClick={undo} disabled={!cut?.points.length} title="Undo the last click"><Undo2 size={13} /></button>
         <button className="btn ghost sm" onClick={clear} disabled={!cut?.points.length} title="Start over"><Trash2 size={13} /></button>
         <button className="btn primary sm" onClick={stopPicking} title="Done (Enter)"><Check size={13} /> Done</button>
+      </div>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------- fixing a cutout with a brush
+
+function CutoutBrush({ clipId, scale }: { clipId: string; scale: number }) {
+  const clip = useEditor((s) => s.project.clips.find((c) => c.id === clipId));
+  const time = useEditor((s) => s.time);
+  const canvas = useEditor((s) => s.project.canvas);
+  const media = useEditor((s) => s.media);
+  const { add, size } = useStore(brushing, (s) => s);
+  const tint = useRef<HTMLCanvasElement>(null);
+  const [mask, setMask] = useState<Mask | null>(null);
+  const [line, setLine] = useState<{ pts: { x: number; y: number }[]; add: boolean } | null>(null);
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  const done = () => brushing.set({ clip: null });
+  useBarKeys(done, done);
+  const inClip = !!clip && time >= clip.start && time < clipEnd(clip);
+  useEffect(() => {
+    let live = true;
+    if (clip && inClip) grayAt(clip, time - clip.start).then((m) => { if (live) setMask(m); }); else setMask(null);
+    return () => { live = false; };
+  }, [clip, time, inClip]);
+  const box = clip ? resolvedBox(clip, time, canvas, media) : null;
+  useTint(tint, mask, clip, box, scale, time);
+  if (!clip || !box) return null;
+  const strokes = clip.matte?.strokes ?? [];
+  // The brush in canvas pixels, and what that is in the source.
+  const { width, height } = media.find((m) => m.name === clip.media) ?? { width: 1, height: 1 };
+  const c0 = canvasToSrc(clip, time, box.cx, box.cy, canvas, media), c1 = canvasToSrc(clip, time, box.cx + 100, box.cy, canvas, media);
+  const perPx = Math.hypot((c1.u - c0.u) * width, (c1.v - c0.v) * height) / 100 / Math.max(width, height); // share of the longer side per canvas pixel
+  const wide = (size / Math.max(1e-6, perPx)) * scale;
+
+  const down = (e: React.PointerEvent) => {
+    e.stopPropagation();
+    if (e.button !== 0) return;
+    if (!inClip) { toast('Move the playhead over the clip to paint on it'); return; }
+    const el = e.currentTarget as HTMLElement, keep = add !== e.altKey;
+    const pts = [canvasPoint(e, el, scale)];
+    setLine({ pts: [...pts], add: keep });
+    const move = (ev: PointerEvent) => { pts.push(canvasPoint(ev, el, scale)); setLine({ pts: [...pts], add: keep }); };
+    const up = () => {
+      window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
+      setLine(null);
+      const now = editor.get().project.clips.find((c) => c.id === clipId);
+      if (now) addStroke(now, time, pts.flatMap((p) => { const { u, v } = canvasToSrc(now, time, p.x, p.y, canvas, media); return [u, v]; }), size / 2, keep).catch((err) => toast((err as Error).message));
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  const set = (list: typeof strokes) => updateClip(clipId, { matte: { ...clip.matte, strokes: list.length ? list : undefined } });
+  const pts = line?.pts.map((p) => `${p.x * scale},${p.y * scale}`).join(' ');
+  return (
+    <>
+      <div className={'vision-layer brush' + (add ? '' : ' removing')} onPointerDown={down} onPointerMove={(e) => setAt(canvasPoint(e, e.currentTarget as HTMLElement, scale))} onPointerLeave={() => setAt(null)}>
+        <canvas ref={tint} className="vision-tint" style={{ left: (box.cx - box.w / 2) * scale, top: (box.cy - box.h / 2) * scale, width: box.w * scale, height: box.h * scale, transform: `rotate(${box.rot}deg)` }} />
+        <svg className="vision-stroke">
+          {line && <polyline points={line.pts.length > 1 ? pts : `${pts} ${pts}`} stroke={line.add ? '#20d0da' : '#ff5a5a'} strokeWidth={wide} />}
+          {at && <circle cx={at.x * scale} cy={at.y * scale} r={wide / 2} />}
+        </svg>
+      </div>
+      <div className="crop-bar vision-bar" onPointerDown={(e) => e.stopPropagation()}>
+        <span className="vision-hint">Paint what to {add ? 'keep' : 'take away'}. It follows the movement.</span>
+        <span className="tl-sep" />
+        <div className="crop-ratios">
+          <button className={add ? 'on' : ''} onClick={() => brushing.set({ add: true })} title="Paint adds to the cutout"><Plus size={12} /> Keep</button>
+          <button className={add ? '' : 'on'} onClick={() => brushing.set({ add: false })} title={keys('Paint takes away from the cutout (or hold ⌥)')}><Minus size={12} /> Remove</button>
+        </div>
+        <input type="range" aria-label="Brush size" title="Brush size" min={1} max={20} step={0.5} value={size * 100} onChange={(e) => brushing.set({ size: Number(e.target.value) / 100 })} style={{ width: 70 }} />
+        <button className="btn ghost sm" onClick={() => set(strokes.slice(0, -1))} disabled={!strokes.length} title="Undo the last stroke"><Undo2 size={13} /></button>
+        <button className="btn ghost sm" onClick={() => set([])} disabled={!strokes.length} title="Remove every stroke"><Trash2 size={13} /></button>
+        <button className="btn primary sm" onClick={done} title="Done (Enter)"><Check size={13} /> Done</button>
       </div>
     </>
   );

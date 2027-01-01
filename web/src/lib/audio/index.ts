@@ -5,7 +5,9 @@ import * as analysis from './analysis';
 import * as actions from './actions';
 import * as beats from './beats';
 import * as copies from '../audiofx';
+import * as voices from './voices';
+import * as moves from './moves';
 
-(window as unknown as { __qveAudio: unknown }).__qveAudio = { fx, mix, analysis, actions, beats, copies };
+(window as unknown as { __qveAudio: unknown }).__qveAudio = { fx, mix, analysis, actions, beats, copies, voices, moves };
 
-export { fx, mix, analysis, actions, beats, copies };
+export { fx, mix, analysis, actions, beats, copies, voices, moves };

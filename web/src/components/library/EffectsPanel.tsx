@@ -11,8 +11,12 @@ import { dnd } from '../Timeline';
 import { PanelHead } from './PanelHead';
 import { PreviewCard } from './PreviewCard';
 import { SampleToggle } from './SampleToggle';
+import { LabButton, MineCards, useLooks, useMine } from '../fx/MineCards';
+import { placeShader, swapLayer } from '../../lib/fx/lab';
 import './Library.css';
 import { keys } from '../../lib/platform';
+
+const FILM = 'Film looks';
 
 /** Effects library: live previews. Tap or drag one onto the timeline as a layer; with a layer selected, a tap swaps its effect. */
 export function EffectsPanel() {
@@ -27,7 +31,10 @@ export function EffectsPanel() {
   }, [selection, clips]);
   const def = effectById(layer?.effect?.id ?? '');
 
+  const mine = useMine(['effect', 'generator']), looks = useLooks(['effect', 'generator']);
   const q = query.trim().toLowerCase();
+  const myShown = mine.filter((d) => (!category || category === 'Mine') && (!q || d.name.toLowerCase().includes(q)));
+  const film = looks.filter((d) => (!category || category === FILM) && (!q || `${d.name} ${FILM}`.toLowerCase().includes(q)));
   const shown = LIBRARY_EFFECTS.filter((e) => (!category || e.category === category) && (!q || e.name.toLowerCase().includes(q) || e.category.toLowerCase().includes(q) || !!e.styles?.some((s) => s.name.toLowerCase().includes(q))));
   const groups = EFFECT_CATEGORIES.map((cat) => ({ cat, items: shown.filter((e) => e.category === cat) })).filter((g) => g.items.length);
 
@@ -36,6 +43,7 @@ export function EffectsPanel() {
   return (
     <>
       <PanelHead title="Effects">
+        <LabButton />
         <SampleToggle />
       </PanelHead>
       <div className="panel-body">
@@ -52,8 +60,22 @@ export function EffectsPanel() {
         </div>
         <div className="chips">
           <button className={category === null ? 'on' : ''} onClick={() => setCategory(null)}>All</button>
+          {mine.length > 0 && <button className={category === 'Mine' ? 'on' : ''} onClick={() => setCategory(category === 'Mine' ? null : 'Mine')}>Mine</button>}
+          {looks.length > 0 && <button className={category === FILM ? 'on' : ''} onClick={() => setCategory(category === FILM ? null : FILM)}>{FILM}</button>}
           {EFFECT_CATEGORIES.map((c) => <button key={c} className={category === c ? 'on' : ''} onClick={() => setCategory(category === c ? null : c)}>{c}</button>)}
         </div>
+        {myShown.length > 0 && (
+          <section className="lib-group">
+            {!category && <h3>Mine</h3>}
+            <MineCards list={myShown} on={layer?.effect?.id} onUse={(d, e) => (layer && !e.shiftKey && d.kind === 'effect' ? swapLayer(layer.id, d) : placeShader(d))} />
+          </section>
+        )}
+        {film.length > 0 && (
+          <section className="lib-group">
+            {!category && <h3>{FILM}</h3>}
+            <MineCards list={film} on={layer?.effect?.id} onUse={(d, e) => (layer && !e.shiftKey && d.kind === 'effect' ? swapLayer(layer.id, d) : placeShader(d))} />
+          </section>
+        )}
         {groups.map((g) => (
           <section key={g.cat} className="lib-group">
             {!category && <h3>{g.cat}</h3>}
@@ -73,7 +95,7 @@ export function EffectsPanel() {
             </div>
           </section>
         ))}
-        {!groups.length && <p className="hint inline">No effects match “{query}”.</p>}
+        {!groups.length && !myShown.length && !film.length && <p className="hint inline">No effects match “{query}”.</p>}
       </div>
     </>
   );

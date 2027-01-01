@@ -4,7 +4,7 @@
 // the export waits for exact values. Both use the same numbers.
 
 import { editor } from '../editor';
-import { Clip } from '../project';
+import { Clip, soundless } from '../project';
 import { fxRequest, sourceWindow } from '../audiofx';
 
 export interface Loudness { lufs: number; peak: number; truePeak: number }
@@ -14,7 +14,7 @@ const durOf = (c: Clip) => editor.get().media.find((m) => m.name === c.media)?.d
 
 /** Query naming the exact audio a clip plays: processed copy (or source) plus its window. */
 function windowQuery(c: Clip): { media: string; q: string } | null {
-  if (!c.media || c.freeze || (c.kind !== 'video' && c.kind !== 'audio')) return null;
+  if (!c.media || soundless(c) || (c.kind !== 'video' && c.kind !== 'audio')) return null;
   const d = durOf(c);
   const [a, b] = sourceWindow(c, d);
   const req = fxRequest(c, d);

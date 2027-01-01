@@ -7,7 +7,7 @@ import * as engine from './engine';
 import { TextClipSpec, textClipsFor } from './text-styles';
 import { insertTemplate, isTemplateId } from './templates';
 import {
-  Clip, ClipKind, Project, TextStyle, Track, TrackType, DEFAULT_TEXT,
+  Clip, ClipKind, Project, TextStyle, Track, TrackType, DEFAULT_MODEL, DEFAULT_TEXT,
   clipDur, clipEnd, clipsOn, collides, fpsOf, frameFloor, freeStart, insertTrack, newClip, newTrack, projectDuration, tidyProject, toFrame, trackAccepts, trackFor, uid,
 } from './project';
 import { applyLinkage, canCut, copiesOf, mainTrack, playhead, splitClipsAt } from './timeline-actions';
@@ -43,6 +43,7 @@ export function select(ids: string[], openLayer = false) {
   editor.set((s) => ({
     selection: ids,
     rightTab: openLayer ? 'clip' : s.rightTab,
+    selectedTransition: ids.length ? null : s.selectedTransition, // the clips' own panel shows, not the transition's
   }));
 }
 
@@ -50,6 +51,7 @@ export function select(ids: string[], openLayer = false) {
 
 const VIDEO_RE = /\.(mp4|mov|m4v|mkv|webm|avi|mts|mxf)$/i;
 const IMAGE_RE = /\.(png|jpe?g|webp)$/i;
+const MODEL_RE = /\.glb$/i;
 const AUDIO_RE = /\.(mp3|wav|m4a|aac|ogg|flac|aiff?|opus)$/i;
 
 /**
@@ -67,7 +69,7 @@ export async function importFiles(files: File[], target: 'auto' | 'media' | 'lut
     else if (IMAGE_RE.test(f.name)) {
       if (target === 'lut' || (target === 'auto' && (await looksLikeLut(f)))) luts.push(f);
       else media.push(f);
-    } else if (target !== 'lut' && (VIDEO_RE.test(f.name) || AUDIO_RE.test(f.name))) media.push(f);
+    } else if (target !== 'lut' && (VIDEO_RE.test(f.name) || AUDIO_RE.test(f.name) || MODEL_RE.test(f.name))) media.push(f);
     else skipped++;
   }
   if (skipped) toast(`Skipped ${skipped} unsupported file${skipped > 1 ? 's' : ''}`);
@@ -157,16 +159,19 @@ export async function removeMedia(item: MediaItem, used = editor.get().project.c
 
 // ---------------------------------------------------------------- adding clips
 
+/** The kind of clip a file makes. */
+export const clipKindOf = (item: Pick<MediaItem, 'kind'>): ClipKind => (item.kind === 'audio' || item.kind === 'image' || item.kind === 'model' ? item.kind : 'video');
+
 function clipForMedia(item: MediaItem, track: string, start: number, fps: number): Clip {
-  const kind: ClipKind = item.kind === 'audio' ? 'audio' : item.kind === 'image' ? 'image' : 'video';
+  const kind = clipKindOf(item);
   // Whole frames, so the clip after it starts on one too. The leftover (under a frame) can't show anyway.
-  const dur = kind === 'image' ? toFrame(IMAGE_DURATION, fps) : frameFloor(item.duration, fps) || item.duration;
-  return newClip(kind, track, start, dur, { media: item.name });
+  const dur = kind === 'image' || kind === 'model' ? toFrame(IMAGE_DURATION, fps) : frameFloor(item.duration, fps) || item.duration;
+  return newClip(kind, track, start, dur, { media: item.name, ...(kind === 'model' ? { model: { ...DEFAULT_MODEL } } : {}) });
 }
 
 /** Match the canvas to the first visual clip while the user hasn't chosen a size. */
 export function adoptCanvas(p: Project, item: MediaItem): Project {
-  if (!p.canvas.auto || item.kind === 'audio' || p.clips.some((c) => c.kind === 'video' || c.kind === 'image')) return p;
+  if (!p.canvas.auto || item.kind === 'audio' || item.kind === 'model' || p.clips.some((c) => c.kind === 'video' || c.kind === 'image')) return p;
   const even = (n: number) => Math.max(2, Math.round(n / 2) * 2);
   return { ...p, canvas: { ...p.canvas, w: even(item.width), h: even(item.height), fps: item.fps ? Math.round(item.fps * 1000) / 1000 : p.canvas.fps } };
 }
@@ -182,21 +187,22 @@ function placeOnFreeTrack(p: Project, type: TrackType, start: number, dur: numbe
 /**
  * Add media to the timeline. Without a drop position, video and images go to
  * the end of the main (bottom) video track and audio goes to the playhead.
- * `at.track` may be a track id, null (any free track) or 'new'.
+ * `at.track` may be a track id, null (any free track) or 'new'. `at.exact` leaves a
+ * sound between frames: a hit on the beat is heard, not seen.
  */
-export function addMedia(item: MediaItem, at?: { track: string | null; start: number }) {
+export function addMedia(item: MediaItem, at?: { track: string | null; start: number; exact?: boolean }) {
   if (item.error) return toast(`Can't use ${item.name}: ${item.error}`);
   let clip: Clip | null = null;
   setProject((p0) => {
     let p = adoptCanvas(p0, item);
-    const type = trackFor(item.kind === 'audio' ? 'audio' : item.kind === 'image' ? 'image' : 'video');
+    const type = trackFor(clipKindOf(item));
     const probe = clipForMedia(item, '', 0, fpsOf(p));
     const dur = clipDur(probe);
     let track: string;
     let start: number;
     if (at) {
       const target = at.track ? p.tracks.find((t) => t.id === at.track) : undefined;
-      const s0 = Math.max(0, toFrame(at.start, fpsOf(p)));
+      const s0 = Math.max(0, at.exact && item.kind === 'audio' ? at.start : toFrame(at.start, fpsOf(p)));
       if (at.track === 'new') {
         const t = newTrack(type, p);
         p = insertTrack(p, t);

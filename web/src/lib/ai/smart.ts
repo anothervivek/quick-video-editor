@@ -4,7 +4,7 @@
 
 import { editor, setProject } from '../editor';
 import { select } from '../actions';
-import { Clip, Marker, Project, clipDur, clipEnd, fpsOf, toFrame, uid } from '../project';
+import { Clip, Marker, Project, clipDur, clipEnd, fpsOf, toFrame, uid, remapped } from '../project';
 import { localTimeOf, splitClip } from '../anim';
 import { aiApi, transcribe } from './api';
 import { isFiller } from './captions';
@@ -20,6 +20,7 @@ export function selectedSourceClip(kinds: Clip['kind'][] = ['video', 'audio']): 
   const c = sel.find((x) => kinds.includes(x.kind) && x.media);
   if (!c) throw new Error(`Select a ${kinds.join(' or ')} clip on the timeline first`);
   if (c.freeze) throw new Error('This clip is a freeze frame');
+  if (remapped(c)) throw new Error('This clip has a time remap, and no sound of its own');
   return c;
 }
 

@@ -11,14 +11,15 @@ import { GuideOverlay } from './viewer/Overlays';
 import { VisionOverlay } from './viewer/VisionOverlay';
 import { Transport } from './viewer/Transport';
 import { useViewerKeys } from './viewer/keys';
-import { useView, view } from './viewer/viewState';
+import { setQuality, setShownSize, useView, view } from './viewer/viewState';
+import { LoweredSign, PlayStats } from './viewer/PlayStats';
 import { renderFrame, saveFrame } from './viewer/snapshot';
 import { startCrop } from './viewer/CropOverlay';
 import './viewer/Viewer.css';
 import { ExposureBadge, ViewerScopesDock } from './color/ScopesPanel';
 
 // Player handles for automated checks (Electron snapshot runs) and the console.
-(window as unknown as { __qveViewer: unknown }).__qveViewer = { view, saveFrame, renderFrame, startCrop };
+(window as unknown as { __qveViewer: unknown }).__qveViewer = { view, setQuality, saveFrame, renderFrame, startCrop };
 
 export function Viewer() {
   const params = useEditor((s) => s.params);
@@ -103,6 +104,7 @@ export function Viewer() {
   const fit = Math.max(0, Math.min((stage.w - margin) / canvas.w, (stage.h - margin) / canvas.h));
   const scale = zoom === 'fit' ? fit : zoom / (window.devicePixelRatio || 1);
   const fw = canvas.w * scale, fh = canvas.h * scale;
+  useEffect(() => { if (!empty) setShownSize(Math.max(fw, fh) * (window.devicePixelRatio || 1)); }, [fw, fh, empty]);
   const panX = zoom === 'fit' ? 0 : pan.x, panY = zoom === 'fit' ? 0 : pan.y;
   const zoomed = zoom !== 'fit';
 
@@ -192,6 +194,8 @@ export function Viewer() {
         {!empty && preparing > 0 && <div className="stage-badge">Preparing preview…</div>}
         {cropping && <CropBar />}
         <ExposureBadge />
+        <LoweredSign />
+        <PlayStats />
         {zoomed && !cropping && (
           <button className="stage-zoom" onClick={() => view.set({ zoom: 'fit', pan: { x: 0, y: 0 } })} title="Back to fit">
             {Math.round((zoom as number) * 100)}% · Fit
@@ -211,7 +215,7 @@ function EmptyState() {
     <div className="empty">
       <button className="btn primary lg" onClick={() => input.current?.click()}><Plus /> Import media</button>
       <p>or drop videos, photos, music and LUTs anywhere</p>
-      <input ref={input} type="file" multiple accept="video/*,image/*,audio/*,.mov,.mkv,.cube" hidden onChange={(e) => { importFiles([...(e.target.files ?? [])]); e.target.value = ''; }} />
+      <input ref={input} type="file" multiple accept="video/*,image/*,audio/*,.mov,.mkv,.glb,.cube" hidden onChange={(e) => { importFiles([...(e.target.files ?? [])]); e.target.value = ''; }} />
     </div>
   );
 }

@@ -1,10 +1,12 @@
-import { useState } from 'react';
+import { ReactNode, useState } from 'react';
 import { ChevronDown, ChevronUp, GripVertical, Plus, Trash2 } from 'lucide-react';
 import { AudioFx, Clip } from '../../lib/project';
 import {
-  EQ_BANDS, EQ_PRESETS, FX_LIST, FxDef, FxParam, addFx, audioOf, defaultFxParams, fxDef, moveFx, removeFx, updateFx,
+  EQ_BANDS, EQ_PRESETS, FX_LIST, FxDef, FxParam, addFx, audioOf, defaultFxParams, fxDef, moveFx, removeFx, resetFx, updateFx,
 } from '../../lib/audio/fx';
+import { useEditor } from '../../lib/editor';
 import { Segmented, Slider, Switch } from '../Controls';
+import { KeyframeButton, KeyframeStrip, localTime, setValuesNow, useKeyframed, valueAt } from '../inspector/keyframes';
 import { Reset } from '../Icons';
 import { Popover, anchorOf, Anchor } from '../timeline/Popover';
 import { BAND_COLORS, EqCurve, fmtHz } from './EqCurve';
@@ -25,33 +27,51 @@ const fmt = (p: FxParam, v: number) => {
 };
 
 /** Frequency slider on a log scale (0 = off when the range starts at 0). */
-function FreqSlider({ p, value, onChange }: { p: FxParam; value: number; onChange: (v: number) => void }) {
+interface Keying { extra?: ReactNode; keyed?: boolean }
+function FreqSlider({ p, value, onChange, ...k }: { p: FxParam; value: number; onChange: (v: number) => void } & Keying) {
   const lo = Math.max(20, p.min), hi = p.max;
   const off = p.min === 0;
   const toPos = (v: number) => (off && v <= 0 ? 0 : (off ? 40 : 0) + ((Math.log(Math.max(lo, v)) - Math.log(lo)) / (Math.log(hi) - Math.log(lo))) * (off ? 960 : 1000));
   const fromPos = (x: number) => (off && x < 40 ? 0 : Math.round(Math.exp(Math.log(lo) + ((x - (off ? 40 : 0)) / (off ? 960 : 1000)) * (Math.log(hi) - Math.log(lo)))));
   return (
     <Slider label={p.label} value={toPos(value)} min={0} max={1000} step={1} defaultValue={toPos(p.def)}
-      onChange={(x) => onChange(fromPos(x))} format={() => fmt(p, value)} display={[() => value, (n) => toPos(n)]} />
+      onChange={(x) => onChange(fromPos(x))} format={() => fmt(p, value)} display={[() => value, (n) => toPos(n)]} {...k} />
   );
 }
 
-export function ParamControl({ p, value, onChange }: { p: FxParam; value: number; onChange: (v: number) => void }) {
+export function ParamControl({ p, value, onChange, ...k }: { p: FxParam; value: number; onChange: (v: number) => void } & Keying) {
   if (p.options) return (
     <div className="ax-param-seg"><span>{p.label}</span><Segmented value={value} options={p.options} onChange={onChange} /></div>
   );
   if (p.min === 0 && p.max === 1 && !p.unit) return (
     <label className="switch-row"><span>{p.label}</span><Switch checked={value >= 0.5} onChange={(v) => onChange(v ? 1 : 0)} label={p.label} /></label>
   );
-  if (isFreq(p)) return <FreqSlider p={p} value={value} onChange={onChange} />;
-  return <Slider label={p.label} value={value} min={p.min} max={p.max} step={p.step ?? 1} defaultValue={p.def} onChange={onChange} format={(v) => fmt(p, v)} />;
+  if (isFreq(p)) return <FreqSlider p={p} value={value} onChange={onChange} {...k} />;
+  return <Slider label={p.label} value={value} min={p.min} max={p.max} step={p.step ?? 1} defaultValue={p.def} onChange={onChange} format={(v) => fmt(p, v)} {...k} />;
+}
+
+const pathOf = (index: number, key: string) => `audio.fx.${index}.params.${key}`;
+
+/** A param keyframes can move: its slider with the keyframe diamond. */
+function KeyedParam({ clip, index, p }: { clip: Clip; index: number; p: FxParam }) {
+  const k = useKeyframed(clip, pathOf(index, p.key));
+  return <ParamControl p={p} value={k.value} onChange={k.set} keyed={k.keyed} extra={<KeyframeButton k={k} label={p.label.toLowerCase()} />} />;
+}
+
+/** An effect's params at the playhead. */
+function useParams(clip: Clip, index: number, fx: AudioFx): Record<string, number> {
+  const moving = Object.keys(clip.kf ?? {}).filter((path) => path.startsWith(`audio.fx.${index}.params.`));
+  const time = useEditor((s) => (moving.length ? s.time : 0));
+  const params = { ...defaultFxParams(fx.id), ...fx.params };
+  for (const path of moving) params[path.slice(path.lastIndexOf('.') + 1)] = valueAt(clip, path, localTime(clip, time));
+  return params;
 }
 
 function EqBody({ clip, index, fx }: { clip: Clip; index: number; fx: AudioFx }) {
   const [band, setBand] = useState(4);
-  const params = { ...defaultFxParams('eq'), ...fx.params };
+  const params = useParams(clip, index, fx);
   const cut = audioOf(clip).fx.find((e) => e.id === 'cut' && e.on)?.params ?? null;
-  const set = (patch: Record<string, number>) => updateFx(clip.id, index, { params: patch }, `fx:${clip.id}:${index}`);
+  const set = (patch: Record<string, number>) => setValuesNow(clip.id, Object.fromEntries(Object.entries(patch).map(([k, v]) => [pathOf(index, k), v])), `fx:${clip.id}:${index}`);
   const b = EQ_BANDS.find((x: { n: number }) => x.n === band);
   const def = fxDef('eq')!;
   const preset = EQ_PRESETS.find((pr: { params: Record<string, number> }) => EQ_BANDS.every((bb: { n: number }) => Math.abs((params[`g${bb.n}`] ?? 0) - (pr.params[`g${bb.n}`] ?? 0)) < 0.05));
@@ -73,7 +93,7 @@ function EqBody({ clip, index, fx }: { clip: Clip; index: number; fx: AudioFx })
             ))}
           </div>
           {def.params.filter((p) => p.key.slice(1) === String(band)).map((p) => (
-            <ParamControl key={p.key} p={p} value={params[p.key]} onChange={(v) => set({ [p.key]: v })} />
+            <KeyedParam key={p.key} clip={clip} index={index} p={p} />
           ))}
         </div>
       )}
@@ -89,7 +109,8 @@ function FxCard({ clip, index, fx, count, onDragStart, onDropAt }: {
   const [over, setOver] = useState(false);
   if (!def) return null;
   const params = { ...defaultFxParams(fx.id), ...fx.params };
-  const isDefault = def.params.every((p) => params[p.key] === p.def);
+  const moving = Object.keys(clip.kf ?? {}).filter((path) => path.startsWith(`audio.fx.${index}.params.`) && clip.kf[path].length);
+  const isDefault = !moving.length && def.params.every((p) => params[p.key] === p.def);
   const set = (key: string, v: number) => updateFx(clip.id, index, { params: { [key]: v } }, `fx:${clip.id}:${index}:${key}`);
   const visible = def.params.filter((p) => !(fx.id === 'denoise' && p.key === 'floor' && params.auto >= 0.5));
   return (
@@ -109,15 +130,15 @@ function FxCard({ clip, index, fx, count, onDragStart, onDropAt }: {
         <span className="ax-fx-actions">
           <button className="icon-btn xs" onClick={() => moveFx(clip.id, index, index - 1)} disabled={index === 0} title="Move up (earlier in the chain)"><ChevronUp size={13} /></button>
           <button className="icon-btn xs" onClick={() => moveFx(clip.id, index, index + 1)} disabled={index === count - 1} title="Move down (later in the chain)"><ChevronDown size={13} /></button>
-          {!isDefault && <button className="icon-btn xs" onClick={() => updateFx(clip.id, index, { params: defaultFxParams(fx.id) })} title="Reset this effect"><Reset width={12} height={12} /></button>}
+          {!isDefault && <button className="icon-btn xs" onClick={() => resetFx(clip.id, index)} title="Reset this effect"><Reset width={12} height={12} /></button>}
           <button className="icon-btn xs" onClick={() => removeFx(clip.id, index)} title="Remove"><Trash2 size={12} /></button>
         </span>
       </header>
       {open && (
         <div className="ax-fx-body">
-          {fx.id === 'eq' ? <EqBody clip={clip} index={index} fx={fx} /> : visible.map((p) => (
-            <ParamControl key={p.key} p={p} value={params[p.key]} onChange={(v) => set(p.key, v)} />
-          ))}
+          {fx.id === 'eq' ? <EqBody clip={clip} index={index} fx={fx} /> : visible.map((p) => (p.anim ? <KeyedParam key={p.key} clip={clip} index={index} p={p} />
+            : <ParamControl key={p.key} p={p} value={params[p.key]} onChange={(v) => set(p.key, v)} />))}
+          {moving.length > 0 && <KeyframeStrip clip={clip} paths={moving} title={`${def.name} keyframes`} />}
           {fx.id === 'isolate' && <p className="hint inline">Runs a small neural network on {thisComputer} (downloaded once, about 300 KB).</p>}
         </div>
       )}

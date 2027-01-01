@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import { updateClip } from '../../lib/actions';
 import { useEditor } from '../../lib/editor';
-import { AudioRole, Clip, ClipAudio, DEFAULT_CLIP_AUDIO, DEFAULT_DUCK } from '../../lib/project';
+import { AudioRole, Clip, ClipAudio, DEFAULT_CLIP_AUDIO, DEFAULT_DUCK, remapped } from '../../lib/project';
 import { AUDIO_PRESETS, QUICK, QUICK_FOR, ROLES, audioOf, applyPreset, resetAudio, roleOf, setAudio } from '../../lib/audio/fx';
 import { duckSummary, normGain } from '../../lib/audio/mix';
 import { loudness } from '../../lib/audio/analysis';
@@ -17,6 +17,7 @@ import { Section, Segmented, Slider, Switch } from '../Controls';
 import { KeyframeStrip, KfSlider } from './keyframes';
 import { FadeSection } from './AnimationTab';
 import { FxRack } from '../audio/FxRack';
+import { SongMoves } from '../audio/SongMoves';
 import '../audio/audio.css';
 
 export const VOICES: { id: string; label: string; icon: ReactNode }[] = [
@@ -95,6 +96,7 @@ export function AudioTab({ clip }: { clip: Clip }) {
           <VolumeX size={15} />
         </button>
       </div>
+      {remapped(clip) && <p className="hint inline ax-muted-note">This clip has a time remap (Speed tab): its own sound is silent.</p>}
       {a.mute && <p className="hint inline ax-muted-note">This clip is muted: it plays and exports silent.</p>}
 
       <KeyframeStrip clip={clip} paths={['volume', 'audio.pan']} title="Volume and pan keyframes" />
@@ -150,18 +152,19 @@ export function AudioTab({ clip }: { clip: Clip }) {
       </Section>
 
       {role !== 'dialogue' && (
-        <Section id="audio-duck" title="Duck under speech" dirty={a.duck.on} onReset={() => set({ duck: DEFAULT_DUCK })}>
+        <Section id="audio-duck" title="Duck" dirty={a.duck.on} onReset={() => set({ duck: DEFAULT_DUCK })}>
           <label className="switch-row">
-            <span>Lower under dialogue<span className="dim small sub">Gets quieter whenever someone speaks</span></span>
-            <Switch checked={a.duck.on} onChange={(on) => set({ duck: { ...a.duck, on } })} label="Lower under dialogue" />
+            <span>Lower under other sound<span className="dim small sub">Gets quieter whenever someone speaks or a hit lands</span></span>
+            <Switch checked={a.duck.on} onChange={(on) => set({ duck: { ...a.duck, on } })} label="Lower under other sound" />
           </label>
           {a.duck.on && (
             <>
+              <Segmented value={a.duck.under ?? 'dialogue'} options={[{ value: 'dialogue', label: 'Speech' }, { value: 'sfx', label: 'Hits' }, { value: 'both', label: 'Both' }]} onChange={(under) => set({ duck: { ...a.duck, under } })} />
               <Slider label="Lower by" value={a.duck.amount} min={1} max={30} step={0.5} defaultValue={12} onChange={(amount) => set({ duck: { ...a.duck, amount } }, `duck:${clip.id}`)} format={(v) => `${v.toFixed(1)} dB`} />
-              <Slider label="Fade down" value={a.duck.attack} min={0.05} max={2} step={0.05} defaultValue={0.4} onChange={(attack) => set({ duck: { ...a.duck, attack } }, `duck:${clip.id}`)} format={(v) => `${v.toFixed(2)} s`} />
+              <Slider label="Fade down" value={a.duck.attack} min={0.01} max={2} step={0.01} defaultValue={0.4} onChange={(attack) => set({ duck: { ...a.duck, attack } }, `duck:${clip.id}`)} format={(v) => `${v.toFixed(2)} s`} />
               <Slider label="Fade back up" value={a.duck.release} min={0.05} max={3} step={0.05} defaultValue={0.8} onChange={(release) => set({ duck: { ...a.duck, release } }, `duck:${clip.id}`)} format={(v) => `${v.toFixed(2)} s`} />
               <p className="hint inline">
-                {duck && duck.clips === 0 ? 'No dialogue overlaps this clip yet. Mark clips as Dialogue (videos with speech count automatically).'
+                {a.duck.under === 'sfx' ? (duck?.hits ? `Dips at ${duck.hits} hit${duck.hits === 1 ? '' : 's'}. A short fade back up makes it pump.` : 'No sound effect overlaps this clip yet. Mark hits as Effects.') : duck && duck.clips === 0 ? 'No dialogue overlaps this clip yet. Mark clips as Dialogue (videos with speech count automatically).'
                   : duck?.analyzing ? <><Loader2 size={11} className="spin" /> Finding speech in {duck.clips} clip{duck.clips > 1 ? 's' : ''}…</>
                     : `Ducks under ${duck?.passages} speech passage${duck?.passages === 1 ? '' : 's'} in ${duck?.clips} clip${duck?.clips === 1 ? '' : 's'}.`}
               </p>
@@ -169,6 +172,8 @@ export function AudioTab({ clip }: { clip: Clip }) {
           )}
         </Section>
       )}
+
+      {(role === 'music' || role === 'ambience') && !clip.freeze && <SongMoves clip={clip} />}
 
       <Section id="audio-rack" title="Effects" dirty={a.fx.length > 0} onReset={() => set({ fx: [], denoise: false })}>
         <FxRack clip={clip} />

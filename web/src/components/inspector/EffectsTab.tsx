@@ -1,9 +1,12 @@
 import { useState } from 'react';
-import { editor } from '../../lib/editor';
+import { editor, useEditor } from '../../lib/editor';
 import { ArrowDown, ArrowUp, Plus, Trash2, X } from 'lucide-react';
 import { updateClip } from '../../lib/actions';
-import { EFFECT_CATEGORIES, EffectDef, LIBRARY_EFFECTS, defaultParams, effectById, styleParams } from '../../lib/effects';
+import { EFFECT_CATEGORIES, EffectDef, LIBRARY_EFFECTS, styleParams } from '../../lib/effects';
 import { Clip, EffectRef, clipDur, isFilter } from '../../lib/project';
+import { AnyEffect, customEffects, customGenerators, defaultsOf, effectDef, generatorDef } from '../../lib/shader-defs';
+import { dropKeyframes, withEffects } from '../../lib/anim';
+import { FxParams } from './ShaderParams';
 import { Section, Slider } from '../Controls';
 
 export function EffectSwatch({ def }: { def?: EffectDef }) {
@@ -25,25 +28,12 @@ export function EffectStyles({ def, params, onPick }: { def: EffectDef; params: 
   );
 }
 
-/** Styles and sliders for an effect's params. */
-export function EffectParams({ def, params, onChange }: { def: EffectDef; params: Record<string, number>; onChange: (p: Record<string, number>) => void }) {
-  if (!def.params.length) return <p className="hint inline">This effect has no settings.</p>;
+/** Styles and settings (with keyframes) of the effect at `base` on a clip. */
+export function EffectParams({ clip, base, def, params, onStyle }: { clip: Clip; base: string; def: AnyEffect; params: Record<string, number>; onStyle: (p: Record<string, number>) => void }) {
   return (
     <>
-      <EffectStyles def={def} params={params} onPick={onChange} />
-      {def.params.map((p) => (
-        <Slider
-          key={p.key}
-          label={p.label}
-          value={params?.[p.key] ?? p.def}
-          min={p.min}
-          max={p.max}
-          step={p.step ?? 1}
-          defaultValue={p.def}
-          onChange={(v) => onChange({ ...params, [p.key]: v })}
-          format={(v) => `${p.step && p.step < 1 ? v.toFixed(2) : Math.round(v)}${p.unit ?? ''}`}
-        />
-      ))}
+      <EffectStyles def={def} params={params} onPick={onStyle} />
+      <FxParams clip={clip} base={base} def={def} />
     </>
   );
 }
@@ -51,7 +41,8 @@ export function EffectParams({ def, params, onChange }: { def: EffectDef; params
 /** Compact effect picker, grouped by category. */
 export function EffectPicker({ onPick, onClose, used }: { onPick: (id: string) => void; onClose: () => void; used?: string[] }) {
   const [cat, setCat] = useState<string>('All');
-  const list = LIBRARY_EFFECTS.filter((e) => cat === 'All' || e.category === cat);
+  const mine: EffectDef[] = customEffects(useEditor((s) => s.project));
+  const list = [...mine.filter(() => cat === 'All' || cat === 'Mine'), ...LIBRARY_EFFECTS.filter((e) => cat === 'All' || e.category === cat)];
   return (
     <div className="fx-picker">
       <div className="row space">
@@ -59,7 +50,7 @@ export function EffectPicker({ onPick, onClose, used }: { onPick: (id: string) =
         <button className="icon-btn sm" onClick={onClose} title="Close"><X size={14} /></button>
       </div>
       <div className="chips">
-        {['All', ...EFFECT_CATEGORIES].map((c) => <button key={c} className={cat === c ? 'on' : ''} onClick={() => setCat(c)}>{c}</button>)}
+        {['All', ...(mine.length ? ['Mine'] : []), ...EFFECT_CATEGORIES].map((c) => <button key={c} className={cat === c ? 'on' : ''} onClick={() => setCat(c)}>{c}</button>)}
       </div>
       <div className="fx-grid">
         {list.map((e) => (
@@ -76,15 +67,18 @@ export function EffectPicker({ onPick, onClose, used }: { onPick: (id: string) =
 export function EffectsTab({ clip }: { clip: Clip }) {
   const [picking, setPicking] = useState(false);
   const list = clip.effects ?? [];
-  const set = (effects: EffectRef[], key?: string) => updateClip(clip.id, { effects }, key);
+  const project = useEditor((s) => s.project);
+  // Keyframes of an effect move and go with it.
+  const set = (next: (number | EffectRef)[]) => updateClip(clip.id, withEffects(clip, next));
+  const all = list.map((_, i) => i);
   const add = (id: string) => {
-    const def = effectById(id);
+    const def = effectDef(project, id);
     if (!def) return;
-    set([...list, { id, params: defaultParams(def) }]);
+    set([...all, { id, params: defaultsOf(def) }]);
     setPicking(false);
   };
   const move = (i: number, d: number) => {
-    const n = [...list];
+    const n = [...all];
     const [x] = n.splice(i, 1);
     n.splice(i + d, 0, x);
     set(n);
@@ -93,7 +87,7 @@ export function EffectsTab({ clip }: { clip: Clip }) {
     <>
       <p className="hint inline">Effects here apply to this clip only. To affect everything below a point in time, add an effect from the Effects library to the timeline instead.</p>
       {list.map((e, i) => {
-        const def = effectById(e.id);
+        const def = effectDef(project, e.id);
         if (!def) return null;
         return (
           <Section
@@ -104,11 +98,11 @@ export function EffectsTab({ clip }: { clip: Clip }) {
               <span className="row" style={{ gap: 0 }}>
                 <button className="icon-btn sm" disabled={i === 0} onClick={() => move(i, -1)} title="Apply earlier"><ArrowUp size={13} /></button>
                 <button className="icon-btn sm" disabled={i === list.length - 1} onClick={() => move(i, 1)} title="Apply later"><ArrowDown size={13} /></button>
-                <button className="icon-btn sm" onClick={() => set(list.filter((_, j) => j !== i))} title="Remove effect"><Trash2 size={13} /></button>
+                <button className="icon-btn sm" onClick={() => set(all.filter((j) => j !== i))} title="Remove effect"><Trash2 size={13} /></button>
               </span>
             }
           >
-            <EffectParams def={def} params={e.params} onChange={(params) => set(list.map((x, j) => (j === i ? { ...x, params } : x)), `fx:${clip.id}:${i}`)} />
+            <EffectParams clip={clip} base={`effects.${i}`} def={def} params={e.params} onStyle={(params) => updateClip(clip.id, { effects: list.map((x, j) => (j === i ? { ...x, params } : x)), kf: dropKeyframes(clip.kf, `effects.${i}`) }, `fx:${clip.id}:${i}`)} />
           </Section>
         );
       })}
@@ -126,7 +120,8 @@ export function EffectsTab({ clip }: { clip: Clip }) {
 export function EffectClipPanel({ clip }: { clip: Clip }) {
   const [changing, setChanging] = useState(false);
   const e = clip.effect;
-  const def = e ? effectById(e.id) : undefined;
+  const project = useEditor((s) => s.project);
+  const def = effectDef(project, e?.id);
   const dur = clipDur(clip);
   const filter = isFilter(clip);
   return (
@@ -141,10 +136,10 @@ export function EffectClipPanel({ clip }: { clip: Clip }) {
         {changing && (
           <EffectPicker
             onClose={() => setChanging(false)}
-            onPick={(id) => { const d = effectById(id); if (d) updateClip(clip.id, { effect: { id, params: defaultParams(d) } }); setChanging(false); }}
+            onPick={(id) => { const d = effectDef(project, id); if (d) updateClip(clip.id, { effect: { id, params: defaultsOf(d) }, kf: dropKeyframes(clip.kf, 'effect') }); setChanging(false); }}
           />
         )}
-        {def && e && <EffectParams def={def} params={e.params} onChange={(params) => updateClip(clip.id, { effect: { ...e, params } }, `fxclip:${clip.id}`)} />}
+        {def && e && <EffectParams clip={clip} base="effect" def={def} params={e.params} onStyle={(params) => updateClip(clip.id, { effect: { ...e, params }, kf: dropKeyframes(clip.kf, 'effect') }, `fxclip:${clip.id}`)} />}
         <Slider label="Mix" value={clip.opacity} min={0} max={100} defaultValue={100} onChange={(opacity) => updateClip(clip.id, { opacity })} format={(v) => `${Math.round(v)}%`} />
         <p className="hint inline">Applies to every layer below this track while the effect clip plays.</p>
       </Section>}
@@ -154,6 +149,26 @@ export function EffectClipPanel({ clip }: { clip: Clip }) {
         <Slider label="Fade out" value={clip.fadeOut} min={0} max={Math.max(0.05, Math.min(5, dur))} step={0.05} defaultValue={0} onChange={(fadeOut) => updateClip(clip.id, { fadeOut })} format={(v) => `${v.toFixed(2)} s`} />
       </Section>
     </>
+  );
+}
+
+/** A clip drawn by a generator shader: its settings, and another generator to draw it with. */
+export function GeneratorPanel({ clip }: { clip: Clip }) {
+  const project = useEditor((s) => s.project);
+  const def = generatorDef(project, clip.effect?.id), all = customGenerators(project);
+  return (
+    <Section id="clip-shader" title={def?.name ?? 'Shader'}>
+      {all.length > 1 && (
+        <div className="field-row">
+          <span>Drawn by</span>
+          <select className="select" aria-label="Drawn by" value={def?.id ?? ''} onChange={(e) => { const d = generatorDef(project, e.target.value); if (d) updateClip(clip.id, { effect: { id: d.id, params: defaultsOf(d) }, kf: dropKeyframes(clip.kf, 'effect') }); }}>
+            {!def && <option value="">Missing shader</option>}
+            {all.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+          </select>
+        </div>
+      )}
+      {def ? <FxParams clip={clip} base="effect" def={def} /> : <p className="hint inline">The shader of this clip is not in the project any more.</p>}
+    </Section>
   );
 }
 

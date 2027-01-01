@@ -5,9 +5,9 @@
 import { editor, redo, undo, Snapshot } from './editor';
 import { createStore, useStore } from './store';
 import { GradeParams } from './grade';
-import { Clip, Project, filterName, isFilter } from './project';
+import { Clip, Project, filterName, isFilter, remapped } from './project';
 import { stickerById } from './stickers';
-import { effectById } from './effects';
+import { effectDef, generatorName } from './shader-defs';
 
 export interface HistoryEntry {
   index: number; // position: 0 = the oldest kept state
@@ -22,12 +22,13 @@ export function clipName(c: Clip, p?: Project): string {
   if (c.kind === 'text') return `“${(c.text?.content.split('\n')[0] || 'Text').slice(0, 24)}”`;
   if (c.kind === 'sticker') return stickerById(c.sticker ?? '')?.name ?? 'sticker';
   if (isFilter(c)) return filterName(c);
-  if (c.kind === 'effect') return effectById(c.effect?.id ?? '')?.name ?? 'effect';
+  if (c.kind === 'effect') return effectDef(p ?? editor.get().project, c.effect?.id)?.name ?? 'effect';
+  if (c.kind === 'shader') return generatorName(p ?? editor.get().project, c);
   if (c.kind === 'compound') return p?.compounds?.[c.nest ?? '']?.name ?? 'compound clip';
   return c.media ?? c.kind;
 }
 
-const KIND_NOUN: Record<string, string> = { video: 'video', image: 'photo', text: 'text', audio: 'audio', sticker: 'sticker', effect: 'effect', compound: 'compound clip' };
+const KIND_NOUN: Record<string, string> = { video: 'video', image: 'photo', text: 'text', audio: 'audio', sticker: 'sticker', effect: 'effect', compound: 'compound clip', shader: 'shader', model: '3D model' };
 
 const FIELD_LABEL: [RegExp, string][] = [
   [/^(start|track)$/, 'Move'],
@@ -44,10 +45,15 @@ const FIELD_LABEL: [RegExp, string][] = [
   [/^(volume|audio)$/, 'Audio'],
   [/^crop$/, 'Crop'],
   [/^mask$/, 'Mask'],
-  [/^(chroma|removeBg|cutout)$/, 'Cutout'],
+  [/^(chroma|removeBg|cutout|matte|matteMedia)$/, 'Cutout'],
   [/^adjust$/, 'Adjust'],
   [/^(effects|effect)$/, 'Effects'],
   [/^stabilize$/, 'Stabilize'],
+  [/^shutter$/, 'Motion blur'],
+  [/^echo$/, 'Echo copies'],
+  [/^shake$/, 'Camera shake'],
+  [/^mirrorEdges$/, 'Mirrored edges'],
+  [/^matteMedia$/, 'Matte'],
   [/^group$/, 'Group'],
   [/^disabled$/, 'Enable / disable'],
   [/^color$/, 'Label color'],
@@ -79,7 +85,7 @@ export function describeChange(a: Snapshot, b: Snapshot): string {
     // A split: an existing clip got shorter and a new one of the same source appeared.
     const split = changed.filter((c) => { const o = before.get(c.id)!; return (c.out !== o.out || c.in !== o.in) && added.some((n) => n.media === c.media && n.kind === c.kind); });
     if (split.length && split.length === added.length) return split.length === 1 ? `Split ${clipName(split[0], pb)}` : `Split ${plural(split.length, 'clip')}`;
-    if (added.length === 1) return added[0].kind === 'text' ? 'Add text' : `Add ${KIND_NOUN[added[0].kind]} ${added[0].kind === 'video' || added[0].kind === 'audio' || added[0].kind === 'image' ? clipName(added[0]) : ''}`.trim();
+    if (added.length === 1) return added[0].kind === 'text' ? 'Add text' : `Add ${KIND_NOUN[added[0].kind]} ${added[0].kind === 'video' || added[0].kind === 'audio' || added[0].kind === 'image' || added[0].kind === 'model' ? clipName(added[0]) : ''}`.trim();
     if (added.every((c) => c.group && c.group === added[0].group)) return `Add template (${plural(added.length, 'clip')})`;
     if (changed.some((c) => c.freeze || before.get(c.id)?.freeze) || added.some((c) => c.freeze)) return 'Freeze frame';
     return `Add ${plural(added.length, 'clip')}`;
@@ -112,8 +118,9 @@ export function describeChange(a: Snapshot, b: Snapshot): string {
     const fields = new Set(changed.flatMap((c) => changedFields(before.get(c.id)!, c)));
     const what = changed.length === 1 ? clipName(changed[0], pb) : plural(changed.length, 'clip');
     const only = (...ks: string[]) => [...fields].every((f) => ks.includes(f));
+    if (changed.some((c) => { const o = before.get(c.id)!; return remapped(c) !== remapped(o) || (c.start === o.start && c.track === o.track && c.out === o.out && JSON.stringify(c.kf?.time) !== JSON.stringify(o.kf?.time)); })) return `Time remap ${what}`;
     if (only('start', 'track', 'kf')) return `Move ${what}`;
-    if (only('start', 'in', 'out', 'kf', 'fadeIn', 'fadeOut', 'transition', 'curve') && (fields.has('in') || fields.has('out'))) return `Trim ${what}`;
+    if (only('start', 'in', 'out', 'kf', 'clock', 'fadeIn', 'fadeOut', 'transition', 'curve') && (fields.has('in') || fields.has('out'))) return `Trim ${what}`;
     if (only('group')) return changed.some((c) => c.group) ? `Group ${what}` : `Ungroup ${what}`;
     if (only('disabled')) return `${changed.every((c) => c.disabled) ? 'Disable' : 'Enable'} ${what}`;
     for (const [re, label] of FIELD_LABEL) if ([...fields].some((f) => re.test(f))) return `${label} ${what}`;

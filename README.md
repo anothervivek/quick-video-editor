@@ -122,7 +122,7 @@ The desktop app keeps your files in **~/Documents/Quick Video Editor** (File ›
 | Review | Timestamped review comments pinned to the timeline (an AI assistant can resolve them), edit check before export (black gaps, flash frames, reused footage, black frames, cuts mid-word, repeated words), brief / script saved with the project and a rough cut built from it, safe zones for TikTok / Reels / Shorts, duplicate detection on import |
 | App | Home screen with recent projects, settings (⌘,) with custom shortcuts, lightweight previews for 4K footage, guided tour, About and feedback |
 
-The AI models download once on first use into `.cache/models` (Whisper base ≈135 MB, MIT; MediaPipe segmenters and detectors, Apache-2.0; RNNoise voice isolation, BSD; Supertonic 2 voices ≈263 MB, [OpenRAIL](https://huggingface.co/onnx-community/Supertonic-TTS-2-ONNX), which has rules about what you may not use it for; Chatterbox Turbo for your own voice ≈725 MB, MIT). The enlarging model (Real-ESRGAN, BSD) and the fonts (SIL Open Font License or Apache-2.0) come with the app, each with its license next to it. Your videos never leave the computer.
+The AI models download once on first use into `.cache/models` (Whisper base ≈135 MB, MIT; MediaPipe segmenters and detectors, Apache-2.0; [ormbg](https://huggingface.co/onnx-community/ormbg-ONNX) for best-quality cutouts ≈88 MB, Apache-2.0; RNNoise voice isolation, BSD; Supertonic 2 voices ≈263 MB, [OpenRAIL](https://huggingface.co/onnx-community/Supertonic-TTS-2-ONNX), which has rules about what you may not use it for; Chatterbox Turbo for your own voice ≈725 MB, MIT). The enlarging model (Real-ESRGAN, BSD) and the fonts (SIL Open Font License or Apache-2.0) come with the app, each with its license next to it. Your videos never leave the computer.
 
 ## AI assistants (MCP)
 Quick Video Editor is an MCP server, so Claude Desktop, Claude Code or any MCP client can edit with you in the open editor: ask for "cut the silences, add captions, put a lower third with my name, make it 9:16 and export for TikTok" and watch it happen. Assistants can inspect the timeline, look at rendered frames, import media, edit, edit by transcript, sync multicam, grade color (and check it with scope numbers), mix audio, run the on-device AI tools, restore versions and export. Assistants can also read your brief, work through review comments and build a rough cut from a script. Every tool call is one undo step, destructive ones also leave a safety version, and a pill in the top bar shows which assistant is editing.
@@ -138,7 +138,7 @@ Select a video and turn on **Stabilize** (right panel, or the timeline toolbar).
 | Recommended | Balanced |
 | Most stable | Strongest smoothing, zooms in the most |
 
-It runs vid.stab in two passes: the camera shake is analyzed once per file (about 2× the clip's length at 1080p), then a steadied copy is rendered per strength (cached in `.cache/stab`). The player shows the original until the copy is ready, then switches. Export waits for any clip that is still stabilizing.
+It runs vid.stab in two passes: the camera shake is analyzed once per file (about 2× the clip's length at 1080p), then a steadied copy is rendered per strength (cached in `.cache/stab`). The player shows the original until the copy is ready, then switches. An export waits by itself for clips that are still being prepared (steadied, reversed, smooth slow motion).
 
 ## Folders
 | Folder | What goes there |
