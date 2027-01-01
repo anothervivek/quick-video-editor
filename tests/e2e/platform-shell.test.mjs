@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { execFileSync, spawn } from 'node:child_process';
 import { launch, build, settled, ROOT, NO_GRAPHICS, SLOW } from './app.mjs';
 
@@ -122,18 +123,54 @@ test('the packaged app has its programs and libraries', { skip: !process.env.QVE
 });
 
 // The way Claude Desktop starts it: the app's own program running the bridge as plain Node.
-test('the MCP bridge finds the running app', async () => {
+test('the MCP bridge finds the running app, answers for a closed one and opens it only for a tool', async () => {
   const a = await launch();
+  const bridges = [];
+  let again = 0;
   try {
     const setup = await a.page.evaluate(() => fetch('/api/mcp/status').then((r) => r.json()));
     const { command, args, env } = setup.launch;
-    const bridge = spawn(command, args, { env: { ...plainEnv(), ...env }, stdio: ['pipe', 'pipe', 'inherit'] });
-    const answer = new Promise((r) => bridge.stdout.once('data', (d) => r(String(d))));
-    bridge.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '1' } } }) + '\n');
-    assert.match(await Promise.race([answer, wait(20_000 * SLOW).then(() => 'no answer')]), /quick-video-editor/);
-    bridge.stdin.end();
-    await new Promise((r) => bridge.once('exit', r));
-  } finally { await a.close(); }
+    const discovery = env.QVE_MCP_DISCOVERY, about = discovery.replace(/\.json$/, '-about.json');
+    const running = () => { try { return JSON.parse(fs.readFileSync(discovery, 'utf8')).pid; } catch { return 0; } };
+    const exe = process.env.QVE_TEST_APP || createRequire(import.meta.url)('electron');
+    const open = [exe, ...(process.env.QVE_TEST_APP ? [] : [ROOT]), `--user-data-dir=${path.join(path.dirname(discovery), 'profile')}`].map((x) => `"${x}"`).join(' ');
+    const chat = async () => {
+      const bridge = spawn(command, args, { env: { ...plainEnv(), QVE_DATA: a.data, PORT: '0', QVE_MCP_LAUNCH: open, ...env }, stdio: ['pipe', 'pipe', 'inherit'] });
+      bridges.push(bridge);
+      const waiting = new Map();
+      let buf = '', n = 0;
+      bridge.stdout.on('data', (d) => { buf += d; for (let i; (i = buf.indexOf('\n')) >= 0; buf = buf.slice(i + 1)) { const m = JSON.parse(buf.slice(0, i)); waiting.get(m.id)?.(m.result ?? m.error); } });
+      const ask = (method, params = {}) => Promise.race([
+        new Promise((r) => { waiting.set(++n, r); bridge.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: n, method, params }) + '\n'); }),
+        wait(60_000 * SLOW).then(() => `no answer to ${method}`),
+      ]);
+      const hello = await ask('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+      bridge.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+      return { ask, told: [hello, await ask('tools/list'), await ask('prompts/list'), await ask('resources/list')] };
+    };
+    const { told } = await chat();
+    assert.equal(told[0].serverInfo.name, 'quick-video-editor');
+    assert.ok(told[1].tools.length > 15, `${told[1].tools.length} tools`);
+    assert.ok(fs.existsSync(about));
+
+    await a.app.close();
+    for (const t0 = Date.now(); process.platform !== 'win32' && running() && Date.now() - t0 < 10_000;) await wait(100);
+    const before = running();
+    const closed = await chat();
+    assert.deepEqual(closed.told, told, 'the same answers with the app closed');
+    await wait(3000);
+    assert.equal(running(), before, 'still closed');
+
+    const seen = await closed.ask('tools/call', { name: 'describe_timeline', arguments: {} });
+    again = running();
+    assert.ok(again && again !== before, 'a tool opens it');
+    assert.ok(seen.content?.[0].text && !seen.isError, JSON.stringify(seen));
+  } finally {
+    for (const b of bridges) b.stdin.end();
+    await Promise.all(bridges.map((b) => b.exitCode === null && new Promise((r) => b.once('exit', r))));
+    if (again) { process.kill(again); await wait(1500); }
+    await a.close();
+  }
 });
 
 // Only on CI: at home this would put a test file in the owner's Trash.

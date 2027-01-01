@@ -1,9 +1,12 @@
 #!/usr/bin/env node
 // Quick Video Editor MCP stdio bridge. MCP clients that launch a command
 // (Claude Desktop, Claude Code) run this; it finds the running editor through
-// the discovery file (mcp/discovery.mjs), starts the app if it isn't running,
-// and relays JSON-RPC messages between stdin/stdout and the editor's
-// Streamable HTTP endpoint (/mcp, bearer token).
+// the discovery file (mcp/discovery.mjs) and relays JSON-RPC messages between
+// stdin/stdout and the editor's Streamable HTTP endpoint (/mcp, bearer token).
+//
+// Clients start this with every chat, whether or not it is about video. So while
+// the editor is closed, hellos and lists are answered here, from what the editor
+// last said about itself; it opens when an assistant really uses it (USES).
 //
 // No dependencies on purpose: in the packaged app this file and
 // mcp/discovery.mjs sit outside the asar archive and run with the app's own
@@ -20,14 +23,21 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { readDiscovery, pidAlive, discoveryFile } from './mcp/discovery.mjs';
+import { readDiscovery, readAbout, pidAlive, discoveryFile } from './mcp/discovery.mjs';
 
 const WAIT_S = Number(process.env.QVE_MCP_WAIT) || 90;
 const log = (...a) => process.stderr.write(`[quick-video-editor mcp] ${a.join(' ')}\n`);
 const write = (msg) => process.stdout.write(JSON.stringify(msg) + '\n');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** Requests that need the editor itself; the others don't open it. */
+const USES = ['tools/call', 'prompts/get', 'resources/read'];
+/** Protocol versions of the editor's MCP library, newest first (tests/unit/mcp-stdio.test.mjs compares them). */
+const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05', '2024-10-07'];
+
 let conn = null; // { url, token }
+let connecting = null; // { start, done }: calls that arrive together share one
+let toldVersion = null; // the editor's version in an answer given while it was closed
 let sessionId = null;
 let protocolVersion = null;
 let initMessage = null;
@@ -82,9 +92,10 @@ function launchApp() {
   spawn('open', args, { detached: true, stdio: 'ignore', env: launchEnv }).unref();
 }
 
-async function discover() {
+async function discover(start) {
   let info = readDiscovery();
   if (await alive(info)) return info;
+  if (!start) return null;
   launchApp();
   const t0 = Date.now();
   while (Date.now() - t0 < WAIT_S * 1000) {
@@ -93,6 +104,45 @@ async function discover() {
     if (await alive(info)) return info;
   }
   return null;
+}
+
+/** Reach the editor and open a session there; start: open the editor if it is closed. */
+async function connect(msg, start) {
+  while (connecting) {
+    const c = connecting;
+    if (await c.done) return true;
+    if (c.start || !start) return false;
+  }
+  if (conn) return true;
+  const mine = { start };
+  mine.done = (async () => {
+    try {
+      const info = await discover(start);
+      if (!info) return false;
+      conn = info;
+      if (msg.method !== 'initialize' && !sessionId) await reinitialize();
+      return true;
+    } finally { connecting = null; }
+  })();
+  connecting = mine;
+  return mine.done;
+}
+
+/** Answer for the closed editor. False: nothing is known about it yet, so it has to open. */
+function answerClosed(msg) {
+  if (msg.id === undefined || !msg.method) return true; // a notification, or a reply to a question of an editor that quit
+  if (msg.method === 'ping') { write({ jsonrpc: '2.0', id: msg.id, result: {} }); return true; }
+  const about = readAbout();
+  if (!about) return false;
+  let result = about.answers[msg.method];
+  if (!result) { write({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'Method not found' } }); return true; }
+  if (msg.method === 'initialize') {
+    const asked = msg.params?.protocolVersion;
+    result = { protocolVersion: PROTOCOLS.includes(asked) ? asked : PROTOCOLS[0], ...result };
+  }
+  toldVersion = about.app;
+  write({ jsonrpc: '2.0', id: msg.id, result });
+  return true;
 }
 
 // ---------------------------------------------------------------- relaying
@@ -110,6 +160,9 @@ function deliver(msg) {
     if (m && m.id !== undefined && suppress.has(m.id)) {
       suppress.delete(m.id);
       if (m.result?.protocolVersion) protocolVersion = m.result.protocolVersion;
+      // The editor was updated since we answered for it: its tools may be others now.
+      if (toldVersion && m.result?.serverInfo && m.result.serverInfo.version !== toldVersion) write({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' });
+      toldVersion = null;
       continue;
     }
     if (m?.result?.protocolVersion && m.result.serverInfo) protocolVersion = m.result.protocolVersion;
@@ -137,35 +190,38 @@ async function readSse(res) {
 const fail = (msg, message) => { if (msg.id !== undefined && !suppress.has(msg.id)) write({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message } }); };
 
 async function post(msg, retry = true) {
-  if (!conn) {
-    conn = await discover();
-    if (!conn) return fail(msg, `Quick Video Editor is not running and could not be started (looked for ${discoveryFile()}). Open the app and try again.`);
-    if (msg.method !== 'initialize' && !sessionId) await reinitialize();
+  if (!conn || connecting) {
+    const uses = USES.includes(msg.method);
+    if (!(await connect(msg, uses))) {
+      if (!uses && answerClosed(msg)) return;
+      if (uses || !(await connect(msg, true))) return fail(msg, `Quick Video Editor is not running and could not be started (looked for ${discoveryFile()}). Open the app and try again.`);
+    }
   }
+  return relay(msg, retry);
+}
+
+async function relay(msg, retry) {
+  const used = conn;
+  /** That editor is gone; unless another call has already found the next one. */
+  const forget = () => { if (conn === used) { conn = null; sessionId = null; } };
   let res;
   try {
-    res = await fetch(conn.url, {
+    res = await fetch(used.url, {
       method: 'POST',
       headers: headers({ 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }),
       body: JSON.stringify(msg),
     });
   } catch {
     // The app quit or restarted: find it again (or start it) and retry once.
-    conn = null; sessionId = null;
+    forget();
     if (retry) return post(msg, false);
     return fail(msg, 'Lost the connection to Quick Video Editor');
   }
   if ((res.status === 404 && sessionId) || res.status === 401) {
     // Session gone (app restarted) or token regenerated: start over.
     await res.text().catch(() => {});
-    if (res.status === 401) conn = null;
-    sessionId = null;
-    if (retry) {
-      if (!conn) conn = await discover();
-      if (!conn) return fail(msg, 'Quick Video Editor is not reachable');
-      if (msg.method !== 'initialize') await reinitialize();
-      return post(msg, false);
-    }
+    forget();
+    if (retry) return post(msg, false);
     return fail(msg, res.status === 401 ? 'Quick Video Editor refused the token; copy the setup again from Settings → AI assistants' : 'Session expired');
   }
   if (msg.method === 'initialize' && res.headers.get('mcp-session-id')) {
@@ -189,8 +245,8 @@ async function reinitialize() {
   if (!initMessage) return;
   const id = `qve-reinit-${++reinitN}`;
   suppress.add(id);
-  await post({ ...initMessage, id }, false);
-  if (initializedSent) await post({ jsonrpc: '2.0', method: 'notifications/initialized' }, false);
+  await relay({ ...initMessage, id }, false);
+  if (initializedSent) await relay({ jsonrpc: '2.0', method: 'notifications/initialized' }, false);
 }
 
 /** Server-initiated messages (tool list changes) arrive on a standing GET stream. */
@@ -203,7 +259,7 @@ function startGetStream() {
     while (!ctl.signal.aborted && !closing && sessionId === mySession && conn) {
       try {
         const res = await fetch(conn.url, { method: 'GET', headers: headers({ Accept: 'text/event-stream' }), signal: ctl.signal });
-        if (res.status === 405) return;
+        if (res.status === 405 || res.status === 404) return; // no stream, or a session of an editor that quit
         if (res.ok && (res.headers.get('content-type') || '').includes('text/event-stream')) await readSse(res);
         else await res.text().catch(() => {});
       } catch { /* reconnect below */ }

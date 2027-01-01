@@ -17,7 +17,7 @@ import { writeAtomic } from '../files.js';
 import { MEDIA_EXT } from '../media.js';
 import { createBridge } from './bridge.js';
 import { promptList, getPrompt } from './prompts.js';
-import { appDataDir, discoveryFile, writeDiscovery, clearDiscovery } from './discovery.mjs';
+import { appDataDir, discoveryFile, writeDiscovery, clearDiscovery, writeAbout } from './discovery.mjs';
 import { readSettings, settingsEvents } from '../settings.js';
 
 // A build that sits beside the real app (electron/main.mjs) is set up under its own name.
@@ -194,12 +194,14 @@ const clientLabel = (info) => {
 export function registerMcp(app, { onNeedWindow } = {}) {
   let token = readToken();
   let port = 0;
+  // Snapshot runs (development aid) don't announce themselves unless told where.
+  const announce = !process.env.QVE_SNAPSHOT || !!process.env.QVE_MCP_DISCOVERY;
   const sessions = new Map(); // id -> { transport, server, client, connectedAt, lastSeen, calls }
   const recent = []; // last tool calls, newest first
 
   const toolsChanged = () => { for (const s of sessions.values()) s.server.sendToolListChanged().catch(() => {}); };
-  const bridge = createBridge({ onNeedWindow, onManifest: toolsChanged });
-  settingsEvents.on('change', (next, prev) => { if ((next.mcpLean !== false) !== (prev.mcpLean !== false)) toolsChanged(); });
+  const bridge = createBridge({ onNeedWindow, onManifest: (changed) => { describe(); if (changed) toolsChanged(); } });
+  settingsEvents.on('change', (next, prev) => { if ((next.mcpLean !== false) !== (prev.mcpLean !== false)) { describe(); toolsChanged(); } });
 
   // ---- request checks
   /** The editor page's own calls (same origin, right host; security.js checks every route already). */
@@ -254,16 +256,27 @@ export function registerMcp(app, { onNeedWindow } = {}) {
     },
   }];
 
-  async function allToolDefs() {
-    const m = (await bridge.freshManifest()) ?? await bridge.waitManifest();
-    const page = (m?.tools ?? []).filter((t) => !NATIVE.some((n) => n.name === t.name));
-    return [...NATIVE.map(({ run, ...t }) => t), ...page];
-  }
+  const toolDefs = (m) => [...NATIVE.map(({ run, ...t }) => t), ...(m?.tools ?? []).filter((t) => !NATIVE.some((n) => n.name === t.name))];
+  const allToolDefs = async () => toolDefs((await bridge.freshManifest()) ?? await bridge.waitManifest());
   const lean = () => readSettings().mcpLean !== false;
-  async function listTools() {
-    const all = await allToolDefs();
-    if (!lean()) return all;
-    return [...all.filter((t) => CORE.includes(t.name)), ...META];
+  const listed = (all) => (lean() ? [...all.filter((t) => CORE.includes(t.name)), ...META] : all);
+
+  const serverInfo = { name: SERVER_NAME, title: 'Quick Video Editor', version: VERSION };
+  const greeting = () => ({ capabilities: { tools: { listChanged: true }, resources: {}, prompts: {} }, instructions: INSTRUCTIONS + (lean() ? LEAN_NOTE : '') });
+
+  /** Leave these answers for the stdio bridge, which gives them while the editor is closed. */
+  function describe() {
+    if (!announce || !bridge.manifest) return;
+    try {
+      writeAbout({ app: VERSION, answers: {
+        initialize: { ...greeting(), serverInfo },
+        'tools/list': { tools: listed(toolDefs(bridge.manifest)) },
+        'prompts/list': { prompts: promptList() },
+        'resources/list': { resources: SAMPLE_RESOURCES },
+      } });
+    } catch (err) {
+      console.error('MCP: could not write what the editor can do:', err.message);
+    }
   }
 
   async function findTools(args) {
@@ -286,13 +299,10 @@ export function registerMcp(app, { onNeedWindow } = {}) {
   }
 
   function makeServer(session, { Server, CallToolRequestSchema, GetPromptRequestSchema, ListPromptsRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema }) {
-    const server = new Server(
-      { name: SERVER_NAME, title: 'Quick Video Editor', version: VERSION },
-      { capabilities: { tools: { listChanged: true }, resources: {}, prompts: {} }, instructions: INSTRUCTIONS + (lean() ? LEAN_NOTE : '') },
-    );
+    const server = new Server(serverInfo, greeting());
     server.oninitialized = () => { session.client = clientLabel(server.getClientVersion()); };
 
-    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: await listTools() }));
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: listed(await allToolDefs()) }));
 
     server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
       const { name, arguments: args = {} } = req.params;
@@ -387,7 +397,7 @@ export function registerMcp(app, { onNeedWindow } = {}) {
       tools: (bridge.manifest?.tools?.length ?? 0) + NATIVE.length,
       lean: lean(),
       tokens: (() => {
-        const all = [...NATIVE.map(({ run, ...t }) => t), ...(bridge.manifest?.tools ?? []).filter((t) => !NATIVE.some((n) => n.name === t.name))];
+        const all = toolDefs(bridge.manifest);
         const est = (list) => Math.round(JSON.stringify(list).length / 3.6);
         return { full: est(all), lean: est([...all.filter((t) => CORE.includes(t.name)), ...META]) };
       })(),
@@ -413,8 +423,6 @@ export function registerMcp(app, { onNeedWindow } = {}) {
   });
 
   // ---- discovery file
-  // Snapshot runs (development aid) don't announce themselves unless told where.
-  const announce = !process.env.QVE_SNAPSHOT || !!process.env.QVE_MCP_DISCOVERY;
   function publish() {
     if (!announce || !port) return;
     try {

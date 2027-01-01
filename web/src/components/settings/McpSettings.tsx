@@ -129,7 +129,7 @@ export function McpSettings() {
       <CopyBlock label="Or paste into claude_desktop_config.json" value={st.claudeDesktop} hint={st.claudeDesktopFile} />
 
       <h4 className="mcp-sub">Claude Code</h4>
-      <CopyBlock label="Run in a terminal" value={st.claudeCode} hint="Claude Code starts the bridge itself; it opens Quick Video Editor if it isn’t running." />
+      <CopyBlock label="Run in a terminal" value={st.claudeCode} hint="Claude Code starts the bridge itself; Quick Video Editor opens when Claude uses one of its tools." />
 
       <h4 className="mcp-sub">Other MCP clients</h4>
       <CopyBlock label="Streamable HTTP (while the app is open)" value={showToken ? `${st.url}\nAuthorization: Bearer ${st.token}` : `${st.url}\nAuthorization: Bearer ••••••••••••`} hint={`Only programs on ${thisComputer} can connect, and only with the token. Web pages can’t reach it.`} />

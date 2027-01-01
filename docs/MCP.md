@@ -49,14 +49,14 @@ The port can change between launches (the app falls back to a random port if its
 
 ```
 Claude ──stdio──▶ mcp-stdio.mjs ──HTTP + token──▶ /mcp on the app's server ──SSE──▶ editor window
-                  (finds or opens the app)          (MCP SDK, one session         (runs the tool on the
+                  (opens the app for a tool)        (MCP SDK, one session         (runs the tool on the
                                                      per client)                   live editor state)
 ```
 
 - **`server/mcp/index.js`**: the MCP server (`@modelcontextprotocol/sdk`, Streamable HTTP at `/mcp`, stateful sessions). It owns the token, the discovery file, resources, prompts, the Claude Desktop installer and the `/api/mcp/*` routes the Settings page uses. `import_media` runs here because it copies files on disk.
 - **`server/mcp/bridge.js`**: forwards tool calls to the editor window over an SSE stream (`/api/mcp/bridge`) and takes back results and progress. If no window is open it opens one (desktop app) or the browser (`npm start`), waits up to 45 s, and fails the call clearly if the window closes mid-call. The newest window wins.
-- **`server/mcp-stdio.mjs`**: a dependency-free stdio↔HTTP bridge. It reads the discovery file, opens Quick Video Editor if it isn't running and waits for it, then proxies messages. If the app restarts or the token changes it rediscovers the app, quietly starts a new session and retries.
-- **`server/mcp/discovery.mjs`**: the discovery file `~/Library/Application Support/Quick Video Editor/mcp.json` (Windows: `%APPDATA%\Quick Video Editor\mcp.json`) (`{url, port, token, pid, …}`, mode 0600), written on start and removed on quit.
+- **`server/mcp-stdio.mjs`**: a dependency-free stdio↔HTTP bridge. It reads the discovery file and proxies messages to the running editor. Assistants start it with every chat, so while the editor is closed it answers greetings and lists itself (from `mcp-about.json`) and opens Quick Video Editor only when a tool, prompt or resource is used. (Before the editor has ever run there is nothing to answer from, so the first chat opens it.) If the app restarts or the token changes it rediscovers the app, quietly starts a new session and retries.
+- **`server/mcp/discovery.mjs`**: the discovery file `~/Library/Application Support/Quick Video Editor/mcp.json` (Windows: `%APPDATA%\Quick Video Editor\mcp.json`) (`{url, port, token, pid, …}`, mode 0600), written on start and removed on quit. Beside it `mcp-about.json` keeps what the editor told assistants last (instructions, tools, prompts, resources), for the bridge to repeat while the editor is closed.
 - **`web/src/lib/mcp/`**: the tools themselves, in the page, calling the same functions the UI uses. `registry.ts` validates arguments against each tool's JSON Schema and wraps every editing tool in one undo step; `jobs.ts` runs long tasks (captions, reframe, stabilize, tracking, export) as jobs with progress; `bridge.ts` connects to the server once media and the session have loaded; `activity.ts` feeds the editing pill and the Settings log.
 
 Long tasks report progress (`notifications/progress`) when the client sends a progress token. Tools that start a job accept `wait_seconds`; if the job isn't done by then they return a job id to poll with `get_job_status` (or `get_export_status`).
